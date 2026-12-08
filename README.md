@@ -43,6 +43,22 @@ for c in report.candidates:
 
 The engine reads nothing from column names, so the same code runs on any table and any disease.
 
+## System requirements and demo
+
+Tested on macOS 26.5 (Apple M2 Max, 32 GB) with Python 3.11.6 and 3.12.3, using the package versions pinned in `requirements-lock.txt`. No special hardware is needed.
+
+Installing into a fresh virtualenv took under one minute on this machine.
+
+The engine-only example in Quick start needs no API key. It takes about one minute on the first run and about ten seconds after that. On the bundled sample it prints 25 lines, one per candidate, with the verdict, feature, Spearman rho and q value. The first three are:
+
+```
+validated sleep_onset_variability 0.339 1.4909578211950432e-11
+validated sleep_duration_mean_over_sleep_onset_variability -0.337 1.4909578211950432e-11
+collinear_redundant sleep_onset_variability_over_sleep_duration_mean 0.337 1.4909578211950432e-11
+```
+
+The agent example (`python examples/run_agent.py`) needs a Gemini API key in `GOOGLE_API_KEY`. The test suite (`pip install pytest`, then `pytest`) runs 129 tests in about two minutes.
+
 ## Agent workflow
 
 The orchestrator runs six phases over one shared memory and one deterministic tool set. Its core is a discovery loop that deepens the search until the configured iteration bound is reached or a GapChecker returns a stop decision. This is an orchestration rule, not a validated scientific criterion for concluding that a dataset contains no reportable signal.
