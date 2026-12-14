@@ -134,6 +134,8 @@ the `pass_rate` column differs from the archived file, whose engine copy counted
 
 ## License
 
-See [LICENSE](LICENSE). The current evaluation notice does not grant permission to use, copy,
-modify or distribute the software; the project owners must select an applicable license before
-claiming a reusable open-source release.
+The [evaluation notice](LICENSE) reserves all rights. It does not grant permission
+by default to use, copy, modify, or distribute the software. The installation
+instructions and examples describe how the software works and do not grant
+additional permissions. Please direct permission requests to the corresponding
+authors.
