@@ -366,3 +366,124 @@ def score_tests(time: Any, event: Any, z: Any, x: Any, beta: Any) -> list[dict[s
             stat = float(score[k] / math.sqrt(info[k]))
             out[j] = {**nan, "log_hr": float(score[k] / info[k]), "z": stat, "p": float(2 * stats.norm.sf(abs(stat)))}
     return out
+
+
+# --- survival prediction helpers: L2-penalised Cox (Breslow) and IPCW censoring survival ------------
+
+def cox_ridge(time: Any, event: Any, x: Any, *, alpha: float = 1.0,
+              max_iter: int = 50, tol: float = 1e-8) -> np.ndarray:
+    """L2-penalised Cox proportional hazards (Breslow ties, vectorised Newton-Raphson).
+
+    Maximises log partial likelihood - 0.5 * alpha * ||beta||^2 over standardised covariates ``x``
+    (n, k). Always strictly concave when ``alpha > 0``, so collinear features or rare events stay
+    well-conditioned for nested-CV survival risk scoring."""
+    t = np.asarray(time, dtype=float)
+    e = np.asarray(event, dtype=float)
+    z = np.asarray(x, dtype=float)
+    if z.ndim == 1:
+        z = z.reshape(-1, 1)
+    k = z.shape[1]
+    keep = np.isfinite(t) & np.isfinite(e) & np.all(np.isfinite(z), axis=1) & (t > 0)
+    t, e, z = t[keep], e[keep].astype(bool), z[keep]
+    if len(t) < 2 or not e.any() or k == 0:
+        return np.zeros(k)
+    order = np.argsort(-t, kind="mergesort")
+    t, e, z = t[order], e[order], z[order]
+    ends, d = _tie_blocks(t, e)
+    beta = np.zeros(k)
+    if not len(ends):
+        return beta
+    zsum = z[e].sum(axis=0)
+    eye = np.eye(k)
+    pen = max(float(alpha), 1e-6)
+
+    def likelihood(b: np.ndarray):
+        eta = z @ b
+        shift = eta.max()
+        w = np.exp(np.clip(eta - shift, -500.0, 0.0))
+        s0 = np.cumsum(w)[ends]
+        if not np.all(s0 > 0):
+            return -math.inf, None, None
+        mean = np.cumsum(w[:, None] * z, axis=0)[ends] / s0[:, None]
+        c = _row_weights(ends, d, s0, len(t))
+        loglik = float(eta[e].sum() - (d * (np.log(s0) + shift)).sum() - 0.5 * pen * float(b @ b))
+        grad = zsum - d @ mean - pen * b
+        hess = -(z.T @ ((c * w)[:, None] * z) - (mean * d[:, None]).T @ mean) - pen * eye
+        return loglik, grad, hess
+
+    loglik, grad, hess = likelihood(beta)
+    for _ in range(max_iter):
+        try:
+            step = np.linalg.solve(-hess, grad)
+        except np.linalg.LinAlgError:
+            break
+        new = beta + step
+        new_loglik, new_grad, new_hess = likelihood(new)
+        halvings = 0
+        while not new_loglik >= loglik - 1e-12 and halvings < 20:
+            step /= 2
+            new = beta + step
+            new_loglik, new_grad, new_hess = likelihood(new)
+            halvings += 1
+        if not np.isfinite(new_loglik):
+            break
+        done = abs(new_loglik - loglik) < tol * (abs(loglik) + tol)
+        beta, loglik, grad, hess = new, new_loglik, new_grad, new_hess
+        if done:
+            break
+    return beta
+
+
+def censoring_km(time: Any, event: Any) -> tuple[np.ndarray, np.ndarray]:
+    """Kaplan-Meier survival curve G(t) = P(C > t) for the censoring distribution (censor = 1 - event).
+
+    Returns sorted unique censoring times ``times`` and step-function survival values ``surv``."""
+    t = np.asarray(time, dtype=float)
+    cens = ~np.asarray(event, dtype=bool)
+    ok = np.isfinite(t) & (t > 0)
+    t, cens = t[ok], cens[ok]
+    if len(t) == 0:
+        return np.zeros(0), np.ones(0)
+    uniq, idx = np.unique(t, return_inverse=True)
+    at_risk = np.bincount(idx)[::-1].cumsum()[::-1].astype(float)
+    c_at_t = np.bincount(idx, weights=cens.astype(float))
+    haz = np.where(at_risk > 0, c_at_t / at_risk, 0.0)
+    surv = np.cumprod(np.clip(1.0 - haz, 1e-6, 1.0))
+    return uniq, surv
+
+
+def ipcw_horizon(time: Any, event: Any, *, quantile: float = 0.75, min_events: int = 15,
+                 max_weight: float = 10.0) -> tuple[np.ndarray, np.ndarray, np.ndarray, float] | None:
+    """Inverse-probability-of-censoring-weighted binary horizon targets for survival ML.
+
+    At horizon tau (default: 75th percentile of follow-up, shifted toward the 75th percentile of event times
+    when needed), participants with event by tau get y=1 (weight 1/G(T_i-)) and participants still under
+    follow-up at tau get y=0 (weight 1/G(tau)). Subjects censored before tau are excluded from the fold's
+    training fit so follow-up length cannot bias the risk model. Returns ``(mask, y_tau, weights, tau)`` or
+    None when too few events or controls remain."""
+    t = np.asarray(time, dtype=float)
+    e = np.asarray(event, dtype=float).astype(bool)
+    ok = np.isfinite(t) & (t > 0)
+    if ok.sum() < 2 * min_events or e[ok].sum() < min_events:
+        return None
+    tau = float(np.quantile(t[ok], quantile))
+    ev_by_tau = ok & e & (t <= tau)
+    ctrl_at_tau = ok & (t >= tau) & ~ev_by_tau
+    if ev_by_tau.sum() < min_events or ctrl_at_tau.sum() < min_events:
+        # Try the median of observed event times as a fallback horizon when events occur late.
+        tau = float(np.quantile(t[ok & e], 0.75))
+        ev_by_tau = ok & e & (t <= tau)
+        ctrl_at_tau = ok & (t >= tau) & ~ev_by_tau
+        if ev_by_tau.sum() < min_events or ctrl_at_tau.sum() < min_events:
+            return None
+    km_t, km_g = censoring_km(t[ok], e[ok])
+
+    def g_at(vals: np.ndarray) -> np.ndarray:
+        pos = np.searchsorted(km_t, vals, side="left") - 1  # G(t-): censoring survival just before t
+        return np.where(pos >= 0, km_g[np.clip(pos, 0, len(km_g) - 1)], 1.0)
+
+    mask = ev_by_tau | ctrl_at_tau
+    y_tau = ev_by_tau[mask].astype(float)
+    eval_t = np.where(y_tau == 1.0, t[mask], tau)
+    weights = np.clip(1.0 / np.clip(g_at(eval_t), 1.0 / max_weight, 1.0), 1.0, max_weight)
+    return mask, y_tau, weights, tau

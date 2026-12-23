@@ -11,10 +11,13 @@ some methods a stratifying covariate or a mediator). The pools:
   confounder-residualised ranks, permutation p: catches non-monotone dependence), ``mediation``
   (product of coefficients with a bootstrap CI; the mediator is named by the agent), and
   ``survival_screen`` when the outcome has a follow-up time;
-* machine learning: ``gradient_boosting``, ``elastic_net``, ``random_forest``, ``lasso``, ``ridge``,
-  ``huber`` (continuous outcomes) and ``logistic`` (binary outcomes), each with nested cross-validation
-  (5 outer folds, a 3-fold inner grid search), a bootstrap CI for the held-out metric, a permutation
-  null, and feature importance. A time-to-event outcome is modelled as its event indicator here.
+* machine learning: ``cox_ridge`` (L2-penalised Cox proportional hazards for time-to-event outcomes),
+  ``gradient_boosting``, ``elastic_net``, ``random_forest``, ``lasso``, ``ridge``, ``huber`` (continuous
+  outcomes) and ``logistic`` (binary outcomes), each with nested cross-validation (5 outer folds, a 3-fold
+  inner grid search), a bootstrap CI for the held-out metric, a permutation null, and feature importance.
+  For time-to-event outcomes, ``cox_ridge`` maximises the Cox partial likelihood directly and the remaining
+  ML models use inverse-probability-of-censoring weights (IPCW) evaluated by Harrell's C-index (falling back
+  to the event indicator only when too few uncensored horizon events exist).
 
 Every result is aggregate (estimates, intervals, p-values, counts). Gradient boosting is scikit-learn's
 histogram implementation, the same algorithm family as LightGBM; XGBoost and LightGBM themselves are
@@ -32,12 +35,12 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from . import analyses
+from . import analyses, survival as surv
 from .statistics import benjamini_hochberg
 
 STAT_ORDER = ("partial_correlation", "subgroup_stratified", "robust_regression", "propensity_stratification",
               "mutual_information")
-ML_ORDER = ("gradient_boosting", "elastic_net", "random_forest", "lasso", "ridge", "huber", "logistic")
+ML_ORDER = ("cox_ridge", "gradient_boosting", "elastic_net", "random_forest", "lasso", "ridge", "huber", "logistic")
 _DESCRIPTIONS = {
     "partial_correlation": "partial Spearman correlation with the confounders (Cox HR per SD for a time to event)",
     "subgroup_stratified": "effect within levels or tertiles of a covariate ('by'), with Cochran's Q and I^2",
@@ -47,19 +50,21 @@ _DESCRIPTIONS = {
                           "non-monotone dependence",
     "mediation": "indirect effect through a named 'mediator' (product of coefficients, bootstrap CI)",
     "survival_screen": "Cox hazard ratio per SD with the confounders, BH across features",
-    "gradient_boosting": "histogram gradient boosting, nested CV",
-    "elastic_net": "elastic-net regression (penalised logistic for a binary outcome), nested CV",
-    "random_forest": "random forest, nested CV",
-    "lasso": "lasso (L1-penalised logistic for a binary outcome), nested CV",
-    "ridge": "ridge (L2-penalised logistic for a binary outcome), nested CV",
+    "cox_ridge": "L2-penalised Cox proportional hazards, nested CV scored by Harrell's C-index (time to event)",
+    "gradient_boosting": "histogram gradient boosting, nested CV (IPCW C-index for time to event)",
+    "elastic_net": "elastic-net regression (penalised logistic / IPCW survival), nested CV",
+    "random_forest": "random forest, nested CV (IPCW C-index for time to event)",
+    "lasso": "lasso (L1-penalised logistic / IPCW survival), nested CV",
+    "ridge": "ridge (L2-penalised logistic / IPCW survival), nested CV",
     "huber": "Huber regression, nested CV (continuous outcomes)",
-    "logistic": "logistic regression, nested CV (binary outcomes)",
+    "logistic": "logistic regression, nested CV (binary / IPCW survival outcomes)",
 }
 
 
 def available(survival: bool) -> dict[str, list[str]]:
     stat = (["survival_screen"] if survival else []) + list(STAT_ORDER) + ["mediation"]
-    return {"stat": stat, "ml": list(ML_ORDER)}
+    ml = [m for m in ML_ORDER if m != "cox_ridge" or survival]
+    return {"stat": stat, "ml": ml}
 
 
 def describe(name: str) -> str:
@@ -76,7 +81,10 @@ def pool_of(name: str) -> str | None:
 
 def _default_order(survival: bool, binary: bool) -> dict[str, list[str]]:
     stat = (["survival_screen"] if survival else []) + list(STAT_ORDER)
-    ml = [m for m in ML_ORDER if not (m == "huber" and (binary or survival)) and not (m == "logistic" and not (binary or survival))]
+    ml = [m for m in ML_ORDER
+          if not (m == "cox_ridge" and not survival)
+          and not (m == "huber" and (binary or survival))
+          and not (m == "logistic" and not (binary or survival))]
     return {"stat": stat, "ml": ml}
 
 
@@ -297,16 +305,28 @@ def _survival_screen(frame, features, target, confounders, time, imputations, se
 
 # --- machine learning ----------------------------------------------------------------------------
 
+def _sklearn_version() -> tuple[int, int]:
+    import sklearn
+
+    parts = [int("".join(c for c in part if c.isdigit()) or 0) for part in sklearn.__version__.split(".")[:2]]
+    return (parts[0], parts[1]) if len(parts) >= 2 else (0, 0)
+
+
 def _logistic(l1_ratio: float | None = None, **kwargs: Any):
     """``LogisticRegression`` with an L1 (``l1_ratio=1``) or elastic-net (0 < ``l1_ratio`` < 1) penalty.
-    scikit-learn 1.8 deprecated ``penalty`` in favour of ``l1_ratio`` (removal in 1.10) and warns on every
-    fit that passes it; earlier versions need ``penalty``. The same model is built on either."""
-    import sklearn
+    Handles scikit-learn 1.8 (``penalty`` deprecated in favour of ``l1_ratio``) and 1.10 (``C`` deprecated
+    in favour of ``alpha = 1/C``) without emitting deprecation warnings."""
     from sklearn.linear_model import LogisticRegression
 
+    version = _sklearn_version()
+    if version >= (1, 10):
+        kwargs = dict(kwargs)
+        if "C" in kwargs and "alpha" not in kwargs:
+            kwargs["alpha"] = 1.0 / float(kwargs.pop("C"))
+        if kwargs.get("solver") == "liblinear":
+            kwargs["solver"] = "newton-cd" if l1_ratio is not None else "lbfgs"
     if l1_ratio is None:
         return LogisticRegression(**kwargs)
-    version = tuple(int("".join(c for c in part if c.isdigit()) or 0) for part in sklearn.__version__.split(".")[:2])
     if version >= (1, 8):
         return LogisticRegression(l1_ratio=l1_ratio, **kwargs)
     if l1_ratio == 1:
@@ -317,28 +337,126 @@ def _logistic(l1_ratio: float | None = None, **kwargs: Any):
 def _model(name: str, binary: bool, seed: int):
     from sklearn import ensemble, linear_model
 
+    use_alpha = _sklearn_version() >= (1, 10)
+    c_grid = {"alpha": [100.0, 10.0, 1.0, 0.1]} if use_alpha else {"C": [0.01, 0.1, 1, 10]}
+    en_grid = ({"alpha": [10.0, 1.0], "l1_ratio": [0.2, 0.5, 0.8]} if use_alpha
+               else {"C": [0.1, 1], "l1_ratio": [0.2, 0.5, 0.8]})
+    lr_grid = {"alpha": [10.0, 1.0, 0.1]} if use_alpha else {"C": [0.1, 1, 10]}
     grids: dict[str, tuple[Any, dict[str, list[Any]]]] = {
-        "ridge": ((linear_model.LogisticRegression(max_iter=2000), {"C": [0.01, 0.1, 1, 10]}) if binary else
+        "ridge": ((linear_model.LogisticRegression(max_iter=2000), c_grid) if binary else
                   (linear_model.Ridge(), {"alpha": [0.1, 1, 10, 100]})),
-        "lasso": ((_logistic(1.0, solver="liblinear", max_iter=2000),
-                   {"C": [0.01, 0.1, 1, 10]}) if binary else
+        "lasso": ((_logistic(1.0, solver="liblinear", max_iter=2000), c_grid) if binary else
                   (linear_model.Lasso(max_iter=5000), {"alpha": [0.001, 0.01, 0.1]})),
-        "elastic_net": ((_logistic(0.5, solver="saga", max_iter=3000, tol=1e-3),
-                         {"C": [0.1, 1], "l1_ratio": [0.2, 0.5, 0.8]}) if binary else
+        "elastic_net": ((_logistic(0.5, solver="saga", max_iter=3000, tol=1e-3), en_grid) if binary else
                         (linear_model.ElasticNet(max_iter=5000), {"alpha": [0.001, 0.01, 0.1], "l1_ratio": [0.2, 0.5, 0.8]})),
         # Each tree sees a quarter of the rows: at cohort scale a full forest per inner fold costs minutes.
         "random_forest": ((ensemble.RandomForestClassifier if binary else ensemble.RandomForestRegressor)(
             n_estimators=100, max_depth=10, max_samples=0.25, n_jobs=-1, random_state=seed),
             {"min_samples_leaf": [10, 40]}),
         "gradient_boosting": ((ensemble.HistGradientBoostingClassifier if binary else ensemble.HistGradientBoostingRegressor)(
-            max_iter=200, random_state=seed), {"learning_rate": [0.05, 0.1], "max_leaf_nodes": [15, 31]}),
+            max_iter=200, early_stopping=True, random_state=seed), {"learning_rate": [0.05, 0.1], "max_leaf_nodes": [15, 31]}),
         "huber": (None if binary else linear_model.HuberRegressor(max_iter=1000), {"epsilon": [1.35, 2.0]}),
-        "logistic": (linear_model.LogisticRegression(max_iter=2000) if binary else None, {"C": [0.1, 1, 10]}),
+        "logistic": (linear_model.LogisticRegression(max_iter=2000) if binary else None, lr_grid),
     }
     return grids[name]
 
 
+def _cox_ridge_ml(frame, features, target, confounders, time, imputations, seed, outer: int = 5,
+                  resamples: int = 200, **_):
+    """Nested-CV L2-penalised Cox proportional hazards scored by Harrell's C-index."""
+    from sklearn.impute import SimpleImputer
+    from sklearn.model_selection import StratifiedKFold
+    from sklearn.preprocessing import StandardScaler
+
+    if not time:
+        raise ValueError("cox_ridge applies only to a time-to-event outcome.")
+    columns = [*features, *confounders]
+    y = _num(frame, target)
+    t = _num(frame, time)
+    ok = np.isfinite(y) & np.isfinite(t) & (t > 0)
+    x, y, t = np.column_stack([_num(frame, c) for c in columns])[ok], y[ok], t[ok]
+    if len(y) < 30 or int(y.sum()) < 10:
+        raise ValueError("too few observations or events for cox_ridge")
+
+    alphas = (0.1, 1.0, 10.0, 100.0)
+
+    def fit_predict(xtr, ytr, ttr, xte, alpha):
+        imp = SimpleImputer(strategy="median").fit(xtr)
+        scl = StandardScaler().fit(imp.transform(xtr))
+        ztr = scl.transform(imp.transform(xtr))
+        zte = scl.transform(imp.transform(xte))
+        beta = surv.cox_ridge(ttr, ytr, ztr, alpha=alpha)
+        return zte @ beta
+
+    splitter = StratifiedKFold(outer, shuffle=True, random_state=seed)
+    pred, chosen = np.zeros(len(y)), []
+    for train, test in splitter.split(x, y.astype(int)):
+        inner = StratifiedKFold(3, shuffle=True, random_state=seed)
+        best_alpha, best_c = alphas[1], -1.0
+        for a in alphas:
+            scores = []
+            for itr, ite in inner.split(x[train], y[train].astype(int)):
+                r = fit_predict(x[train][itr], y[train][itr], t[train][itr], x[train][ite], a)
+                c = analyses.concordance(t[train][ite], y[train][ite], r)
+                if np.isfinite(c):
+                    scores.append(c)
+            mean_c = float(np.mean(scores)) if scores else -1.0
+            if mean_c > best_c:
+                best_c, best_alpha = mean_c, a
+        chosen.append(best_alpha)
+        pred[test] = fit_predict(x[train], y[train], t[train], x[test], best_alpha)
+
+    value = float(analyses.concordance(t, y, pred))
+    rng = np.random.default_rng(seed)
+    boots = []
+    for _ in range(min(resamples, 100)):
+        idx = rng.integers(0, len(y), len(y))
+        b = analyses.concordance(t[idx], y[idx], pred[idx])
+        if np.isfinite(b):
+            boots.append(b)
+    boots_arr = np.array(boots)
+    alpha_star = Counter(chosen).most_common(1)[0][0]
+
+    n_perm = 19
+    simple = StratifiedKFold(outer, shuffle=True, random_state=seed + 1)
+    null = []
+    for _ in range(n_perm):
+        perm = rng.permutation(len(y))
+        yp, tp = y[perm], t[perm]
+        pp = np.zeros(len(y))
+        for train, test in simple.split(x, yp.astype(int)):
+            pp[test] = fit_predict(x[train], yp[train], tp[train], x[test], alpha_star)
+        null.append(analyses.concordance(tp, yp, pp))
+
+    # Held-out C-index permutation importance on a 75/25 split.
+    tr_idx, te_idx = next(StratifiedKFold(4, shuffle=True, random_state=seed).split(x, y.astype(int)))
+    imp = SimpleImputer(strategy="median").fit(x[tr_idx])
+    scl = StandardScaler().fit(imp.transform(x[tr_idx]))
+    beta = surv.cox_ridge(t[tr_idx], y[tr_idx], scl.transform(imp.transform(x[tr_idx])), alpha=alpha_star)
+    zte = scl.transform(imp.transform(x[te_idx]))
+    base_c = float(analyses.concordance(t[te_idx], y[te_idx], zte @ beta))
+    importance = []
+    for j, col in enumerate(columns):
+        drops = []
+        for _ in range(3):
+            z_perm = zte.copy()
+            z_perm[:, j] = rng.permutation(z_perm[:, j])
+            drops.append(base_c - float(analyses.concordance(t[te_idx], y[te_idx], z_perm @ beta)))
+        importance.append({"feature": col, "importance": float(np.mean(drops))})
+    importance.sort(key=lambda r: -r["importance"])
+
+    return {"metric": "c_index", "value": value,
+            "ci95": [float(np.percentile(boots_arr, 2.5)), float(np.percentile(boots_arr, 97.5))] if len(boots_arr) else [math.nan] * 2,
+            "null_p": float((1 + np.sum(np.array(null) >= value)) / (n_perm + 1)), "null_draws": n_perm,
+            "outer_folds": outer, "best_params": {"alpha": alpha_star}, "importance": importance,
+            "n": int(len(y)), "events": int(y.sum()),
+            "note": "penalised Cox proportional hazards (time-to-event, Harrell's C-index)"}
+
+
 def _ml(name: str):
+    if name == "cox_ridge":
+        return _cox_ridge_ml
+
     def run(frame, features, target, confounders, time, imputations, seed, outer: int = 5, resamples: int = 200, **_):
         from sklearn.base import clone
         from sklearn.impute import SimpleImputer
@@ -349,8 +467,10 @@ def _ml(name: str):
 
         columns = [*features, *confounders]
         y = _num(frame, target)
-        ok = np.isfinite(y)
+        t = _num(frame, time) if time else None
+        ok = np.isfinite(y) & (np.isfinite(t) & (t > 0) if t is not None else True)
         x, y = np.column_stack([_num(frame, c) for c in columns])[ok], y[ok]
+        t = t[ok] if t is not None else None
         binary = analyses._is_binary(y) or bool(time)
         estimator, grid = _model(name, binary, seed)
         if estimator is None:
@@ -360,18 +480,31 @@ def _ml(name: str):
         scoring = "roc_auc" if binary else "r2"
         splitter = (StratifiedKFold if binary else KFold)(outer, shuffle=True, random_state=seed)
         pred, chosen = np.zeros(len(y)), []
+        used_ipcw = False
         for train, test in splitter.split(x, y if binary else None):
-            search = GridSearchCV(clone(pipe), grid, cv=3, scoring=scoring).fit(x[train], y[train])
+            fit_x, fit_y, fit_kw = x[train], y[train], {}
+            if t is not None:
+                ipcw = surv.ipcw_horizon(t[train], y[train])
+                if ipcw is not None:
+                    mask, y_tau, w_tau, _tau = ipcw
+                    fit_x, fit_y = x[train][mask], y_tau
+                    fit_kw = {"model__sample_weight": w_tau}
+                    used_ipcw = True
+            search = GridSearchCV(clone(pipe), grid, cv=3, scoring=scoring).fit(fit_x, fit_y, **fit_kw)
             chosen.append(json.dumps({k.removeprefix("model__"): v for k, v in search.best_params_.items()}, sort_keys=True))
             best = search.best_estimator_
             pred[test] = best.predict_proba(x[test])[:, 1] if binary else best.predict(x[test])
-        metric = lambda yy, pp: analyses._metric("logistic" if binary else "ols", yy, pp, None)  # noqa: E731
-        value = metric(y, pred)
+        if t is not None:
+            metric = lambda yy, pp, tt=t: analyses.concordance(tt, yy, pp)  # noqa: E731
+            value = float(metric(y, pred, t))
+        else:
+            metric = lambda yy, pp, tt=None: analyses._metric("logistic" if binary else "ols", yy, pp, None)  # noqa: E731
+            value = float(metric(y, pred))
         rng = np.random.default_rng(seed)
         boots = []
-        for _ in range(resamples):
+        for _ in range(min(resamples, 100) if t is not None else resamples):
             idx = rng.integers(0, len(y), len(y))
-            boots.append(metric(y[idx], pred[idx]))
+            boots.append(metric(y[idx], pred[idx], t[idx] if t is not None else None))
         boots = np.array([b for b in boots if np.isfinite(b)])
         params = json.loads(Counter(chosen).most_common(1)[0][0])
         fixed = clone(pipe).set_params(**{f"model__{k}": v for k, v in params.items()})
@@ -380,21 +513,59 @@ def _ml(name: str):
         method = "predict_proba" if binary else "predict"
         null = []
         for _ in range(n_perm):
-            yp = rng.permutation(y)
-            pp = cross_val_predict(fixed, x, yp, cv=simple, method=method)
-            null.append(metric(yp, pp[:, 1] if binary else pp))
+            if t is not None:
+                perm = rng.permutation(len(y))
+                yp, tp = y[perm], t[perm]
+                pp = np.zeros(len(y))
+                for tr, te in simple.split(x, yp.astype(int)):
+                    ipcw = surv.ipcw_horizon(tp[tr], yp[tr]) if used_ipcw else None
+                    m_clone = clone(fixed)
+                    if ipcw is not None:
+                        mask, y_tau, w_tau, _ = ipcw
+                        m_clone.fit(x[tr][mask], y_tau, model__sample_weight=w_tau)
+                    else:
+                        m_clone.fit(x[tr], yp[tr])
+                    pp[te] = m_clone.predict_proba(x[te])[:, 1]
+                null.append(analyses.concordance(tp, yp, pp))
+            else:
+                yp = rng.permutation(y)
+                pp = cross_val_predict(fixed, x, yp, cv=simple, method=method)
+                null.append(metric(yp, pp[:, 1] if binary else pp))
         final = clone(fixed)
-        xtr, xte, ytr, yte = train_test_split(x, y, test_size=0.25, random_state=seed,
-                                              stratify=y if binary else None)
-        final.fit(xtr, ytr)
-        imp = permutation_importance(final, xte, yte, scoring=scoring, n_repeats=3, random_state=seed)
-        importance = sorted(({"feature": c, "importance": float(v)} for c, v in zip(columns, imp.importances_mean)),
-                            key=lambda r: -r["importance"])
-        return {"metric": "auc" if binary else "r2", "value": value,
+        if t is not None:
+            tr_idx, te_idx = train_test_split(np.arange(len(y)), test_size=0.25, random_state=seed, stratify=y)
+            ipcw = surv.ipcw_horizon(t[tr_idx], y[tr_idx]) if used_ipcw else None
+            if ipcw is not None:
+                mask, y_tau, w_tau, _ = ipcw
+                final.fit(x[tr_idx][mask], y_tau, model__sample_weight=w_tau)
+            else:
+                final.fit(x[tr_idx], y[tr_idx])
+            base_c = float(analyses.concordance(t[te_idx], y[te_idx], final.predict_proba(x[te_idx])[:, 1]))
+            importance = []
+            for j, col in enumerate(columns):
+                drops = []
+                for _ in range(3):
+                    xp = x[te_idx].copy()
+                    xp[:, j] = rng.permutation(xp[:, j])
+                    drops.append(base_c - float(analyses.concordance(t[te_idx], y[te_idx], final.predict_proba(xp)[:, 1])))
+                importance.append({"feature": col, "importance": float(np.mean(drops))})
+            importance.sort(key=lambda r: -r["importance"])
+        else:
+            xtr, xte, ytr, yte = train_test_split(x, y, test_size=0.25, random_state=seed,
+                                                  stratify=y if binary else None)
+            final.fit(xtr, ytr)
+            imp = permutation_importance(final, xte, yte, scoring=scoring, n_repeats=3, random_state=seed)
+            importance = sorted(({"feature": c, "importance": float(v)} for c, v in zip(columns, imp.importances_mean)),
+                                key=lambda r: -r["importance"])
+        metric_name = "c_index" if t is not None else ("auc" if binary else "r2")
+        note = ("IPCW survival model evaluated by Harrell's C-index" if (t is not None and used_ipcw)
+                else "time to event evaluated by Harrell's C-index (few horizon events for IPCW)" if t is not None
+                else "")
+        return {"metric": metric_name, "value": value,
                 "ci95": [float(np.percentile(boots, 2.5)), float(np.percentile(boots, 97.5))] if len(boots) else [math.nan] * 2,
                 "null_p": float((1 + np.sum(np.array(null) >= value)) / (n_perm + 1)), "null_draws": n_perm,
                 "outer_folds": outer, "best_params": params, "importance": importance, "n": int(len(y)),
-                "note": "time to event modelled as its event indicator" if time else ""}
+                "note": note}
     return run
 
 

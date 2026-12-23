@@ -97,9 +97,12 @@ subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", f"{REPO}[aou
 sys.path.insert(0, str(REPO))"""),
 code("""# --- optional settings: the defaults need no editing (everything is detected automatically) ----
 CDR = os.getenv("CODAS_AOU_CDR") or os.getenv("WORKSPACE_CDR") or ""   # "<cdr-project>.<cdr-dataset>"
-REASONING_MODEL = ""   # leave empty to auto-pick the newest that answers; or a Gemini id, or a Claude id
-FAST_MODEL = ""        #   enabled in Model Garden
-LITE_MODEL = ""
+FRONTIER_MODEL = ""    # leave empty to auto-pick the newest frontier model (e.g. Carbon) that answers
+REASONING_MODEL = ""   # leave empty to auto-pick the newest reasoning model (e.g. Neon) that answers
+FAST_MODEL = ""        # leave empty to auto-pick the newest fast model (e.g. Helium) that answers
+LITE_MODEL = ""        # leave empty to auto-pick the newest lite model (e.g. Hydrogen) that answers
+VERTEX_FLEX = True     # True: attempt 50%-off Vertex Flex PayGo automatically on models that support it
+MAX_LLM_USD_PER_OUTCOME = 30.0  # per-outcome Vertex AI spending circuit breaker (0 = unlimited)
 TOP_K = 1              # outcomes to run for EACH kind (lab values, diagnoses), best first by the scan
 MAX_OUTCOMES = 2       # at most this many outcomes in all (this stage: one lab value and one diagnosis)
 TEST_ON_HOLDOUT = False  # True: each selected outcome's registered hypotheses are tested once on the sealed half
@@ -204,15 +207,16 @@ for location in LOCATIONS:
     if not fast:
         continue
     reasoning = first_working(location, REASONING_MODEL, "reasoning") or fast
+    frontier = first_working(location, FRONTIER_MODEL, "frontier") or reasoning
     lite = first_working(location, LITE_MODEL, "lite") or fast
-    chosen = (location, reasoning, fast, lite)
+    chosen = (location, frontier, reasoning, fast, lite)
     break
 if not chosen:
     for row in attempts:
         print(" | ".join(map(str, row)))
     raise SystemExit("No Gemini model answered from this project. Copy the table above (it holds no participant "
                      "data) and share it to decide the fix.")
-location, REASONING_MODEL, FAST_MODEL, LITE_MODEL = chosen
+location, FRONTIER_MODEL, REASONING_MODEL, FAST_MODEL, LITE_MODEL = chosen
 
 os.environ.update({
     "CODAS_AOU_MODE": "1",
@@ -220,10 +224,13 @@ os.environ.update({
     "GOOGLE_CLOUD_PROJECT": project,
     "GOOGLE_CLOUD_LOCATION": location,
     "CODAS_AOU_CDR": CDR,
+    "CODAS_GEMINI_FRONTIER_MODEL": FRONTIER_MODEL,
     "CODAS_GEMINI_REASONING_MODEL": REASONING_MODEL,
     "CODAS_GEMINI_FAST_MODEL": FAST_MODEL,
     "CODAS_GEMINI_LITE_MODEL": LITE_MODEL,
-    "CODAS_GEMINI_MODELS": ",".join(dict.fromkeys([FAST_MODEL, REASONING_MODEL])),  # literature search
+    "CODAS_VERTEX_FLEX": "1" if VERTEX_FLEX else "0",
+    "CODAS_MAX_LLM_USD_PER_OUTCOME": str(MAX_LLM_USD_PER_OUTCOME),
+    "CODAS_GEMINI_MODELS": ",".join(dict.fromkeys([FAST_MODEL, REASONING_MODEL, FRONTIER_MODEL])),  # literature search
 })
 for key in ("GOOGLE_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
     os.environ.pop(key, None)   # AoU mode refuses consumer API keys
@@ -242,8 +249,9 @@ def priced(model):
 
 display(Markdown("**Environment** (where this run executes; useful when something goes wrong)"))
 display(views.fit(views.environment_table(job.environment(), **{
-    "project": project, "CDR": CDR, "Vertex location": location, "reasoning model": priced(REASONING_MODEL),
-    "fast model": priced(FAST_MODEL), "lite model": priced(LITE_MODEL)})))
+    "project": project, "CDR": CDR, "Vertex location": location, "frontier model": priced(FRONTIER_MODEL),
+    "reasoning model": priced(REASONING_MODEL), "fast model": priced(FAST_MODEL),
+    "lite model": priced(LITE_MODEL), "Vertex Flex": "enabled (auto-fallback)" if VERTEX_FLEX else "off"})))
 display(Markdown("**Model probe** (each tier's candidates, newest first; the first that answered is used)"))
 display(views.fit(views.pd.DataFrame(attempts, columns=["location", "model", "result", "seconds"])))"""),
 md("## 2. Checks: CDR schema and outcome catalog"),

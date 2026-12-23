@@ -105,9 +105,13 @@ def test_costs_use_the_listed_price_of_the_served_model(monkeypatch):
     monkeypatch.delenv("CODAS_MODEL_PRICES_JSON", raising=False)
     assert model_tiers.price("gemini-3.5-flash-lite-001") == (0.30, 2.50)  # a dated version: its base model
     assert model_tiers.price("gemini-3.5-flash-001") == (1.5, 9.0)
+    assert model_tiers.price("gemini-4-carbon") == (4.0, 20.0)
+    assert model_tiers.price("gemini-4-neon") == (3.0, 15.0)
+    assert model_tiers.price("gemini-helium") == (1.50, 7.50)
+    assert model_tiers.price("gemini-4-hydrogen") == (1.50, 7.50)
     assert model_tiers.price("an-unlisted-model") is None
     monkeypatch.setenv("CODAS_MODEL_PRICES_JSON", "not json")
-    assert model_tiers.price("gemini-4-argon") == (2.0, 10.0)
+    assert model_tiers.price("gemini-4-argon") == (4.0, 20.0)  # Dec 2026 post-intro rate
     records = {"calls": [{"kind": "model", "agent": "a", "start": 0, "end": 1, "model": "an-unlisted-model",
                             "prompt": 10, "output": 5, "total": 15}], "reads": {}, "started": 0}
     tables = execution_tables(records)

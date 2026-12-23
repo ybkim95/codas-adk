@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import os
 import re
 import time
 from typing import Any
@@ -32,18 +33,28 @@ from codas.core import model_tiers
 
 # Tools whose calls change the analysis design that later agents work on.
 DESIGN_TOOLS = ("set_target", "record_data_memo", "declare_confounders", "exclude_features", "propose_feature",
-                "register_hypotheses", "record_gap_analysis")
+                "define_phenotype", "register_hypotheses", "withdraw_hypothesis", "record_gap_analysis")
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\??\}")
 _TOKENS = ("prompt", "output", "thoughts", "cached", "tool_prompt", "total")
 LOGGER = logging.getLogger("codas.aou.execution")
 
 
-def _usage(response: Any) -> dict[str, int]:
+class BudgetExceededError(RuntimeError):
+    """The outcome or run reached its configured Vertex AI / Gemini USD spending cap."""
+
+
+def _usage(response: Any) -> dict[str, Any]:
     usage = getattr(response, "usage_metadata", None)
+    if usage is None:
+        return {}
     fields = {"prompt": "prompt_token_count", "output": "candidates_token_count", "thoughts": "thoughts_token_count",
               "cached": "cached_content_token_count", "tool_prompt": "tool_use_prompt_token_count",
               "total": "total_token_count"}
-    return {k: int(getattr(usage, v, None) or 0) for k, v in fields.items()} if usage is not None else {}
+    out: dict[str, Any] = {k: int(getattr(usage, v, None) or 0) for k, v in fields.items()}
+    traffic = getattr(usage, "traffic_type", None)
+    if traffic:
+        out["traffic_type"] = getattr(traffic, "name", None) or str(traffic)
+    return out
 
 
 def reads_of(agent: Any) -> list[str]:
@@ -57,26 +68,50 @@ def _error_text(error: Exception) -> str:
 
 
 def _quietly(callback: Any) -> Any:
-    """Bookkeeping must never stop a run: a callback that fails records nothing and lets the run go on."""
+    """Bookkeeping must never stop a run: a callback that fails records nothing and lets the run go on.
+    ``BudgetExceededError`` is an intentional spending guard, so it always propagates."""
     @functools.wraps(callback)
     async def wrapper(self: Any, **kwargs: Any) -> None:
         try:
             await callback(self, **kwargs)
+        except BudgetExceededError:
+            raise
         except Exception as exc:  # noqa: BLE001
             LOGGER.debug("execution record skipped in %s: %s", callback.__name__, exc)
         return None
     return wrapper
 
 
-class ExecutionPlugin(BasePlugin):
-    """Records every agent turn, model call and tool call; see the module docstring."""
+def _call_cost(usage: dict[str, Any], model: str | None) -> float | None:
+    tokens_in = int(usage.get("prompt") or 0) + int(usage.get("tool_prompt") or 0)
+    tokens_out = int(usage.get("output") or 0) + int(usage.get("thoughts") or 0)
+    cached = int(usage.get("cached") or 0)
+    flex = model_tiers.is_flex_traffic(usage.get("traffic_type"))
+    return model_tiers.cost(model, tokens_in, tokens_out, cached_tokens=cached, flex=flex)
 
-    def __init__(self, name: str = "codas_execution") -> None:
+
+class ExecutionPlugin(BasePlugin):
+    """Records every agent turn, model call and tool call; optionally enforces a USD spending budget."""
+
+    def __init__(self, name: str = "codas_execution", max_cost_usd: float | None = None) -> None:
         super().__init__(name=name)
         self.calls: list[dict[str, Any]] = []
         self.reads: dict[str, list[str]] = {}
         self._open: dict[Any, float] = {}
         self.started = time.time()
+        self.spent_usd = 0.0
+        if max_cost_usd is None:
+            raw = os.getenv("CODAS_MAX_LLM_USD_PER_OUTCOME", "0").strip()
+            try:
+                max_cost_usd = float(raw or 0)
+            except ValueError:
+                max_cost_usd = 0.0
+        self.max_cost_usd = max(float(max_cost_usd), 0.0)
+
+    def _charge(self, usage: dict[str, Any], model: str | None) -> None:
+        c = _call_cost(usage, model)
+        if c:
+            self.spent_usd += c
 
     def _close(self, key: Any) -> float:
         return self._open.pop(key, time.time())
@@ -100,6 +135,10 @@ class ExecutionPlugin(BasePlugin):
 
     @_quietly
     async def before_model_callback(self, *, callback_context: Any, llm_request: Any) -> None:
+        if self.max_cost_usd > 0 and self.spent_usd >= self.max_cost_usd:
+            raise BudgetExceededError(
+                f"LLM spending (${self.spent_usd:.2f}) reached the per-outcome cap (${self.max_cost_usd:.2f})."
+            )
         self._open[self._model_key(callback_context)] = time.time()
 
     @_quietly
@@ -107,10 +146,13 @@ class ExecutionPlugin(BasePlugin):
         if getattr(llm_response, "partial", False):
             return  # a streamed fragment; the complete response is recorded
         start = self._close(self._model_key(callback_context))
+        usage = _usage(llm_response)
+        served = getattr(llm_response, "model_version", None)
+        self._charge(usage, served)
         self.calls.append({"kind": "model", "agent": callback_context.agent_name, "start": start, "end": time.time(),
-                           "model": getattr(llm_response, "model_version", None),
+                           "model": served,
                            "finish": str(getattr(llm_response, "finish_reason", "") or ""),
-                           "error": getattr(llm_response, "error_code", None), **_usage(llm_response)})
+                           "error": getattr(llm_response, "error_code", None), **usage})
 
     @_quietly
     async def on_model_error_callback(self, *, callback_context: Any, llm_request: Any, error: Exception) -> None:
@@ -127,8 +169,11 @@ class ExecutionPlugin(BasePlugin):
         from codas.agents.tools import take_model_usage
 
         start = self._close(("tool", tool_context.function_call_id))
+        usages = take_model_usage(tool_context.function_call_id)
+        for u in usages:
+            self._charge(u, u.get("model"))
         return {"kind": "tool", "agent": tool_context.agent_name, "tool": tool.name, "start": start,
-                "end": time.time(), "error": error, "model_usage": take_model_usage(tool_context.function_call_id)}
+                "end": time.time(), "error": error, "model_usage": usages}
 
     @_quietly
     async def after_tool_callback(self, *, tool: Any, tool_args: dict[str, Any], tool_context: Any,
@@ -155,8 +200,9 @@ class ExecutionPlugin(BasePlugin):
 
 def _row(agents: dict[str, dict[str, Any]], name: str) -> dict[str, Any]:
     return agents.setdefault(name, {"agent": name, "turns": 0, "active_s": 0.0, "model_calls": 0, "model_errors": 0,
-                                    "tool_calls": 0, "tool_errors": 0, "tools": {}, **{k: 0 for k in _TOKENS},
-                                    "search_queries": 0, "models": {}, "cost_usd": 0.0, "_priced": True})
+                                    "flex_calls": 0, "tool_calls": 0, "tool_errors": 0, "tools": {},
+                                    **{k: 0 for k in _TOKENS}, "search_queries": 0, "search_cost_usd": 0.0,
+                                    "models": {}, "cost_usd": 0.0, "_priced": True})
 
 
 def _add_usage(a: dict[str, Any], usage: dict[str, Any], model: str | None) -> None:
@@ -164,9 +210,12 @@ def _add_usage(a: dict[str, Any], usage: dict[str, Any], model: str | None) -> N
         a[k] += int(usage.get(k) or 0)
     if model:
         a["models"][model] = a["models"].get(model, 0) + 1
+    flex = model_tiers.is_flex_traffic(usage.get("traffic_type"))
+    if flex:
+        a["flex_calls"] += 1
     tokens_in = int(usage.get("prompt") or 0) + int(usage.get("tool_prompt") or 0)
     tokens_out = int(usage.get("output") or 0) + int(usage.get("thoughts") or 0)
-    cost = model_tiers.cost(model, tokens_in, tokens_out)
+    cost = _call_cost(usage, model)
     if cost is None and (tokens_in or tokens_out):
         a["_priced"] = False
     a["cost_usd"] += cost or 0.0
@@ -198,6 +247,7 @@ def execution_tables(snapshot: dict[str, Any]) -> dict[str, Any]:
                 a["search_queries"] += int(usage.get("search_queries") or 0)
     for a in agents.values():
         a["active_s"] = round(a["active_s"], 1)
+        a["search_cost_usd"] = round(model_tiers.search_cost(a["search_queries"]), 4)
         a["cost_usd"] = round(a["cost_usd"], 4) if a.pop("_priced") else None
 
     turns = sorted((r for r in records if r["kind"] == "agent" and not r.get("container")), key=lambda r: r["start"])
@@ -214,8 +264,12 @@ def execution_tables(snapshot: dict[str, Any]) -> dict[str, Any]:
             if writer and writer != turn["agent"]:
                 flow[(writer, key, turn["agent"])] = flow.get((writer, key, turn["agent"]), 0) + 1
     # Design changes, each placed in the discovery round during which it was made (0 = before the first).
-    rounds_done = sorted(r["end"] for r in records
-                         if r["kind"] == "tool" and r["tool"] == "run_discovery_round" and not r.get("error"))
+    # Recognises both legacy LLM tool calls (run_discovery_round) and deterministic SearchRunner turns.
+    rounds_done = sorted(
+        r["end"] for r in records
+        if (r["kind"] == "tool" and r["tool"] == "run_discovery_round" and not r.get("error"))
+        or (r["kind"] == "agent" and r["agent"] == "search_agent" and not r.get("container"))
+    )
     changes = [{"agent": r["agent"], "tool": r["tool"], "round": sum(1 for t in rounds_done if t <= r["start"]),
                 "at_s": round(r["start"] - started, 1), "error": bool(r.get("error"))}
                for r in sorted((r for r in records if r["kind"] == "tool"), key=lambda r: r["start"])
@@ -229,9 +283,11 @@ def execution_tables(snapshot: dict[str, Any]) -> dict[str, Any]:
     ends = [r["end"] for r in records if r["kind"] in ("agent", "model", "tool")]
     totals = {"agents": len(rows), "model_calls": sum(a["model_calls"] for a in rows),
               "model_errors": sum(a["model_errors"] for a in rows),
+              "flex_calls": sum(a["flex_calls"] for a in rows),
               "tool_calls": sum(a["tool_calls"] for a in rows), "tool_errors": sum(a["tool_errors"] for a in rows),
               **{k: sum(a[k] for a in rows) for k in _TOKENS if k != "total"},
               "tokens": sum(a["total"] for a in rows), "search_queries": sum(a["search_queries"] for a in rows),
+              "search_cost_usd": round(sum(a["search_cost_usd"] for a in rows), 2),
               "models": _merge(a["models"] for a in rows),
               "cost_usd": (None if any(a["cost_usd"] is None for a in rows)
                            else round(sum(a["cost_usd"] for a in rows), 2)),
@@ -261,12 +317,20 @@ def totals_text(totals: dict[str, Any]) -> str:
     cost = ("unknown (a model without a listed price)" if totals.get("cost_usd") is None
             else f"about ${totals['cost_usd']:,.2f}")
     models = ", ".join(f"{k} x{v}" for k, v in (totals.get("models") or {}).items()) or "none"
+    extras = []
+    if totals.get("flex_calls"):
+        extras.append(f"{totals['flex_calls']} Flex")
+    if totals.get("cached"):
+        extras.append(f"{totals['cached']:,} cached")
+    if totals.get("search_queries"):
+        extras.append(f"{totals['search_queries']} search queries (<= ${totals.get('search_cost_usd', 0):,.2f})")
+    extra_text = f" [{', '.join(extras)}]" if extras else ""
     return (f"{totals.get('agents', 0)} agents; {totals.get('model_calls', 0)} model calls "
             f"({totals.get('model_errors', 0)} failed); {totals.get('tool_calls', 0)} tool calls "
             f"({totals.get('tool_errors', 0)} failed); {totals.get('tokens', 0):,} tokens "
             f"({totals.get('prompt', 0):,} prompt, {totals.get('output', 0):,} output, "
             f"{totals.get('thoughts', 0):,} thinking); {totals.get('wall_s', 0) / 60:.1f} min; models served: "
-            f"{models}; model cost {cost} at list prices.")
+            f"{models}; model cost {cost} at list prices{extra_text}.")
 
 
 def execution_markdown(tables: dict[str, Any]) -> str:

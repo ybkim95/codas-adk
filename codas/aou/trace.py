@@ -27,6 +27,8 @@ _MD_VALUE_LIMIT = 1500  # characters of a tool payload shown in the readable tra
 
 
 def _leaves(node: Any) -> list[Any]:
+    if getattr(node, "conditional_children", False):
+        return [node]
     children = list(getattr(node, "sub_agents", None) or [])
     if not children:
         return [node]

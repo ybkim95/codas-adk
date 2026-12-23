@@ -23,11 +23,40 @@ Each look at a holdout is a chance at a false replication, so the ledger decides
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import json
 import math
+import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+
+_THREAD_LOCK = threading.Lock()
+
+
+@contextmanager
+def ledger_lock(out_dir: Path) -> Iterator[None]:
+    """Exclusive cross-thread & cross-process lock around holdout ledger read-decide-append."""
+    lock_path = Path(out_dir) / f"{LEDGER_NAME}.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with _THREAD_LOCK:
+        fh = lock_path.open("a+", encoding="utf-8")
+        try:
+            try:
+                import fcntl
+
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            except ImportError:  # pragma: no cover - non-POSIX fallback
+                pass
+            yield
+        finally:
+            try:
+                import fcntl
+
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except ImportError:  # pragma: no cover
+                pass
+            fh.close()
 
 LEDGER_NAME = "holdout_ledger.jsonl"
 ALPHA = 0.05
@@ -154,9 +183,11 @@ def decide(prior: list[dict[str, Any]], prereg: dict[str, Any], rows: list[dict[
 
 def append(out_dir: Path, key: str, entries: list[dict[str, Any]]) -> None:
     path = Path(out_dir) / LEDGER_NAME
+    path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
         for e in entries:
             fh.write(json.dumps({**e, "key": key}, default=str) + "\n")
+        fh.flush()
 
 
 def mark_opened(out_dir: Path, key: str, outcomes: list[tuple[str, dict[str, Any] | None]], reason: str) -> None:

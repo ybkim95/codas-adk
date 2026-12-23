@@ -135,16 +135,40 @@ def test_the_method_runner_does_not_block_the_event_loop(monkeypatch):
     assert waited is not None and waited < 1.0
 
 
-def test_the_discovery_round_tool_computes_off_the_event_loop():
-    """ADK runs a synchronous tool on the event loop; the round's tool is an async twin with the same name,
-    parameters and description, which computes in a worker thread."""
+def test_the_discovery_round_tool_computes_off_the_event_loop(monkeypatch):
+    """SearchRunner runs run_discovery_round off the event loop, and every heavy analysis/DSL tool
+    registered on LLM agents is an async coroutine twin preserving the exact ADK declaration."""
+    import asyncio
     import inspect
+    import time
 
     from google.adk.tools.function_tool import FunctionTool
 
-    from codas.agents import agent
+    from codas.agents import agent, runners
 
-    (tool,) = agent.search_agent.tools
-    assert inspect.iscoroutinefunction(tool)
-    assert (FunctionTool(tool)._get_declaration().model_dump(exclude_none=True)
-            == FunctionTool(tools.run_discovery_round)._get_declaration().model_dump(exclude_none=True))
+    # 1. SearchRunner does not block the event loop when run_discovery_round is slow.
+    monkeypatch.setattr(runners, "run_discovery_round", lambda ctx: time.sleep(2) or {"round": 0})
+    ctx = SimpleNamespace(session=SimpleNamespace(state={}), invocation_id="i", branch=None)
+
+    async def limited():
+        started = time.monotonic()
+        try:
+            await asyncio.wait_for(agent.search_agent._run_async_impl(ctx).__anext__(), timeout=0.2)
+        except (asyncio.TimeoutError, TimeoutError):
+            return time.monotonic() - started
+        return None
+
+    waited = asyncio.run(limited())
+    assert waited is not None and waited < 1.0
+
+    # 2. Heavy analysis and DSL tools on LLM agents are async twins with matching tool declarations.
+    for fn, raw in (
+        (agent._ASYNC_DEFINE_PHENOTYPE, tools.define_phenotype),
+        (agent._ASYNC_SURVIVAL_SCREEN, tools.run_survival_screen),
+        (agent._ASYNC_NONLINEAR, tools.run_nonlinear_model),
+        (agent._ASYNC_MIXED, tools.run_mixed_model),
+        (agent._ASYNC_RUN_METHOD, tools.run_method),
+    ):
+        assert inspect.iscoroutinefunction(fn)
+        assert (FunctionTool(fn)._get_declaration().model_dump(exclude_none=True)
+                == FunctionTool(raw)._get_declaration().model_dump(exclude_none=True))

@@ -160,14 +160,14 @@ def test_rerun_resumes_and_redoes_only_what_is_missing_or_stale(synthetic_explor
 def test_each_model_tier_backs_up_the_other():
     from codas.agents import agent
 
-    reasoning, fast = agent.REASONING_MODEL, agent.FAST_MODEL
-    if reasoning.model == fast.model:
-        pytest.skip("a single model serves both tiers")
-    assert [m.model for m in reasoning.models][:2] == [reasoning.model, fast.model]
-    assert [m.model for m in fast.models][:2] == [fast.model, reasoning.model]
-    lite = agent.LITE_MODEL
-    if lite.model not in (reasoning.model, fast.model):
-        assert [m.model for m in lite.models] == [lite.model, fast.model, reasoning.model]
+    frontier, reasoning, fast, lite = (agent.FRONTIER_MODEL, agent.REASONING_MODEL,
+                                       agent.FAST_MODEL, agent.LITE_MODEL)
+    if len({frontier.model, reasoning.model, fast.model}) < 3:
+        pytest.skip("tiers share a single forced model")
+    assert [m.model for m in frontier.models][:3] == [frontier.model, reasoning.model, fast.model]
+    assert [m.model for m in reasoning.models][:3] == [reasoning.model, frontier.model, fast.model]
+    assert [m.model for m in fast.models][:3] == [fast.model, lite.model, reasoning.model]
+    assert [m.model for m in lite.models][:3] == [lite.model, fast.model, reasoning.model]
 
 
 class _Silent(BaseLlm):
@@ -201,6 +201,7 @@ def test_an_outcome_past_its_time_budget_is_stopped(monkeypatch):
     async def forever(*_args, **_kwargs):
         await asyncio.sleep(3600)
 
+    monkeypatch.setenv("CODAS_AOU_MODE", "1")
     monkeypatch.setattr(runner, "_run_agents_async", forever)
     monkeypatch.setattr(runner, "check_llm_backend", lambda: None)
     with pytest.raises(TimeoutError, match="did not finish within"):
@@ -404,16 +405,20 @@ def test_agents_run_on_the_current_model_tiers_with_a_thinking_level():
     from codas.agents import agent
     from codas.core import model_tiers
 
-    lite = {"gapcheck_agent", "artifact_agent", "lessons_agent"}
-    fast = {"search_agent", "statistical_interpreter", "ml_interpreter"}
+    frontier = {"hypotheses_agent", "hypothesis_reviewer", "critic_agent", "candidate_critic", "report_reviewer"}
+    lite = {"scout_agent", "lessons_agent"}
+    fast = {"statistical_interpreter", "ml_interpreter"}
+    medium_override = {"critic_agent", "report_reviewer"}
     superseded = set(model_tiers.SUPERSEDED)
     for a in _llm_agents(agent.root_agent):
-        tier = "lite" if a.name in lite else "fast" if a.name in fast else "reasoning"
+        tier = ("frontier" if a.name in frontier
+                else "lite" if a.name in lite
+                else "fast" if a.name in fast
+                else "reasoning")
         assert a.model.model == model_tiers.model(tier), a.name
         assert not superseded & {m.model for m in a.model.models}, a.name
         level = a.generate_content_config.thinking_config.thinking_level
-        expected = ("HIGH" if a.name in {"hypotheses_agent", "hypothesis_reviewer"}
-                    else model_tiers.THINKING[tier])
+        expected = ("MEDIUM" if a.name in medium_override else model_tiers.THINKING[tier])
         assert str(getattr(level, "value", level)) == expected, a.name
 
 

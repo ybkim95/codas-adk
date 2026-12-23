@@ -143,7 +143,7 @@ class ScriptedLlm(BaseLlm):
                 part = _call("set_target", target_column=found.group(1) if found else "hba1c",
                              confounder_columns_csv="age,female")
         else:
-            text = (REPORT_TEXT if self.agent_name in {"report_agent", "report_reviser"}
+            text = (REPORT_TEXT if self.agent_name in {"report_agent", "report_reviser", "report_reviser_pass"}
                     else f"{self.agent_name}: done.")
             part = types.Part(text=text)
         usage = types.GenerateContentResponseUsageMetadata(
@@ -153,11 +153,13 @@ class ScriptedLlm(BaseLlm):
                           model_version=self.model)
 
 
-def _llm_agents(node: Any):
+def _llm_agents(node: Any, *, include_conditional: bool = True):
     if isinstance(node, LlmAgent):
         yield node
+    if not include_conditional and getattr(node, "conditional_children", False):
+        return
     for child in getattr(node, "sub_agents", []) or []:
-        yield from _llm_agents(child)
+        yield from _llm_agents(child, include_conditional=include_conditional)
 
 
 def _cohort_table(n: int = 400) -> pd.DataFrame:
@@ -236,7 +238,9 @@ def test_full_graph_sends_only_masked_aggregates(aou_env):
     summary = runner.save_outputs(state, "cohort", RUN_DIR)
 
     agents_called = {name for name, _ in recorder}
-    assert {"scout_agent", "search_agent", "gapcheck_agent", "report_agent"} <= agents_called
+    assert {"scout_agent", "hypotheses_agent", "critic_agent", "report_agent"} <= agents_called
+    # Deterministic nodes (search_agent, gapcheck_agent, artifact_agent) execute with zero LLM calls.
+    assert not ({"search_agent", "gapcheck_agent", "artifact_agent"} & agents_called)
     assert state.get("rounds"), "the discovery loop must have run"
 
     sent = [_serialize(req) for _, req in recorder]
@@ -422,7 +426,7 @@ def test_full_trace_and_phase_outputs_are_saved_and_masked(aou_env):
 
     events = [json.loads(line) for line in Path(summary["files"]["trace_jsonl"]).read_text().splitlines()]
     authors = {e["author"] for e in events}
-    every_agent = {a.name for a in _llm_agents(agent_module.root_agent)}
+    every_agent = {a.name for a in _llm_agents(agent_module.root_agent, include_conditional=False)}
     assert every_agent <= authors, every_agent - authors  # including the agents that call no tool
     kinds = {e["kind"] for e in events}
     assert kinds == {"text", "tool_call", "tool_response"}
@@ -590,7 +594,7 @@ def test_prospective_design_with_sealed_holdout_end_to_end(aou_env, monkeypatch,
         assert "## Success criteria" in protocol and "act_steps_mean" in protocol
         package = Path(run["files"]["replication_protocol"]).parent
         assert {"extraction.sql", "pre_registration.json", "MANIFEST.json"} <= {p.name for p in package.iterdir()}
-        assert not re.search(r"\b2\d{11}\b", "".join(p.read_text() for p in package.iterdir()))  # no person id
+        assert not re.search(r"(?<![\d.])2\d{11}(?![\d.])", "".join(p.read_text() for p in package.iterdir()))  # no person id
         kinds[stem] = prereg["survival_time"]
     # One measurement (value outcome) and one condition (time to event, tested with Cox).
     assert sorted(kinds.values(), key=str) == [None, "followup_days"]

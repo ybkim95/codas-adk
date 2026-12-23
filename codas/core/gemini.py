@@ -15,8 +15,8 @@ from codas.core.settings import load_local_env
 load_local_env()
 
 
-# The fast, reasoning and lite tiers' newest models (codas/core/model_tiers.py), in that order.
-DEFAULT_MODELS = [model_tiers.CANDIDATES[tier][0] for tier in ("fast", "reasoning", "lite")]
+# The fast, reasoning, lite and frontier tiers' newest models (codas/core/model_tiers.py), in that order.
+DEFAULT_MODELS = [model_tiers.CANDIDATES[tier][0] for tier in ("fast", "reasoning", "lite", "frontier")]
 # Superseded names run on their successor instead of surfacing a 404.
 MODEL_ALIASES = dict(model_tiers.SUPERSEDED)
 
@@ -172,9 +172,12 @@ def _usage(response: Any, model: str, queries: list[str], attempts: int, rate_li
     def count(name: str) -> int:
         return int(getattr(meta, name, None) or 0)
 
+    traffic = getattr(meta, "traffic_type", None)
+    traffic_name = getattr(traffic, "name", None) or (str(traffic) if traffic else "")
     return {"model": getattr(response, "model_version", None) or model, "prompt": count("prompt_token_count"),
-            "tool_prompt": count("tool_use_prompt_token_count"), "output": count("candidates_token_count"),
-            "thoughts": count("thoughts_token_count"), "total": count("total_token_count"),
+            "cached": count("cached_content_token_count"), "tool_prompt": count("tool_use_prompt_token_count"),
+            "output": count("candidates_token_count"), "thoughts": count("thoughts_token_count"),
+            "total": count("total_token_count"), "traffic_type": traffic_name,
             "search_queries": len(queries), "attempts": attempts, "rate_limited": rate_limited}
 
 
@@ -199,6 +202,9 @@ def generate_grounded_reply(
     attempts = rate_limited = 0
     for candidate_model in _candidate_models(model):
         response = None
+        use_flex = (model_tiers.flex_enabled()
+                    and os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").upper() == "TRUE"
+                    and candidate_model not in model_tiers.NO_FLEX_MODELS)
         # A 429 (the search tool's per-minute quota) is retried with backoff before moving on.
         for attempt in range(_GROUNDING_RETRIES + 1):
             attempts += 1
@@ -207,20 +213,29 @@ def generate_grounded_reply(
 
                 client = _client()
                 prompt = f"{context.strip()}\n\nTask:\n{message}".strip()
+                cfg_kwargs: dict[str, Any] = {
+                    "tools": [types.Tool(google_search=types.GoogleSearch())],
+                    "temperature": 0.1,
+                    "max_output_tokens": max_output_tokens,
+                }
+                if use_flex:
+                    cfg_kwargs["http_options"] = types.HttpOptions(headers=dict(model_tiers.FLEX_HEADERS))
                 response = client.models.generate_content(
                     model=candidate_model,
                     contents=prompt,
-                    config=types.GenerateContentConfig(
-                        tools=[types.Tool(google_search=types.GoogleSearch())],
-                        temperature=0.1,
-                        max_output_tokens=max_output_tokens,
-                    ),
+                    config=types.GenerateContentConfig(**cfg_kwargs),
                 )
                 break
             except Exception as exc:
                 last_error = str(exc)
+                if use_flex and model_tiers.is_flex_unsupported_error(exc):
+                    model_tiers.NO_FLEX_MODELS.add(candidate_model)
+                    use_flex = False
+                    continue
                 rate_limited += int(_rate_limited(last_error))
                 if _rate_limited(last_error) and attempt < _GROUNDING_RETRIES:
+                    if use_flex and attempt == _GROUNDING_RETRIES - 1:
+                        use_flex = False  # final try on standard tier if Flex is busy
                     _sleep(_backoff(attempt))
                     continue
                 break

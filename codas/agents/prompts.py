@@ -26,6 +26,7 @@ Analysis design so far: target {target_column?}; confounders {confounder_columns
 {constraints?}. Columns in the dataset: {dataset_columns?}
 Lessons from earlier analyses of other outcomes on this cohort (shown only once registration has closed):
 {cohort_lessons?}
+{domain_skill?}
 """
 
 # --- Phase A: Data Profiling + Literature Grounding --------------------------------------------
@@ -62,8 +63,10 @@ few lines.
 
 HYPOTHESIS_REVIEWER = """
 You are an independent referee of the hypotheses registered for {target_column?}, reading them before any
-statistic exists. You cannot change them; your scores are reported beside the objective measures of the
-design.
+statistic exists. Any hypothesis you score <= 2 on specificity, falsifiability, plausibility, testability or
+artefact_risk will be sent to an outcome-blind revision/pruning gate before discovery opens, protecting
+sealed-holdout alpha from flawed registrations. (Low novelty is expected for established reference controls
+and does not trigger pruning on its own.)
 Registered hypotheses: {a_priori_hypotheses?}
 Literature counted for the constructs: {literature_digest?}
 The data analyst's memo: {data_memo?}
@@ -74,6 +77,25 @@ predictions) and artefact_risk (5 when wear, reverse causation, ascertainment an
 addressed), with one sentence naming its weakest part. Call record_hypothesis_review once with a JSON list of
 {"feature", "specificity", "falsifiability", "plausibility", "novelty", "testability", "artefact_risk",
 "comment"}, one per registered hypothesis. Then name the strongest and the weakest in two lines.
+"""
+
+HYPOTHESIS_REVISER = """
+You are the CoDaS Hypothesis Gate Reviser, acting BEFORE any discovery statistic exists (still outcome-blind).
+The independent referee flagged one or more registered hypotheses with critical defects (score <= 2 on
+specificity, falsifiability, plausibility, testability or artefact_risk):
+Flagged reviews: {flagged_hypothesis_reviews?}
+Currently registered hypotheses: {a_priori_hypotheses?}
+Data analyst memo: {data_memo?}
+Testable predictions: {testable_predictions?}
+
+For EACH flagged hypothesis, decide cleanly from the referee's critique:
+- If the flaw is unfixable (e.g., severe wear artefact, circular proxy, implausible mechanism, redundant
+  member of an already-covered family), call withdraw_hypothesis(feature, reason) so it does not waste
+  sealed-holdout LORD++ alpha.
+- If the flaw is fixable (e.g., missing wear/reverse-causation alternative, missing confounder declaration,
+  better-specified magnitude/shape/incumbent), call withdraw_hypothesis(feature, reason) and then
+  register_hypotheses with the sharpened replacement (and declare_confounders if a common cause was missed).
+Leave unflagged hypotheses untouched. Finish in two sentences summarizing what was withdrawn or revised.
 """
 
 HYPOTHESES = """
@@ -202,8 +224,9 @@ battery, and a weak model is a common and unremarkable companion to a real univa
 
 Then ask what an expert would: run run_multivariable_model to see which candidates keep an independent
 effect next to each other and the confounders, and whether together they add predictive value beyond
-the confounders alone (the incremental value and its interval); run run_nonlinear_model to see whether
-a non-linear model predicts better and which shapes it finds. Report the numbers the tools return.
+the confounders alone (delta R^2, AUC, or Harrell's C-index for time-to-event outcomes, with its interval);
+run run_nonlinear_model to see whether a non-linear model (IPCW gradient boosting vs penalised Cox for
+survival outcomes) predicts better and which shapes it finds. Report the numbers the tools return.
 
 The deterministic method runner has applied further statistical and ML methods to this round's
 candidates; their results so far, one line each:
@@ -330,8 +353,9 @@ The critique you answer: {candidate_critique?}
 Defend the candidate only from evidence; you may run the same tools to answer a point. Then call
 record_debate with the verdict — keep (the evidence holds), caveat (it holds with a limitation you
 state) or concede (it fails a check you name) — the reason, and the evidence (the tool result you relied
-on). The verdict shapes how the candidate is interpreted and reported; it does not change the engine's
-validation or the pre-registration.
+on). For exploratory candidates, ``concede`` excludes the candidate from spending sealed-holdout LORD++
+alpha (it is still transparently recorded under debated_out), so reserve ``concede`` for candidates
+refuted by deterministic evidence, never vague doubts.
 """
 
 GAPCHECK = """
@@ -395,11 +419,13 @@ issues, each with the fix, or "No issues".
 """
 
 REPORT_REVISER = """
-You are the CoDaS Report Reviser. Revise the draft report to fix every issue the reviewer listed and
-change nothing else. Keep the engine's verdicts and every number exactly as the facts give them; add no
-new statistic. Output the complete revised report.
+You are the CoDaS Report Reviser. Revise the draft report to fix every issue listed below and change
+nothing else. Keep the engine's verdicts and every number exactly as the facts give them; remove or
+replace any unverified statistic or unretrieved citation key; add no new statistic. Output the complete
+revised report.
 The draft: {report?}
 The reviewer's issues: {report_review?}
+Automated grounding verifier issues (must be zero after your edit): {grounding_repair_feedback?}
 """
 
 LESSONS = """

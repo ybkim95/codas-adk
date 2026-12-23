@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -28,6 +29,7 @@ from typing import Any
 import pandas as pd
 from google.adk.tools import ToolContext
 
+from codas.aou import daystore
 from codas.aou.privacy import (MASK, SMALL_CELL_MAX, aou_mode, literature_search_enabled, mask_small_counts,
                                mask_small_counts_in_text)
 from codas.core import eda, gemini, hypotheses as design, literature, phenotype_dsl as dsl
@@ -36,6 +38,37 @@ from codas.core.discovery import DiscoveryRequest, run_discovery_from_csv
 from codas.core.statistics import safe_spearman
 
 _PROPOSE_OPS = ("ratio", "product", "difference", "sum")
+_LOCK = threading.Lock()
+_CSV_CACHE: dict[tuple[str, int], pd.DataFrame] = {}
+_CSV_CACHE_MAX = 2
+
+
+def _read_csv_cached(path: Path) -> pd.DataFrame:
+    """Read ``path`` with a small (path, mtime_ns) in-memory cache so repeated tool calls in one outcome
+    do not re-parse a 30k-row CSV from disk every time."""
+    resolved = path.expanduser().resolve()
+    try:
+        mtime = resolved.stat().st_mtime_ns
+    except OSError:
+        return read_csv_dataset(resolved)
+    key = (str(resolved), mtime)
+    with _LOCK:
+        cached = _CSV_CACHE.get(key)
+        if cached is not None:
+            return cached
+    frame = read_csv_dataset(resolved)
+    with _LOCK:
+        while len(_CSV_CACHE) >= _CSV_CACHE_MAX:
+            _CSV_CACHE.pop(next(iter(_CSV_CACHE)))
+        _CSV_CACHE[key] = frame
+    return frame
+
+
+def _invalidate_csv_cache(path: Path) -> None:
+    resolved = str(path.expanduser().resolve())
+    with _LOCK:
+        for k in [k for k in _CSV_CACHE if k[0] == resolved]:
+            _CSV_CACHE.pop(k, None)
 
 
 def _json_safe(obj: Any) -> Any:
@@ -202,15 +235,16 @@ def search_papers(query: str, tool_context: ToolContext) -> dict[str, Any]:
     except literature.Unreachable as exc:
         return {"papers": [], "note": f"The literature service did not answer ({exc}); cite nothing you did not "
                                       "retrieve."}
-    store = dict(state.get("literature_store") or {})
-    found = []
-    for paper in papers:
-        if not paper.key:
-            continue
-        record = {**paper.as_dict(), "abstract": (paper.abstract or "")[:400] or None}
-        store[paper.key] = record
-        found.append({k: record[k] for k in ("key", "title", "journal", "year", "pub_types", "cited_by", "abstract")})
-    state["literature_store"] = store
+    with _LOCK:
+        store = dict(state.get("literature_store") or {})
+        found = []
+        for paper in papers:
+            if not paper.key:
+                continue
+            record = {**paper.as_dict(), "abstract": (paper.abstract or "")[:400] or None}
+            store[paper.key] = record
+            found.append({k: record[k] for k in ("key", "title", "journal", "year", "pub_types", "cited_by", "abstract")})
+        state["literature_store"] = store
     return _json_safe({"query": text, "hits": hits, "papers": found})
 
 
@@ -547,29 +581,43 @@ def propose_feature(
         return {"error": "propose_feature needs two existing column names (feature_a, feature_b)."}
     state = tool_context.state
     blocked = {str(state.get("target_column") or "").strip(),
+               str(state.get("survival_time_column") or "").strip(),
                *(state.get("excluded_columns") or []), *(state.get("confounder_columns") or []),
-               *(state.get("context_columns") or [])}
+               *(state.get("context_columns") or []), *(state.get("availability_columns") or [])}
     blocked.discard("")
-    used = [c for c in (feature_a.strip(), feature_b.strip()) if c in blocked]
+    fa, fb = feature_a.strip(), feature_b.strip()
+    if fa == fb:
+        return {"error": f"feature_a and feature_b are identical ({fa!r}); a self-{op} adds no signal."}
+    used = [c for c in (fa, fb) if c in blocked]
     if used:
         return {"error": f"{', '.join(used)} cannot be a feature component: the design uses it as the target, "
                          "excludes it, or keeps it for adjustment only. Propose a transformation of other columns."}
-    label = (name or f"{feature_a}_{op}_{feature_b}").strip()
+    path = _resolve_csv_path(tool_context.state.get("csv_path"), "")
+    if op == "ratio" and path is not None and path.exists():
+        try:
+            df_check = _read_csv_cached(path)
+            if fb in df_check.columns:
+                denom = pd.to_numeric(df_check[fb], errors="coerce").dropna()
+                if len(denom) >= 20 and set(denom.unique().tolist()) <= {0.0, 1.0}:
+                    return {"error": f"Cannot divide by binary indicator column {fb!r}; ratio denominators must be "
+                                     "continuous physiological quantities."}
+        except Exception:
+            pass
+    label = (name or f"{fa}_{op}_{fb}").strip()
     proposals = list(tool_context.state.get("proposed_features") or [])
     if not any(p.get("name") == label for p in proposals):
-        proposals.append({"op": op, "a": feature_a, "b": feature_b, "name": label})
+        proposals.append({"op": op, "a": fa, "b": fb, "name": label})
     tool_context.state["proposed_features"] = proposals
 
     exploratory: dict[str, Any] | None = None
-    path = _resolve_csv_path(tool_context.state.get("csv_path"), "")
     target = str(tool_context.state.get("target_column") or "").strip()
     withheld = registration_open(tool_context.state)  # a priori: no association with the outcome yet
     if path is not None and target and not withheld:
         try:
-            df = read_csv_dataset(path)
-            if all(c in df.columns for c in (feature_a, feature_b, target)):
-                a = pd.to_numeric(df[feature_a], errors="coerce")
-                b = pd.to_numeric(df[feature_b], errors="coerce")
+            df = _read_csv_cached(path)
+            if all(c in df.columns for c in (fa, fb, target)):
+                a = pd.to_numeric(df[fa], errors="coerce")
+                b = pd.to_numeric(df[fb], errors="coerce")
                 col = {"ratio": a / b.replace(0.0, math.nan), "product": a * b,
                        "difference": a - b, "sum": a + b}[op]
                 rho, _, n = safe_spearman(col, df[target])
@@ -716,7 +764,7 @@ def _coverage(path: Path, columns: list[str]) -> dict[str, Any]:
     """Share of rows with a value for each adjustment covariate: what an agent weighs before declaring
     one (rows lacking it are dropped from adjusted tests unless missing values are imputed)."""
     try:
-        frame = read_csv_dataset(path)
+        frame = _read_csv_cached(path)
     except Exception:  # noqa: BLE001 - coverage is advisory; never fail the round over it
         return {}
     out: dict[str, Any] = {}
@@ -858,16 +906,44 @@ _PHENOTYPE_BUDGET = int(os.getenv("CODAS_PHENOTYPE_BUDGET", "8"))  # phenotypes 
 _DAYS: dict[str, pd.DataFrame] = {}  # the day table, read once per process (keyed by path and modification time)
 
 
+def withdraw_hypothesis(feature: str, reason: str, tool_context: ToolContext) -> dict[str, Any]:
+    """Withdraw a registered a-priori hypothesis BEFORE discovery opens (Phase A only), when independent
+    referee review identifies a critical artefact risk, plausibility defect, or untestability. Refused once
+    the first discovery round has run so registration integrity is preserved."""
+    state = tool_context.state
+    if not registration_open(state):
+        return {"error": "Registration is closed: hypotheses cannot be withdrawn after discovery statistics exist."}
+    name = (feature or "").strip()
+    if not name or not (reason or "").strip():
+        return {"error": "withdraw_hypothesis requires both feature and reason."}
+    registered = list(state.get("a_priori_hypotheses") or [])
+    kept = [h for h in registered if h.get("feature") != name]
+    if len(kept) == len(registered):
+        return {"error": f"{name!r} is not currently a registered a-priori hypothesis."}
+    state["a_priori_hypotheses"] = kept
+    withdrawn = list(state.get("withdrawn_hypotheses") or [])
+    withdrawn.append({"feature": name, "reason": reason.strip()[:400]})
+    state["withdrawn_hypotheses"] = withdrawn
+    return {"withdrawn": name, "remaining": [h["feature"] for h in kept],
+            "note": "Removed before discovery opened; it will not spend sealed-holdout LORD++ alpha."}
+
+
 def _day_table(state: Any) -> pd.DataFrame | None:
-    """The discovery share's day-by-day baseline (``state['days_path']``), or None without one."""
-    path = Path(str(state.get("days_path") or ""))
-    if not str(state.get("days_path") or "") or not path.exists():
+    """The discovery share's day-by-day baseline (``state['days_path']``), preferring Parquet when present."""
+    raw = str(state.get("days_path") or "")
+    if not raw:
         return None
-    key = f"{path}:{path.stat().st_mtime_ns}"
-    if key not in _DAYS:
-        _DAYS.clear()
-        _DAYS[key] = pd.read_csv(path, float_precision="round_trip")
-    return _DAYS[key]
+    path = Path(raw)
+    if not daystore.has_days(path):
+        return None
+    pq = daystore.parquet_path(path)
+    actual = pq if (daystore._has_parquet() and pq.exists()) else path
+    key = f"{actual}:{actual.stat().st_mtime_ns}"
+    with _LOCK:
+        if key not in _DAYS:
+            _DAYS.clear()
+            _DAYS[key] = daystore.read_days(path)
+        return _DAYS[key]
 
 
 def define_phenotype(definition_json: str, rationale: str, tool_context: ToolContext) -> dict[str, Any]:
@@ -876,14 +952,14 @@ def define_phenotype(definition_json: str, rationale: str, tool_context: ToolCon
     {"name": a short lowercase name, "signal": a day-level column (the task lists them) or {"op": "ratio" |
     "difference" | "product" | "sum", "a": column, "b": column}, "where": optional conditions on the days used,
     [{"column": column, or "prev:column" for the previous day's value, "op": "<", "<=", ">", ">=", "==" or
-    "!=", "value": number}], "summary": "mean" | "sd" | "cv" | "slope_per_30d" | "mean_abs_change" |
-    "weekend_minus_weekday" | "fraction" | "coupling", "fraction": {"op", "value"} for a fraction of days,
-    "couple": {"with": column, "lag": 0 or 1} for a coupling (the within-person slope of the signal on that
-    column the same day or the day before: how strongly the person responds to it), "min_days": days a person
-    needs (default 14)}. ``rationale`` names the construct it measures and why it might matter. The phenotype
-    becomes a column of the cohort table, named by its definition, so it can be registered as a hypothesis and
-    is screened in later rounds; on the sealed holdout it is computed by the same definition. Until
-    registration closes you see its coverage and distribution only."""
+    "!=", "value": number}], "summary": "mean" | "sd" | "cv" | "iqr" | "p10" | "p90" | "slope_per_30d" |
+    "mean_abs_change" | "rmssd" | "weekend_minus_weekday" | "fraction" | "coupling", "fraction": {"op", "value"}
+    for a fraction of days, "couple": {"with": column, "lag": 0 or 1} for a coupling (the within-person slope of
+    the signal on that column the same day or the day before: how strongly the person responds to it),
+    "min_days": days a person needs (default 14)}. ``rationale`` names the construct it measures and why it
+    might matter. The phenotype becomes a column of the cohort table, named by its definition, so it can be
+    registered as a hypothesis and is screened in later rounds; on the sealed holdout it is computed by the
+    same definition. Until registration closes you see its coverage and distribution only."""
     state = tool_context.state
     days = _day_table(state)
     if days is None:
@@ -908,7 +984,8 @@ def define_phenotype(definition_json: str, rationale: str, tool_context: ToolCon
     if path is None:
         return {"error": "No dataset in memory yet: the target must be set first."}
     dsl.add_columns([definition], days, path)
-    table = read_csv_dataset(path)
+    _invalidate_csv_cache(path)
+    table = _read_csv_cached(path)
     record = {"name": definition["name"], "column": column, "digest": dsl.digest(definition),
               "definition": {"name": definition["name"], **dsl.canonical(definition)},
               "description": dsl.describe(definition), "rationale": str(rationale or "")[:300]}
@@ -1008,7 +1085,7 @@ def _analysis_setup(tool_context: ToolContext) -> tuple[pd.DataFrame, dict[str, 
     target = str(state.get("target_column") or "").strip()
     if path is None or not target:
         raise _Refused("No dataset or target in memory yet; the Scout sets them first.")
-    frame = read_csv_dataset(path)
+    frame = _read_csv_cached(path)
     time = str(state.get("survival_time_column") or "").strip() or None
     if time and time not in frame.columns:
         time = None
@@ -1054,10 +1131,11 @@ def _covariate(frame: pd.DataFrame, design: dict[str, Any], name: str) -> str:
 
 def _record(tool_context: ToolContext, tool: str, args: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     result = _json_safe(_sig(result))
-    tool_context.state["analyses"] = list(tool_context.state.get("analyses") or []) + [
-        {"tool": tool, "args": args, "result": result,
-         "confounders": list(tool_context.state.get("confounder_columns") or [])}]
-    tool_context.state["analyses_counts"] = analyses_counts(tool_context.state["analyses"])
+    with _LOCK:
+        tool_context.state["analyses"] = list(tool_context.state.get("analyses") or []) + [
+            {"tool": tool, "args": args, "result": result,
+             "confounders": list(tool_context.state.get("confounder_columns") or [])}]
+        tool_context.state["analyses_counts"] = analyses_counts(tool_context.state["analyses"])
     return result
 
 
@@ -1144,9 +1222,10 @@ def run_nonlinear_model(tool_context: ToolContext, features_csv: str = "") -> di
         data = _with_features(frame, design, names)
         from codas.core.analyses import nonlinear_model
 
-        out = nonlinear_model(data, names[:_MAX_ANALYSIS_FEATURES], design["target"], design["confounders"])
-        out["note"] = ("time to event modelled as its event indicator (follow-up time not used)" if design["time"]
-                       else "held-out cross-validated comparison")
+        out = nonlinear_model(data, names[:_MAX_ANALYSIS_FEATURES], design["target"], design["confounders"],
+                              time=design["time"])
+        out["note"] = ("time to event: held-out cross-validated Harrell's C-index (IPCW gradient boosting vs penalised Cox)"
+                       if design["time"] else "held-out cross-validated comparison")
         return out
     return _run_analysis(tool_context, "nonlinear_model", {"features": features_csv}, body)
 
@@ -1254,10 +1333,16 @@ def run_method(method: str, tool_context: ToolContext, features_csv: str = "", b
 
     if methods.pool_of(method) is None:
         return {"error": f"unknown method {method!r}; choose one of the statistical or ML pool methods."}
+    args_key = {**({"features": _split_csv(features_csv)} if features_csv.strip() else {}),
+                **({"by": by.strip()} if by.strip() else {}),
+                **({"mediator": mediator.strip()} if mediator.strip() else {})}
+    earlier = _earlier(tool_context.state, f"method:{method}", args_key)
+    if earlier is not None:
+        return {**earlier, "note": "Already run in this analysis with the same arguments and confounders; this is "
+                                   "that result. Run something new instead of repeating it."}
     try:
         frame, design = _analysis_setup(tool_context)
-        request = {"method": method, **({"features": _split_csv(features_csv)} if features_csv.strip() else {}),
-                   **({"by": by.strip()} if by.strip() else {}), **({"mediator": mediator.strip()} if mediator.strip() else {})}
+        request = {"method": method, **args_key}
         for key in ("by", "mediator"):
             if request.get(key):
                 _covariate(frame, design, request[key])
@@ -1270,12 +1355,14 @@ def run_method(method: str, tool_context: ToolContext, features_csv: str = "", b
         from codas.aou.privacy import mask_small_counts
 
         record = mask_small_counts(record)
-    state["analyses"] = list(state.get("analyses") or []) + [record]
-    explored = list(state.get("methods_explored") or [])
-    state["methods_explored"] = explored + ([method] if method not in explored else [])
-    digest = analyses_digest(state["analyses"])
-    state["analyses_digest"] = mask_small_counts_in_text(digest) if aou_mode() else digest
-    state["analyses_counts"] = analyses_counts(state["analyses"])
+    with _LOCK:
+        state["analyses"] = list(state.get("analyses") or []) + [
+            {**record, "confounders": list(state.get("confounder_columns") or [])}]
+        explored = list(state.get("methods_explored") or [])
+        state["methods_explored"] = explored + ([method] if method not in explored else [])
+        digest = analyses_digest(state["analyses"])
+        state["analyses_digest"] = mask_small_counts_in_text(digest) if aou_mode() else digest
+        state["analyses_counts"] = analyses_counts(state["analyses"])
     return record["result"]
 
 
@@ -1284,8 +1371,18 @@ def debate_candidates(state: dict[str, Any], cap: int = 5) -> list[dict[str, Any
     one-line results of every analysis that included it."""
     report = state.get("latest_report") or {}
     summary = {c.get("feature"): c for c in ((state.get("rounds") or [{}])[-1].get("passing_candidates") or [])}
+    survival = bool(str(state.get("survival_time_column") or "").strip())
+
+    def _strength(c: dict[str, Any]) -> float:
+        screen = c.get("screen") or {}
+        if survival and "cox" in str(screen.get("measure") or "").lower():
+            eff = screen.get("effect")
+            if isinstance(eff, (int, float)) and math.isfinite(eff) and eff > 0:
+                return abs(math.log(eff))
+        return abs(float(c.get("rho") or 0))
+
     chosen = sorted((c for c in report.get("candidates") or [] if c.get("verdict") in {"validated", "conditional"}),
-                    key=lambda c: -abs(float(c.get("rho") or 0)))[:cap]
+                    key=lambda c: -_strength(c))[:cap]
     out = []
     for c in chosen:
         name = c.get("feature")
@@ -1305,8 +1402,9 @@ _DEBATE_VERDICTS = ("keep", "caveat", "concede")
 def record_debate(feature: str, verdict: str, reason: str, evidence: str, tool_context: ToolContext) -> dict[str, Any]:
     """Close the debate on the candidate under discussion: ``verdict`` is keep (the evidence holds),
     caveat (it holds with a stated limitation) or concede (it fails a named check); ``reason`` in one or
-    two sentences; ``evidence`` names the tool result relied on. This informs how the candidate is
-    interpreted and reported; it does not change the engine's validation or the pre-registration."""
+    two sentences; ``evidence`` names the tool result relied on. Conceding an exploratory candidate excludes
+    it from spending sealed-holdout LORD++ alpha (logged under debated_out), so concede only when deterministic
+    evidence refutes the candidate."""
     current = (tool_context.state.get("debate_candidate") or {}).get("feature")
     if feature.strip() != current:
         return {"error": f"The candidate under debate is {current!r}; record the verdict for it."}

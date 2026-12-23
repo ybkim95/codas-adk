@@ -11,6 +11,7 @@ from typing import Any
 
 from codas.agents.grounding import chance_claim_conflict, engine_numbers, ungrounded_claims
 from codas.agents.numeric_audit import verify_and_correct
+from codas.core import literature
 from codas.aou.privacy import (
     aou_mode,
     mask_small_counts_in_text,
@@ -92,13 +93,21 @@ def before_model_logger(callback_context: Any, llm_request: Any) -> None:
     return None
 
 
-def _write_numeric_audit(payload: dict[str, Any]) -> None:
-    """Persist the numeric verification result to a per-run audit file. The
-    directory is CODAS_AUDIT_DIR or ``<repo>/.codas_runs``; failures are swallowed (best-effort)."""
+def _write_numeric_audit(payload: dict[str, Any], state: Any = None) -> None:
+    """Persist the numeric verification result to a per-run audit file. Uses the cohort stem in the run
+    directory when known so audit files map 1:1 to outcomes instead of scattering random UUID files."""
     try:
-        audit_dir = Path(os.getenv("CODAS_AUDIT_DIR", str(ROOT / ".codas_runs")))
+        csv_path = str((state or {}).get("csv_path") or "").strip() if isinstance(state, dict) else ""
+        if csv_path and not os.getenv("CODAS_AUDIT_DIR"):
+            p = Path(csv_path).expanduser().resolve()
+            audit_dir = p.parent
+            filename = f"numeric_audit_{p.stem}.json"
+        else:
+            audit_dir = Path(os.getenv("CODAS_AUDIT_DIR", str(ROOT / ".codas_runs")))
+            stem = Path(csv_path).stem if csv_path else uuid.uuid4().hex[:12]
+            filename = f"numeric_audit_{stem}.json"
         audit_dir.mkdir(parents=True, exist_ok=True)
-        path = audit_dir / f"numeric_audit_{uuid.uuid4().hex[:12]}.json"
+        path = audit_dir / filename
         path.write_text(json.dumps(payload, indent=2, default=str))
         LOGGER.info("numeric audit written: %s", path)
     except Exception as exc:  # never break a run on the audit file
@@ -106,11 +115,11 @@ def _write_numeric_audit(payload: dict[str, Any]) -> None:
 
 
 def report_grounding_audit(callback_context: Any) -> None:
-    """Numeric verification & grounding guardrail. After the report is written:
-    (1) correct count near-misses (sample sizes, feature/candidate/validation-check counts) toward the
-    Fact Sheet ground truth; (2) verify remaining statistic-figures trace to an engine value and warn on
-    any that do not (a possible fabrication); (3) log both to a per-run audit file. Corrections are
-    conservative and count-only; it never blocks a run and never raises."""
+    """Numeric & citation verification guardrail. After a report draft/revision is written:
+    (1) correct count near-misses toward the Fact Sheet ground truth; (2) verify remaining statistic-figures
+    trace to an engine value; (3) verify every [PMID:...]/[DOI:...] token was retrieved in this run;
+    (4) store structured ``state['grounding_issues']`` for the automated repair loop; (5) append a visible
+    warning footer only when not mid-repair (standalone call or final pass after retries)."""
     try:
         state = callback_context.state
         report = str(state.get("report") or "")
@@ -131,34 +140,56 @@ def report_grounding_audit(callback_context: Any) -> None:
             state.get("analyses"),
         )
         ungrounded, total = ungrounded_claims(report, engine_vals)
+        store = state.get("literature_store") or {}
+        cited = literature.tokens(report)
+        unverified_citations = [k for k in cited if k not in store]
+        conflict = chance_claim_conflict(report, fact_sheet)
+
+        state["grounding_issues"] = {
+            "ungrounded": [{"keyword": k, "value": v} for k, v in ungrounded[:20]],
+            "unverified_citations": unverified_citations[:20],
+            "chance_conflict": conflict or "",
+        }
+        mid_repair = bool(state.get("_grounding_repair_active"))
+
         if total:
             LOGGER.info("grounding: %d/%d report statistic-figures verified against the Fact Sheet",
                         total - len(ungrounded), total)
             if ungrounded:
                 LOGGER.warning("grounding: %d unverified figure(s) in the report (possible fabrication): %s",
                                len(ungrounded), ungrounded[:6])
-                # Surface the unverified figures IN the report, not only in a log the reader may never
-                # see, so a human reviewer cannot miss a statistic that did not come from the engine.
-                flagged = ", ".join(f"{kw} {val:g}" for kw, val in ungrounded[:8])
+                if not mid_repair:
+                    flagged = ", ".join(f"{kw} {val:g}" for kw, val in ungrounded[:8])
+                    report = report + (
+                        "\n\n---\n**Numeric verification.** These figures could not be traced to a value the "
+                        f"deterministic engine or a recorded analysis produced and must be checked before use: "
+                        f"{flagged}. Every reportable statistic should come from the Fact Sheet or a recorded analysis."
+                    )
+                    state["report"] = report
+
+        if unverified_citations:
+            LOGGER.warning("grounding: %d unretrieved citation key(s) in the report: %s",
+                           len(unverified_citations), unverified_citations[:6])
+            if not mid_repair:
                 report = report + (
-                    "\n\n---\n**Numeric verification.** These figures could not be traced to a value the "
-                    f"deterministic engine or a recorded analysis produced and must be checked before use: "
-                    f"{flagged}. Every reportable statistic should come from the Fact Sheet or a recorded analysis."
+                    "\n\n---\n**Citation verification.** These citation keys were not retrieved in this run and "
+                    f"must be removed or verified: {', '.join(unverified_citations[:8])}."
                 )
                 state["report"] = report
 
-        conflict = chance_claim_conflict(report, fact_sheet)
         if conflict:
             LOGGER.warning("report claims above-chance prediction that the engine does not support")
-            report = report + "\n\n---\n" + conflict
-            state["report"] = report
+            if not mid_repair:
+                report = report + "\n\n---\n" + conflict
+                state["report"] = report
 
-        if corrections or total:
+        if corrections or total or unverified_citations:
             _write_numeric_audit({
                 "corrections": corrections,
                 "grounding": {"verified": total - len(ungrounded), "total": total,
-                              "ungrounded": [{"keyword": k, "value": v} for k, v in ungrounded[:20]]},
-            })
+                              "ungrounded": [{"keyword": k, "value": v} for k, v in ungrounded[:20]],
+                              "unverified_citations": unverified_citations[:20]},
+            }, state)
     except Exception as exc:  # never break a run on the guardrail
         LOGGER.debug("grounding audit skipped: %s", exc)
     if aou_mode():

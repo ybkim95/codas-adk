@@ -5,34 +5,35 @@ The Orchestrator coordinates state transitions across six phases, with all agent
 
     root_agent  (SequentialAgent, the Orchestrator)
     ├─ Phase A  data_understanding  (SequentialAgent)
-    │    ├─ scout_agent ............ profiles, chooses target/roles, set_target -> memory
+    │    ├─ scout_agent ............ profiles, chooses target/roles, set_target -> memory (lite)
     │    ├─ data_analyst_agent ..... data-understanding memo, each claim checked against the data summary
-    │    ├─ hypotheses_agent ....... literature anchoring; registers a-priori hypotheses before any statistic
-    │    └─ hypothesis_reviewer .... an independent referee's rubric scores (reported, change nothing)
+    │    ├─ hypotheses_agent ....... literature anchoring; registers a-priori hypotheses (frontier/HIGH)
+    │    ├─ hypothesis_reviewer .... independent referee rubric scores (frontier/HIGH)
+    │    └─ hypothesis_gate ........ conditional pre-discovery revision/pruning for flawed hypotheses
     ├─ Phase B&C  discovery_loop  (LoopAgent, up to CODAS_MAX_DISCOVERY_ROUNDS)
-    │    ├─ search_agent ........... run_discovery_round -> appends a round to memory
-    │    ├─ method_runner .......... deterministic: next statistical + ML pool methods on the candidates
-    │    ├─ dual_track  (ParallelAgent)        # statistical ∥ ML interpretation, with analysis tools
+    │    ├─ search_agent ........... deterministic SearchRunner off the event loop -> appends round
+    │    ├─ method_runner .......... deterministic MethodRunner off the event loop -> stat + ML pools
+    │    ├─ dual_track  (ParallelAgent)        # statistical ∥ ML interpretation (fast tier, off-loop tools)
     │    │    ├─ statistical_interpreter
     │    │    └─ ml_interpreter
-    │    ├─ critic_agent ........... adversarial validation (attack, checks with tools)
-    │    ├─ defender_agent ......... adversarial validation (defend from evidence, with tools)
-    │    ├─ gap_finder ............. open questions -> next methods and constraints
-    │    └─ gapcheck_agent ......... check_convergence -> escalate ends the loop
+    │    ├─ critic_agent ........... adversarial validation (frontier, attack with tools)
+    │    ├─ defender_agent ......... adversarial validation (reasoning, defend from evidence)
+    │    ├─ gap_finder ............. open questions -> next methods and constraints (reasoning)
+    │    └─ gapcheck_agent ......... deterministic GapCheckRunner -> escalate ends the loop
     └─ Phase D/E/F  reporting  (SequentialAgent)
-         ├─ candidate_debate ....... per-candidate critic -> defender, recorded keep / caveat / concede
-         ├─ mechanism_agent / novelty_agent ... literature-grounded deep research (search_papers for citable
-         │                                       papers by key, search_literature for web context)
-         ├─ strategy_agent / artifact_agent
-         ├─ report_agent -> report_reviewer -> report_reviser (numeric audit on the final text)
-         └─ lessons_agent .......... lessons about the cohort's features for later outcomes
+         ├─ candidate_debate ....... parallel per-candidate critic (frontier) -> defender (reasoning)
+         ├─ deep_research (ParallelAgent)      # mechanism_agent ∥ novelty_agent
+         ├─ strategy_agent ......... operational recommendations (reasoning)
+         ├─ artifact_agent ......... deterministic ArtifactRunner (tables & fact-sheet view)
+         ├─ report_agent -> report_reviewer (frontier) -> report_reviser (GroundingGuardedReviser loop)
+         └─ lessons_agent .......... cross-outcome methodological lessons (lite)
 
 Every agent after the Scout sees only its own turn plus the memory keys its instruction names
 (``include_contents="none"``), so prompts stay bounded however long the run.
 
-Numbers come only from the deterministic tools in ``tools.py`` (engine = ``codas.core``). The LLMs
-plan, profile, interpret, debate, decide when to stop, and write — they never invent a statistic.
-Prompts live in ``prompts.py``; guardrails/logging in ``callbacks.py``; session execution in
+Numbers come only from the deterministic tools in ``tools.py`` (engine = ``codas.core``). Every heavy
+synchronous tool is wrapped off the asyncio event loop so parallel branches and outcome timeouts remain
+responsive. Prompts live in ``prompts.py``; guardrails/logging in ``callbacks.py``; session execution in
 ``runtime.py``.
 """
 
@@ -49,8 +50,7 @@ from typing import Any, AsyncGenerator
 # nests these as sub-agents (the loop and the phase pipelines sit inside the root SequentialAgent), so
 # the Workflow replacement cannot express this graph yet. We therefore pin google-adk (see
 # pyproject.toml / requirements-lock.txt) and keep the current, correct API until Workflow supports
-# nested sub-agents. The corresponding DeprecationWarnings are filtered in the pytest config so a
-# run's output is not mistaken for staleness.
+# nested sub-agents.
 from google.adk.agents import LlmAgent, LoopAgent, ParallelAgent, SequentialAgent
 from google.adk.models import BaseLlm, Gemini, LlmRequest, LlmResponse
 from google.genai import types
@@ -93,24 +93,22 @@ from codas.agents.tools import (
     search_literature,
     search_papers,
     set_target,
+    withdraw_hypothesis,
 )
-from codas.agents.runners import CandidateDebate, MethodRunner
+from codas.agents.runners import (
+    ArtifactRunner,
+    CandidateDebate,
+    GapCheckRunner,
+    GroundingGuardedReviser,
+    HypothesisGate,
+    MethodRunner,
+    SearchRunner,
+)
 from codas.core import methods, model_tiers
 from codas.core.settings import load_local_env
 
 load_local_env()
 
-# Per-call resilience: every model call retries a transient backend error (overload / rate limit /
-# internal) with exponential backoff + jitter, so a Gemini 503 spike no longer aborts a multi-agent
-# run. This is cheaper and stronger than retrying the whole pipeline — only the failing call repeats,
-# not the agents that already succeeded. The service boundary keeps a last-resort retry on top.
-# Three model tiers (codas/core/model_tiers.py): reasoning for design, adversarial debate, mechanism and
-# reporting; fast for the repeated discovery-loop turns; lite for short bookkeeping turns. Each tier falls
-# back to the others' models, and each agent thinks at its tier's level unless it asks for another.
-# CODAS_GEMINI_MODEL forces a single model across every agent (useful for CI or a constrained quota).
-# A 429 on shared capacity reflects load across the service, not this project's quota, and can last
-# minutes; the backoff (2, 4, 8, 16, 32, 60, 60 s, with jitter) rides out about three minutes of it
-# before the call gives up and the next configured model is tried.
 _MODEL_RETRY = HttpRetryOptions(
     attempts=int(os.getenv("CODAS_MODEL_RETRY_ATTEMPTS", "8")),
     initial_delay=float(os.getenv("CODAS_MODEL_RETRY_INITIAL_DELAY", "2")),
@@ -118,11 +116,7 @@ _MODEL_RETRY = HttpRetryOptions(
     exp_base=2.0,
     http_status_codes=[408, 429, 500, 502, 503, 504],
 )
-# Status codes after which another model may succeed where this one did not: capacity exhausted, or
-# the model is not served here.
 _FALLBACK_CODES = {404, 429}
-# A request that sends nothing for this long is abandoned (a stalled connection otherwise waits
-# forever), retried once on the same model and then handed to the next one.
 MODEL_TIMEOUT_S = float(os.getenv("CODAS_MODEL_TIMEOUT_S", "600"))
 MODEL_TIMEOUT_RETRIES = int(os.getenv("CODAS_MODEL_TIMEOUT_RETRIES", "1"))
 LOGGER = logging.getLogger("codas.agents")
@@ -157,14 +151,37 @@ def _without_thinking(request: LlmRequest, exc: Exception) -> LlmRequest | None:
     return request.model_copy(update={"config": config.model_copy(update={"thinking_config": None})})
 
 
-class FallbackLlm(BaseLlm):
-    """Tries ``models`` in order: when one fails with a capacity or not-found error, or stays silent past
-    MODEL_TIMEOUT_S (after MODEL_TIMEOUT_RETRIES more tries), before it has produced any output, the same
-    request goes to the next one. A model that refuses the request's thinking level is asked again
-    without one.
+def _with_flex_headers(request: LlmRequest, enabled: bool) -> LlmRequest:
+    """Return a copy of ``request`` with Vertex AI Flex PayGo HTTP headers added (or removed)."""
+    config = getattr(request, "config", None) or types.GenerateContentConfig()
+    http_opts = getattr(config, "http_options", None) or types.HttpOptions()
+    headers = dict(getattr(http_opts, "headers", None) or {})
+    if enabled:
+        headers.update(model_tiers.FLEX_HEADERS)
+    else:
+        for k in model_tiers.FLEX_HEADERS:
+            headers.pop(k, None)
+    new_opts = http_opts.model_copy(update={"headers": headers or None})
+    return request.model_copy(update={"config": config.model_copy(update={"http_options": new_opts})})
 
-    Any other error, or one raised after part of a response was streamed, is raised unchanged, so two
-    models' answers are never spliced together. ``model`` is the first model's name.
+
+def _can_try_flex(model_name: str) -> bool:
+    return (model_tiers.flex_enabled()
+            and os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").strip().upper() == "TRUE"
+            and not model_name.strip().lower().startswith("claude")
+            and model_name not in model_tiers.NO_FLEX_MODELS)
+
+
+class FallbackLlm(BaseLlm):
+    """Tries ``models`` in order with smart Vertex AI Flex PayGo support:
+
+    * When ``CODAS_VERTEX_FLEX`` is active on Vertex AI, attaches Flex PayGo headers (50% cost discount) for
+      any model not yet known to reject Flex.
+    * If Vertex AI returns HTTP 400 ("Flex API is not supported"), remembers that model in
+      ``model_tiers.NO_FLEX_MODELS`` and immediately retries on standard PayGo (zero repeated 400 overhead).
+    * If Flex hits 429 (capacity shed), falls back to standard PayGo on the SAME model before moving on.
+    * When a model fails with 404/429 or stalls past ``MODEL_TIMEOUT_S``, moves to the next configured model.
+    * A model refusing the thinking level is retried once without ``thinking_config``.
     """
 
     models: list[BaseLlm]
@@ -174,7 +191,10 @@ class FallbackLlm(BaseLlm):
     async def generate_content_async(self, llm_request: LlmRequest, stream: bool = False
                                      ) -> AsyncGenerator[LlmResponse, None]:
         for i, llm in enumerate(self.models):
+            use_flex = _can_try_flex(llm.model)
             request = llm_request.model_copy(update={"model": llm.model})
+            if use_flex:
+                request = _with_flex_headers(request, True)
             attempt = 0
             while attempt <= self.timeout_retries:
                 produced = False
@@ -186,6 +206,11 @@ class FallbackLlm(BaseLlm):
                 except ModelTimeout:
                     if produced:
                         raise
+                    if use_flex:
+                        LOGGER.info("model %s Flex timed out; retrying on standard tier", llm.model)
+                        use_flex = False
+                        request = _with_flex_headers(request, False)
+                        continue
                     attempt += 1
                     LOGGER.warning("model %s: %s (try %d of %d)", llm.model, "no response within "
                                    f"{self.timeout_s:.0f} s", attempt, self.timeout_retries + 1)
@@ -194,13 +219,24 @@ class FallbackLlm(BaseLlm):
                     if i == len(self.models) - 1:
                         raise
                     break
-                except Exception as exc:  # noqa: BLE001 - re-raised unless another model can serve the call
+                except Exception as exc:  # noqa: BLE001 - re-raised unless another tier/model can serve the call
+                    if not produced and use_flex and model_tiers.is_flex_unsupported_error(exc):
+                        LOGGER.info("model %s does not yet support Vertex Flex PayGo; using standard tier", llm.model)
+                        model_tiers.NO_FLEX_MODELS.add(llm.model)
+                        use_flex = False
+                        request = _with_flex_headers(request, False)
+                        continue
                     plain = None if produced else _without_thinking(request, exc)
                     if plain is not None:
                         LOGGER.warning("model %s does not accept the thinking level; asking it without one", llm.model)
                         request = plain
                         continue
                     code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+                    if not produced and use_flex and code in (429, 503):
+                        LOGGER.info("model %s Flex capacity shed (%s); falling back to standard tier", llm.model, code)
+                        use_flex = False
+                        request = _with_flex_headers(request, False)
+                        continue
                     if produced or code not in _FALLBACK_CODES or i == len(self.models) - 1:
                         raise
                     break
@@ -222,16 +258,48 @@ def _make_model(name: str, *fallbacks: str) -> BaseLlm:
     when it is out of capacity or not served."""
     extra = [m.strip() for m in os.getenv("CODAS_GEMINI_FALLBACK_MODELS", "").split(",") if m.strip()]
     names = list(dict.fromkeys(n.strip() for n in (name, *fallbacks, *extra) if n and n.strip()))
-    # Even a single model is wrapped, so every call has the response timeout.
+    # Even a single model is wrapped, so every call has the response timeout and Flex handling.
     return FallbackLlm(model=names[0], models=[_single_model(n) for n in names])
 
 
 check_llm_backend()  # AoU mode: refuse to build the graph on a backend outside the workspace project
 MODELS = {tier: _make_model(*model_tiers.fallback_order(tier)) for tier in model_tiers.TIERS}
-REASONING_MODEL, FAST_MODEL, LITE_MODEL = MODELS["reasoning"], MODELS["fast"], MODELS["lite"]
-# The orchestrator's loop runs at most this many deepening rounds; the GapChecker usually stops it
-# earlier via escalate once deeper search saturates. Bounded so a live run stays within the timeout.
+FRONTIER_MODEL = MODELS["frontier"]
+REASONING_MODEL = MODELS["reasoning"]
+FAST_MODEL = MODELS["fast"]
+LITE_MODEL = MODELS["lite"]
 MAX_DISCOVERY_ROUNDS = int(os.getenv("CODAS_MAX_DISCOVERY_ROUNDS", "3"))
+
+
+def _off_the_loop(fn):
+    """An async twin of a synchronous tool with identical name, signature and docstring: ADK runs sync
+    tools on the asyncio event loop, freezing parallel branches and outcome timeouts; wrapping in
+    ``asyncio.to_thread`` keeps every analysis, DSL and I/O tool non-blocking."""
+    @functools.wraps(fn)
+    async def run(*args, **kwargs):
+        return await asyncio.to_thread(fn, *args, **kwargs)
+
+    return run
+
+
+# Off-loop async twins for all potentially slow computation / I/O tools.
+_ASYNC_PROFILE = _off_the_loop(profile_dataset)
+_ASYNC_DEFINE_PHENOTYPE = _off_the_loop(define_phenotype)
+_ASYNC_PROPOSE_FEATURE = _off_the_loop(propose_feature)
+_ASYNC_REGISTER_HYPOTHESES = _off_the_loop(register_hypotheses)
+_ASYNC_SEARCH_PAPERS = _off_the_loop(search_papers)
+_ASYNC_SEARCH_LITERATURE = _off_the_loop(search_literature)
+_ASYNC_SURVIVAL_SCREEN = _off_the_loop(run_survival_screen)
+_ASYNC_SUBGROUP = _off_the_loop(run_subgroup_analysis)
+_ASYNC_MULTIVARIABLE = _off_the_loop(run_multivariable_model)
+_ASYNC_NONLINEAR = _off_the_loop(run_nonlinear_model)
+_ASYNC_DOSE_RESPONSE = _off_the_loop(run_dose_response)
+_ASYNC_MIXED = _off_the_loop(run_mixed_model)
+_ASYNC_RUN_METHOD = _off_the_loop(run_method)
+_ASYNC_ANALYSIS_TOOLS = [
+    _ASYNC_SURVIVAL_SCREEN, _ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE,
+    _ASYNC_NONLINEAR, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED,
+]
 
 
 def _agent(
@@ -247,17 +315,7 @@ def _agent(
     before_agent: Any = None,
     include_contents: str = "none",
 ) -> LlmAgent:
-    """Construct an LlmAgent with the shared logging/guardrail callbacks.
-
-    ``tier`` selects the model tier (``fast`` for the repeated discovery-loop turns, ``reasoning`` for
-    design, debate and writing, ``lite`` for bookkeeping); ``thinking`` overrides the tier's thinking level
-    (Gemini ``thinking_level``: LOW, MEDIUM or HIGH). ``output_key`` publishes
-    the agent's response into shared memory so later agents (including the other branch of a
-    ParallelAgent) can read it; ``tools`` wires the deterministic tool guardrail; ``after_agent`` runs a
-    post-agent callback (used to grounding-audit the final report).
-    """
-    # Context management (the paper's event pruning between phases): an agent sees its own turn plus the
-    # memory keys its instruction names, never the whole conversation, so prompts stay bounded.
+    """Construct an LlmAgent with the shared logging/guardrail callbacks."""
     if include_contents == "none":
         instruction = prompts.TASK_CONTEXT + instruction
     kwargs: dict[str, Any] = dict(
@@ -285,14 +343,15 @@ def _agent(
     return LlmAgent(**kwargs)
 
 
-# --- Phase A: Data Profiling + Literature Grounding --------------------------------------------
+# --- Phase A: Data Profiling + Literature Grounding + Pre-Discovery Gate -----------------------
 
 scout_agent = _agent(
     "scout_agent",
     "Profiles the dataset and records the target and participant/time/confounder roles in memory.",
     prompts.SCOUT,
-    tier="reasoning",
-    tools=[profile_dataset, preview_columns, set_target],
+    tier="lite",
+    thinking="LOW",
+    tools=[_ASYNC_PROFILE, preview_columns, set_target],
     before_agent=remember_goal,
     include_contents="default",  # the first agent reads the user's task directly
 )
@@ -301,65 +360,73 @@ data_analyst_agent = _agent(
     "Reads the outcome-blind data summary and writes the data-understanding memo, every claim checked against it.",
     prompts.DATA_ANALYST,
     tier="reasoning",
+    thinking="MEDIUM",
     tools=[data_detail, record_data_memo],
 )
 hypotheses_agent = _agent(
     "hypotheses_agent",
     "Grounds prior expectations in the scientific literature to orient the search (biological anchoring).",
     prompts.HYPOTHESES,
-    tier="reasoning",
-    thinking="HIGH",  # designing falsifiable hypotheses is the step that most rewards deliberation
-    tools=[search_literature, search_papers, data_detail, declare_confounders, exclude_features, propose_feature,
-           define_phenotype, register_hypotheses],
+    tier="frontier",
+    thinking="HIGH",  # designing falsifiable hypotheses most rewards deep frontier deliberation
+    tools=[_ASYNC_SEARCH_LITERATURE, _ASYNC_SEARCH_PAPERS, data_detail, declare_confounders, exclude_features,
+           _ASYNC_PROPOSE_FEATURE, _ASYNC_DEFINE_PHENOTYPE, _ASYNC_REGISTER_HYPOTHESES],
     output_key="hypotheses",
 )
 hypothesis_reviewer = _agent(
     "hypothesis_reviewer",
-    "Scores the registered hypotheses as an independent referee would (reported beside the objective measures).",
+    "Scores the registered hypotheses as an independent referee; critical flaws trigger pre-discovery pruning.",
     prompts.HYPOTHESIS_REVIEWER,
-    tier="reasoning",
+    tier="frontier",
     thinking="HIGH",
     tools=[record_hypothesis_review],
 )
+hypothesis_reviser = _agent(
+    "hypothesis_reviser",
+    "Revises or withdraws referee-flagged hypotheses before discovery opens (outcome-blind).",
+    prompts.HYPOTHESIS_REVISER,
+    tier="reasoning",
+    thinking="MEDIUM",
+    tools=[withdraw_hypothesis, declare_confounders, _ASYNC_REGISTER_HYPOTHESES],
+)
+hypothesis_gate = HypothesisGate(
+    name="hypothesis_gate",
+    description="Outcome-blind quality gate: runs hypothesis_reviser only when the referee flags critical flaws.",
+    sub_agents=[hypothesis_reviser],
+)
 data_understanding = SequentialAgent(
     name="data_understanding",
-    description="Phase A: profile the dataset, read it as an analyst, fix the design, and frame the hypotheses.",
-    sub_agents=[scout_agent, data_analyst_agent, hypotheses_agent, hypothesis_reviewer],
+    description="Phase A: profile the dataset, read it as an analyst, fix the design, frame and referee hypotheses.",
+    sub_agents=[scout_agent, data_analyst_agent, hypotheses_agent, hypothesis_reviewer, hypothesis_gate],
 )
 
 # --- Phase B&C: Parallel Agentic Search + Adversarial Validation (iterative loop) ---------------
 
-def _off_the_loop(fn):
-    """An async twin of a long synchronous tool, with the same name, parameters and description: ADK runs a
-    synchronous tool on the event loop, which then stops for as long as it computes (a discovery round takes
-    minutes on a large cohort), holding back the outcome's time limit and every other coroutine. The twin
-    computes in a worker thread instead."""
-    @functools.wraps(fn)
-    async def run(*args, **kwargs):
-        return await asyncio.to_thread(fn, *args, **kwargs)
-
-    return run
-
-
-search_agent = _agent(
-    "search_agent",
-    "Runs the next deterministic discovery round, deepening the search and recording it in memory.",
-    prompts.SEARCH,
-    tools=[_off_the_loop(run_discovery_round)],
+search_agent = SearchRunner(
+    name="search_agent",
+    description="Deterministic runner: executes the next discovery round off the event loop and records it in memory.",
+)
+method_runner = MethodRunner(
+    name="method_runner",
+    description="Deterministic runner: applies the next statistical and ML methods to the round's candidates.",
 )
 statistical_interpreter = _agent(
     "statistical_interpreter",
     "Interprets association evidence and proposes physiological feature transformations to evaluate.",
     prompts.STATISTICAL_INTERPRETER,
-    tools=[propose_feature, define_phenotype, run_survival_screen, run_subgroup_analysis, run_dose_response,
-           run_mixed_model, run_method],
+    tier="fast",
+    thinking="LOW",
+    tools=[_ASYNC_PROPOSE_FEATURE, _ASYNC_DEFINE_PHENOTYPE, _ASYNC_SURVIVAL_SCREEN, _ASYNC_SUBGROUP,
+           _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED, _ASYNC_RUN_METHOD],
     output_key="statistical_interpretation",
 )
 ml_interpreter = _agent(
     "ml_interpreter",
     "Interprets the held-out predictive (cross-validated model vs null) evidence of the latest round.",
     prompts.ML_INTERPRETER,
-    tools=[run_multivariable_model, run_nonlinear_model],
+    tier="fast",
+    thinking="LOW",
+    tools=[_ASYNC_MULTIVARIABLE, _ASYNC_NONLINEAR],
     output_key="ml_interpretation",
 )
 dual_track = ParallelAgent(
@@ -371,9 +438,10 @@ critic_agent = _agent(
     "critic_agent",
     "Adversarially attacks candidates for leakage, confounding, construct overlap, and overclaiming.",
     prompts.CRITIC,
-    tier="reasoning",
-    tools=[declare_confounders, exclude_features, run_subgroup_analysis, run_multivariable_model, run_dose_response,
-           run_mixed_model, run_method],
+    tier="frontier",
+    thinking="MEDIUM",
+    tools=[declare_confounders, exclude_features, _ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE, _ASYNC_DOSE_RESPONSE,
+           _ASYNC_MIXED, _ASYNC_RUN_METHOD],
     output_key="critique",
 )
 defender_agent = _agent(
@@ -381,12 +449,9 @@ defender_agent = _agent(
     "Defends candidates only when deterministic evidence supports retention; concedes otherwise.",
     prompts.DEFENDER,
     tier="reasoning",
-    tools=[*ANALYSIS_TOOLS, run_method],
+    thinking="MEDIUM",
+    tools=[*_ASYNC_ANALYSIS_TOOLS, _ASYNC_RUN_METHOD],
     output_key="defense",
-)
-method_runner = MethodRunner(
-    name="method_runner",
-    description="Deterministic runner: applies the next statistical and ML methods to the round's candidates.",
 )
 gap_finder = _agent(
     "gap_finder",
@@ -394,15 +459,13 @@ gap_finder = _agent(
     prompts.GAP_FINDER + "\n".join(f"- {m}: {methods.describe(m)}" for pool in methods.available(True).values()
                                     for m in pool),
     tier="reasoning",
+    thinking="MEDIUM",
     tools=[record_gap_analysis],
     output_key="gap_analysis_text",
 )
-gapcheck_agent = _agent(
-    "gapcheck_agent",
-    "GapChecker: compares rounds and escalates to end the loop once deeper search saturates.",
-    prompts.GAPCHECK,
-    tier="lite",
-    tools=[check_convergence],
+gapcheck_agent = GapCheckRunner(
+    name="gapcheck_agent",
+    description="Deterministic GapChecker: compares rounds and escalates to end the loop once search saturates.",
 )
 discovery_loop = LoopAgent(
     name="discovery_loop",
@@ -412,14 +475,15 @@ discovery_loop = LoopAgent(
     sub_agents=[search_agent, method_runner, dual_track, critic_agent, defender_agent, gap_finder, gapcheck_agent],
 )
 
-# --- Phase D/E/F: Mechanism + Novelty + Strategy + Artifacts + Report ---------------------------
+# --- Phase D/E/F: Parallel Debate + Deep Research + Strategy + Artifacts + Verified Report ------
 
 candidate_critic = _agent(
     "candidate_critic",
     "Attacks one final candidate at a time, checking its suspicions with the analysis tools.",
     prompts.CANDIDATE_CRITIC,
-    tier="reasoning",
-    tools=[*ANALYSIS_TOOLS, run_method],
+    tier="frontier",
+    thinking="HIGH",
+    tools=[*_ASYNC_ANALYSIS_TOOLS, _ASYNC_RUN_METHOD],
     output_key="candidate_critique",
 )
 candidate_defender = _agent(
@@ -427,12 +491,13 @@ candidate_defender = _agent(
     "Answers the critique of one candidate from evidence and records keep / caveat / concede.",
     prompts.CANDIDATE_DEFENDER,
     tier="reasoning",
-    tools=[*ANALYSIS_TOOLS, run_method, record_debate],
+    thinking="MEDIUM",
+    tools=[*_ASYNC_ANALYSIS_TOOLS, _ASYNC_RUN_METHOD, record_debate],
     output_key="candidate_defense",
 )
 candidate_debate = CandidateDebate(
     name="candidate_debate",
-    description="Phase D: per-candidate critic-defender debate over the final validated and conditional candidates.",
+    description="Phase D: parallel per-candidate critic-defender debate over the final validated/conditional candidates.",
     sub_agents=[candidate_critic, candidate_defender],
 )
 mechanism_agent = _agent(
@@ -440,7 +505,8 @@ mechanism_agent = _agent(
     "Links surviving candidates to literature-grounded mechanisms and interpretation boundaries.",
     prompts.MECHANISM,
     tier="reasoning",
-    tools=[search_literature, search_papers],
+    thinking="MEDIUM",
+    tools=[_ASYNC_SEARCH_LITERATURE, _ASYNC_SEARCH_PAPERS],
     output_key="mechanisms",
 )
 novelty_agent = _agent(
@@ -448,57 +514,69 @@ novelty_agent = _agent(
     "Classifies candidates as established, supported, emerging, or unverified against the literature.",
     prompts.NOVELTY,
     tier="reasoning",
-    tools=[search_literature, search_papers],
+    thinking="MEDIUM",
+    tools=[_ASYNC_SEARCH_LITERATURE, _ASYNC_SEARCH_PAPERS],
     output_key="novelty",
+)
+deep_research = ParallelAgent(
+    name="deep_research",
+    description="Phase D: parallel literature-grounded mechanism ∥ novelty analysis.",
+    sub_agents=[mechanism_agent, novelty_agent],
 )
 strategy_agent = _agent(
     "strategy_agent",
     "Recommends accept / reinvestigate / deeper-analysis / human-feedback from the run evidence.",
     prompts.STRATEGY,
     tier="reasoning",
+    thinking="MEDIUM",
     output_key="strategy",
 )
-artifact_agent = _agent(
-    "artifact_agent",
-    "Assembles tables and a fact-sheet view from grounded outputs.",
-    prompts.ARTIFACT,
-    tier="lite",
-    output_key="artifacts",
+artifact_agent = ArtifactRunner(
+    name="artifact_agent",
+    description="Deterministic packager: assembles grounded Fact Sheet and candidate tables without LLM risk.",
 )
 report_agent = _agent(
     "report_agent",
     "Drafts a publication-style summary from the Fact Sheet and invites human feedback.",
     prompts.REPORT,
     tier="reasoning",
+    thinking="MEDIUM",
     output_key="report",
-    after_agent=report_grounding_audit,  # runtime grounding guardrail: logs/warns on unverified figures
+    after_agent=report_grounding_audit,
 )
 report_reviewer = _agent(
     "report_reviewer",
-    "Checks the draft report against the fact sheet, rounds, analyses and debates; lists the issues.",
+    "Checks the draft report against the fact sheet, rounds, analyses and debates; lists every issue.",
     prompts.REPORT_REVIEWER,
-    tier="reasoning",
+    tier="frontier",
+    thinking="MEDIUM",
     output_key="report_review",
 )
-report_reviser = _agent(
-    "report_reviser",
-    "Revises the report to fix the reviewer's issues, keeping every engine number and verdict.",
+report_reviser_llm = _agent(
+    "report_reviser_pass",
+    "Revises the report to fix reviewer and grounding issues, keeping every engine number and verdict.",
     prompts.REPORT_REVISER,
     tier="reasoning",
+    thinking="MEDIUM",
     output_key="report",
-    after_agent=report_grounding_audit,  # the numeric audit runs again on the revised text
+)
+report_reviser = GroundingGuardedReviser(
+    name="report_reviser",
+    description="Revises the report with an automated numeric and citation grounding verification-repair loop.",
+    sub_agents=[report_reviser_llm],
 )
 lessons_agent = _agent(
     "lessons_agent",
     "Records methodological lessons about this cohort's features for later outcomes (cross-outcome memory).",
     prompts.LESSONS,
     tier="lite",
+    thinking="LOW",
     tools=[record_lessons],
 )
 reporting = SequentialAgent(
     name="reporting",
-    description="Phases D-F: mechanism, novelty, strategy, artifacts, and the final report.",
-    sub_agents=[candidate_debate, mechanism_agent, novelty_agent, strategy_agent, artifact_agent, report_agent,
+    description="Phases D-F: parallel debate, parallel mechanism ∥ novelty, strategy, artifacts, and verified report.",
+    sub_agents=[candidate_debate, deep_research, strategy_agent, artifact_agent, report_agent,
                 report_reviewer, report_reviser, lessons_agent],
 )
 
@@ -516,8 +594,23 @@ __all__ = [
     "data_understanding",
     "discovery_loop",
     "reporting",
+    "FRONTIER_MODEL",
+    "REASONING_MODEL",
+    "FAST_MODEL",
+    "LITE_MODEL",
     # Re-exported deterministic tools (used by the offline harness tests and the simple service path).
     "profile_dataset",
     "preview_columns",
     "run_discovery",
+    "set_target",
+    "declare_confounders",
+    "exclude_features",
+    "propose_feature",
+    "define_phenotype",
+    "register_hypotheses",
+    "withdraw_hypothesis",
+    "run_discovery_round",
+    "check_convergence",
+    "search_literature",
+    "search_papers",
 ]

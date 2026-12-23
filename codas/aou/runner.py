@@ -27,6 +27,9 @@ os.environ.setdefault("CODAS_MAX_DISCOVERY_ROUNDS", "3")
 # The rounds, the per-candidate debate and the report review take 1-2 h per outcome on a cohort of this size.
 os.environ.setdefault("CODAS_OUTCOME_TIMEOUT_MIN", "180")
 os.environ.setdefault("CODAS_METHOD_BUDGET_S", "600")  # one method of the pools: at most 10 minutes
+os.environ.setdefault("CODAS_MAX_LLM_USD_PER_OUTCOME", "30")  # Vertex AI spend circuit breaker per outcome
+MAX_EXPLORATORY_HYPOTHESES = int(os.getenv("CODAS_MAX_EXPLORATORY_HYPOTHESES", "5"))
+EXCLUDE_CONCEDED = os.getenv("CODAS_EXCLUDE_CONCEDED", "1").strip().lower() not in ("0", "false", "no", "off")
 
 import pandas as pd  # noqa: E402
 
@@ -34,7 +37,7 @@ from codas.aou import cohort  # noqa: E402
 from codas.aou import daystore  # noqa: E402
 from codas.aou import feasibility as feas
 from codas.aou import ledger as ledger_book
-from codas.aou import carryover, crossfit, data_atlas, monthstore, phenome
+from codas.aou import carryover, crossfit, data_atlas, monthstore, phenome, skills
 from codas.aou.cohort import (DEFAULT_OUT_DIR, FOLLOWUP_COLUMN, CohortSpec, extract_cohort, holdout_path,
                               is_survival, resolve_cdr)
 from codas.aou.phenotypes import describe as describe_phenotypes
@@ -256,11 +259,12 @@ def _publish(paths: dict[str, str], out: Path) -> dict[str, str]:
 STATE_KEYS = ("target_column", "confounder_columns", "excluded_columns", "context_columns", "exclusion_log",
               "confounder_log", "hypotheses", "statistical_interpretation", "ml_interpretation", "critique",
               "defense", "mechanisms", "novelty", "strategy", "artifacts", "report", "rounds", "fact_sheet",
-              "confirmation", "cohort_table", "analyses", "a_priori_hypotheses", "gap_analysis", "methods_explored",
-              "constraints", "candidate_debates", "lessons", "report_review", "preflight", "eda", "signal_map",
-              "quality_rules", "extraction_qc", "literature_evidence", "literature_status", "literature_store",
-              "construct_of", "citations", "data_memo", "data_memo_audit", "hypothesis_attempts",
-              "hypothesis_review", "hypothesis_quality", "defined_phenotypes", "scorecard")
+              "confirmation", "cohort_table", "analyses", "a_priori_hypotheses", "withdrawn_hypotheses",
+              "gap_analysis", "methods_explored", "constraints", "candidate_debates", "lessons", "report_review",
+              "grounding_issues", "preflight", "eda", "signal_map", "quality_rules", "extraction_qc",
+              "literature_evidence", "literature_status", "literature_store", "construct_of", "citations",
+              "data_memo", "data_memo_audit", "hypothesis_attempts", "hypothesis_review", "hypothesis_quality",
+              "defined_phenotypes", "scorecard")
 
 
 def save_outputs(state: dict[str, Any], stem: str, out_dir: str | Path = DEFAULT_OUT_DIR,
@@ -618,6 +622,11 @@ def _write_summary(out: Path, table: str, runs: list[dict[str, Any]], ledger_key
         lines += [*[f"- {c}" for c in r["top_candidates"]], f"- report: {r['report_path']}"]
         lines += [f"- {kind}: {path}" for kind, path in (r.get("files") or {}).items()] + [""]
     lines += _ledger_lines(out, ledger_keys or [])
+    llm_costs = [float(r["execution"]["cost_usd"]) for r in runs
+                 if isinstance((r.get("execution") or {}).get("cost_usd"), (int, float))]
+    if llm_costs:
+        lines += [f"- **Total estimated LLM cost (this summary)**: about `${sum(llm_costs):,.2f}` "
+                  "(list prices; workspace billing is the authority)", ""]
     path = out / "explore_summary.md"
     path.write_text(mask_small_counts_in_text("\n".join(lines)), encoding="utf-8")
     _publish({"summary": str(path)}, out)
@@ -786,9 +795,9 @@ def _day_state(csv: Path) -> dict[str, Any]:
     """Where the discovery share's day-by-day baseline is, and its day-level signals for the agents (none
     without a day store)."""
     path = daystore.days_path(csv)
-    if not path.exists():
+    if not daystore.has_days(path):
         return {}
-    signals = [c for c in pd.read_csv(path, nrows=5).columns if c not in ("row", "day", "weekday")]
+    signals = [c for c in daystore.read_days(path, nrows=0).columns if c not in ("row", "day", "weekday")]
     return {"days_path": str(path), "day_signals": ", ".join(signals)}
 
 
@@ -917,6 +926,7 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
                                   # for the report; the goal states the rules without the sealed controls'
                                   "quality_rules": cohort.quality_rules(spec, negative_controls=True),
                                   "testable_predictions": testable_predictions(spec),
+                                  "domain_skill": skills.aou_wearable_skill(spec, label),
                                   **_day_state(csv),
                                   "extraction_qc": _extraction_qc(csv), **evidence,
                                   "panel_csv_path": (str(cohort.panel_path(csv)) if cohort.panel_path(csv).exists()
@@ -934,6 +944,8 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
                            f"it, so nothing here is confirmed._\n\n{state.get('report') or ''}")
     if tested:
         prereg = preregister(state, out, spec.name, survival_time=FOLLOWUP_COLUMN if is_survival(spec) else None,
+                             max_exploratory=MAX_EXPLORATORY_HYPOTHESES,
+                             exclude_conceded=EXCLUDE_CONCEDED,
                              negative_controls=[c.name for c in spec.negative_controls],
                              positive_controls=list(spec.positive_controls),
                              availability=cohort.availability_columns(spec),
@@ -944,10 +956,10 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
         # The pre-registration is on disk before the holdout is read. Phenotypes defined on the discovery
         # share's days are computed on the sealed share's days by their registered definitions.
         sealed_days = daystore.holdout_days_path(csv)
-        if prereg.get("defined_phenotypes") and sealed_days.exists():
+        if prereg.get("defined_phenotypes") and daystore.has_days(sealed_days):
             from codas.core import phenotype_dsl
 
-            phenotype_dsl.add_columns(prereg["defined_phenotypes"], pd.read_csv(sealed_days), sealed)
+            phenotype_dsl.add_columns(prereg["defined_phenotypes"], daystore.read_days(sealed_days), sealed)
         sealed_panel = holdout_path(cohort.panel_path(csv))
         sealed_months = monthstore.holdout_months_path(csv)
         result = confirm(prereg, sealed, out, ledger_key=holdout_key(spec, cdr),
@@ -1002,6 +1014,8 @@ def explore(
     on_agent: Any = None,
     selection: str | None = None,
     full_cohort: bool = False,
+    max_workers: int | None = None,
+    max_llm_usd: float | None = None,
 ) -> dict[str, Any]:
     """Verify the catalog, screen the outcomes, then run CoDaS on the top-K outcomes.
 
@@ -1119,36 +1133,64 @@ def explore(
     runs: list[dict[str, Any]] = []
     memory_key = keys[0] if keys else cdr  # lessons are shared across outcomes on the same participants
     summary_path = _write_summary(out, table, runs, keys, cohort.QUERY_LOG[first_job:], screen)
+    workers = max(1, int(max_workers if max_workers is not None else os.getenv("CODAS_EXPLORE_WORKERS", "1")))
+    run_budget = float(max_llm_usd if max_llm_usd is not None else os.getenv("CODAS_MAX_LLM_USD_PER_RUN", "0") or 0)
     if not screen_only:
-        for row in chosen:
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        summary_lock = threading.Lock()
+        spent_usd = 0.0
+
+        def _run_one(row: dict[str, Any]) -> dict[str, Any]:
+            nonlocal spent_usd, summary_path
             o = by_name[row["name"]]
             spec = feas.spec_for(o, base)
             key = _run_key(spec, goal_for(spec, o.label), test_holdout)
             done = None if rerun else _finished_run(out, spec.name, key)
             if done:
                 log(f"\n=== {o.label} === finished earlier with this code; reusing its report")
-                runs.append(_refresh_pdf(out, done, key))
+                res = _refresh_pdf(out, done, key)
             else:
+                with summary_lock:
+                    if run_budget > 0 and spent_usd >= run_budget:
+                        reason = f"BudgetExceededError: run LLM spend (${spent_usd:.2f}) reached cap (${run_budget:.2f})"
+                        log(f"\n=== {o.label} === skipped ({reason})")
+                        return {"cohort": spec.name, "failed": reason}
                 log(f"\n=== {o.label} ===")
                 try:
-                    result = run_spec(spec, cdr, label=o.label, client=client, out_dir=out, check_schema=False,
-                                      on_tool_call=on_tool_call, on_agent=on_agent,
-                                      lessons=_recalled_lessons(out, memory_key, spec.name),
-                                      test_holdout=test_holdout,
-                                      scan_profile=phenome.outcome_profile(scan, o.name) if scan else None)
+                    res = run_spec(spec, cdr, label=o.label, client=client, out_dir=out, check_schema=False,
+                                   on_tool_call=on_tool_call, on_agent=on_agent,
+                                   lessons=_recalled_lessons(out, memory_key, spec.name),
+                                   test_holdout=test_holdout,
+                                   scan_profile=phenome.outcome_profile(scan, o.name) if scan else None)
                 except Exception as exc:  # noqa: BLE001 - one outcome's failure must not discard the others
                     reason = mask_identifiers(f"{type(exc).__name__}: {str(exc)[:300]}")
                     log(f"  failed: {reason}\n  Run again to retry; finished outcomes are reused.")
-                    runs.append({"cohort": spec.name, "failed": reason})
+                    res = {"cohort": spec.name, "failed": reason}
                 else:
-                    (out / f"{spec.name}_run.json").write_text(json.dumps({"key": key, "summary": result}),
+                    (out / f"{spec.name}_run.json").write_text(json.dumps({"key": key, "summary": res}),
                                                                encoding="utf-8")
-                    _remember(out, memory_key, spec.name)
-                    runs.append(result)
-                    log(f"  finished: {result.get('rounds')} rounds, {result.get('validated_count')} validated in "
-                        f"the last round" + (f", replicated on the sealed holdout: {result['replication']}"
-                                             if result.get("replication") else ""))
-            summary_path = _write_summary(out, table, runs, keys, cohort.QUERY_LOG[first_job:], screen)
+                    with summary_lock:
+                        _remember(out, memory_key, spec.name)
+                    log(f"  finished: {res.get('rounds')} rounds, {res.get('validated_count')} validated in "
+                        f"the last round" + (f", replicated on the sealed holdout: {res['replication']}"
+                                             if res.get("replication") else ""))
+            with summary_lock:
+                cost = (res.get("execution") or {}).get("cost_usd")
+                if isinstance(cost, (int, float)):
+                    spent_usd += float(cost)
+                runs.append(res)
+                summary_path = _write_summary(out, table, runs, keys, cohort.QUERY_LOG[first_job:], screen)
+            return res
+
+        if workers > 1 and len(chosen) > 1:
+            log(f"running {len(chosen)} outcomes with {workers} parallel workers (holdout ledger locked)")
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                list(pool.map(_run_one, chosen))
+        else:
+            for row in chosen:
+                _run_one(row)
     billed = cohort.QUERY_LOG[first_job:]
     if billed:
         log(f"BigQuery in this run: {cohort.billed_text(sum(b['bytes_billed'] for b in billed))}")

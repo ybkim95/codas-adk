@@ -137,7 +137,9 @@ def _horizon(frame: pd.DataFrame | None, survival_time: str | None) -> int | Non
 
 
 def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_time: str | None = None,
-                max_hypotheses: int = 10, negative_controls: list[str] | tuple[str, ...] = (),
+                max_hypotheses: int = 10, max_exploratory: int | None = None,
+                exclude_conceded: bool = True,
+                negative_controls: list[str] | tuple[str, ...] = (),
                 positive_controls: list[str] | tuple[str, ...] = (),
                 sensitivity_lag_days: int = DEFAULT_SENSITIVITY_LAG_DAYS,
                 availability: list[str] | tuple[str, ...] = (), covariate_imputations: int = 0,
@@ -168,7 +170,27 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
     report = state.get("latest_report") or {}
     every = {c["feature"]: c for c in report.get("candidates") or []}
     candidates = [c for c in every.values() if c.get("verdict") == "validated"]
-    candidates.sort(key=lambda c: -abs(float(c.get("rho") or 0)))
+
+    def _rank_key(c: dict[str, Any]) -> float:
+        screen = c.get("screen") or {}
+        if survival_time and "cox" in str(screen.get("measure") or "").lower():
+            eff = screen.get("effect")
+            if isinstance(eff, (int, float)) and np.isfinite(eff) and eff > 0:
+                return abs(float(np.log(eff)))
+            if isinstance(c.get("score"), (int, float)) and np.isfinite(c["score"]):
+                return float(c["score"])
+        return abs(float(c.get("rho") or 0))
+
+    candidates.sort(key=lambda c: -_rank_key(c))
+    debates_by_feature = {d.get("feature"): d for d in state.get("candidate_debates") or [] if d.get("feature")}
+    conceded = ({f for f, d in debates_by_feature.items() if str(d.get("verdict") or "").lower() == "concede"}
+                if exclude_conceded else set())
+    debated_out = [
+        {"feature": c["feature"], "verdict": "concede",
+         "reason": debates_by_feature[c["feature"]].get("reason", ""),
+         "evidence": debates_by_feature[c["feature"]].get("evidence", "")}
+        for c in candidates if c["feature"] in conceded
+    ]
     proposed = {p.get("name"): p for p in state.get("proposed_features") or []}
     defined = {d["column"]: d for d in state.get("defined_phenotypes") or []}
 
@@ -250,7 +272,9 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
         row.update({k: v for k, v in hazard(row).items() if k != "sign"})
         hypotheses.append(row)
     registered = {h["feature"] for h in hypotheses}
-    for c in [c for c in candidates if c["feature"] not in registered][:max_hypotheses]:
+    exploratory_cap = max_hypotheses if max_exploratory is None else int(max_exploratory)
+    exploratory_pool = [c for c in candidates if c["feature"] not in registered and c["feature"] not in conceded]
+    for c in exploratory_pool[:exploratory_cap]:
         name = c["feature"]
         row = {"feature": name, "definition": definition(name), "direction": 1 if c["rho"] > 0 else -1,
                **seen(name), "family": "exploratory"}
@@ -288,6 +312,7 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
                       "age_caliper": TRAJECTORY_AGE_CALIPER} if followed and survival_time else None),
         "discovery_rounds": len(rounds),
         "discovery_variants_evaluated": sum(int(r.get("evaluated_count") or 0) for r in rounds),
+        **({"debated_out": debated_out} if debated_out else {}),
         "discovery_features_proposed": len(proposed),
         # every phenotype defined on the day-by-day baseline: the holdout computes them by these definitions
         "defined_phenotypes": [d["definition"] for d in defined.values()],
@@ -1052,15 +1077,20 @@ def confirm(prereg: dict[str, Any], holdout_csv: Path, out_dir: Path, *, ledger_
     # Which looks count, and how each is judged, is the ledger's decision (codas.aou.ledger): repeats and
     # outcomes already opened on this holdout are non-confirmatory, established associations are a reference
     # family, and novel hypotheses are judged by online FDR in ledger order with verdicts frozen when made.
-    prior = ledger_book.load(out_dir, ledger_key) if ledger_key is not None else []
-    again = {e["feature"]: e for e in prior if e.get("prereg") == prereg["sha256"] and "role" in e}
-    if again and all(r["feature"] in again for r in rows):  # the same registration confirmed again
-        entries = [again[r["feature"]] for r in rows]
+    # Lock the ledger across load -> decide -> append so parallel workers can never interleave LORD++ order.
+    if ledger_key is not None:
+        with ledger_book.ledger_lock(out_dir):
+            prior = ledger_book.load(out_dir, ledger_key)
+            again = {e["feature"]: e for e in prior if e.get("prereg") == prereg["sha256"] and "role" in e}
+            if again and all(r["feature"] in again for r in rows):  # the same registration confirmed again
+                entries = [again[r["feature"]] for r in rows]
+            else:
+                entries = ledger_book.decide(prior, prereg, rows, prereg.get("outcome"))
+                ledger_book.append(out_dir, ledger_key, entries)
+            ledger = ledger_book.summary(out_dir, ledger_key)
     else:
-        entries = ledger_book.decide(prior, prereg, rows, prereg.get("outcome"))
-        if ledger_key is not None:
-            ledger_book.append(out_dir, ledger_key, entries)
-    ledger = ledger_book.summary(out_dir, ledger_key) if ledger_key is not None else None
+        entries = ledger_book.decide([], prereg, rows, prereg.get("outcome"))
+        ledger = None
 
     for row, entry in zip(rows, entries):
         if "same_direction" not in row:

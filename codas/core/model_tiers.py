@@ -1,55 +1,93 @@
-"""The Gemini models CoDaS runs on: three tiers, how each falls back, how hard each thinks, and list prices.
+"""The Gemini models CoDaS runs on: four tiers, how each falls back, how hard each thinks, Flex support,
+and list prices.
 
 One table for every caller (the agent graph, the literature search, the notebook's model probe and the
 execution report), so retiring or adding a model is a change in one place.
 
-* ``reasoning``: design, adversarial debate, mechanism, novelty and reporting.
-* ``fast``: the repeated discovery-loop tasks (the search step, the statistical and ML interpreters).
-* ``lite``: short bookkeeping turns (the convergence check, artifacts, lessons).
+* ``frontier``: highest-leverage scientific judgment (a-priori hypothesis design, independent hypothesis
+  review, adversarial critique, final report review) — ``gemini-4-carbon`` by default.
+* ``reasoning``: substantive analytical reasoning, defence, gap finding, deep research, strategy and
+  report drafting/revision — ``gemini-4-neon`` by default.
+* ``fast``: repeated discovery-loop interpretation and search-grounded context — ``gemini-helium`` by
+  default (direct successor to ``gemini-4-hydrogen`` with ~40% fewer output tokens).
+* ``lite``: low-risk bookkeeping and schema turns — ``gemini-4-hydrogen`` by default.
 
 Each tier's candidates are listed newest first; the notebook's probe takes the first one that answers in
 the workspace project and sets the tier's environment variable. Without a probe the first candidate is used.
-CODAS_GEMINI_MODEL forces one model for every tier. Model IDs and prices are from the Vertex AI model and
-pricing pages (Oct 2026); ``gemini-3.1-pro-preview`` and older are superseded and are not candidates.
+CODAS_GEMINI_MODEL forces one model for every tier. Model IDs and prices are from the Vertex AI / Gemini
+API pricing pages (Dec 2026); ``gemini-3.1-pro-preview`` and older are superseded and are not candidates.
 """
 
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import logging
 import os
+from typing import Any
 
-TIERS = ("reasoning", "fast", "lite")
+TIERS = ("frontier", "reasoning", "fast", "lite")
 CANDIDATES: dict[str, tuple[str, ...]] = {
-    "reasoning": ("gemini-4-argon", "gemini-3.8-flash"),
-    "fast": ("gemini-3.8-flash", "gemini-3.5-flash"),
-    "lite": ("gemini-3.5-flash-lite", "gemini-3.8-flash"),
+    "frontier": ("gemini-4-carbon", "gemini-4-neon", "gemini-helium"),
+    "reasoning": ("gemini-4-neon", "gemini-4-carbon", "gemini-helium"),
+    "fast": ("gemini-helium", "gemini-4-hydrogen", "gemini-4-neon"),
+    "lite": ("gemini-4-hydrogen", "gemini-helium", "gemini-3.5-flash-lite"),
 }
-ENV = {"reasoning": "CODAS_GEMINI_REASONING_MODEL", "fast": "CODAS_GEMINI_FAST_MODEL",
-       "lite": "CODAS_GEMINI_LITE_MODEL"}
-# Superseded model names and their successors: a setting that still names one runs on the successor.
+ENV = {
+    "frontier": "CODAS_GEMINI_FRONTIER_MODEL",
+    "reasoning": "CODAS_GEMINI_REASONING_MODEL",
+    "fast": "CODAS_GEMINI_FAST_MODEL",
+    "lite": "CODAS_GEMINI_LITE_MODEL",
+}
+# Superseded or alias model names and their canonical successors: a setting that still names one runs on
+# the successor instead of surfacing a 404.
 SUPERSEDED = {
-    "gemini-3.1-pro-preview": "gemini-4-argon", "gemini-3.1-pro-preview-customtools": "gemini-4-argon",
-    "gemini-3-pro-preview": "gemini-4-argon", "gemini-2.5-pro": "gemini-4-argon",
-    "gemini-3-flash-preview": "gemini-3.8-flash", "gemini-2.5-flash": "gemini-3.8-flash",
-    "gemini-2.0-flash": "gemini-3.8-flash", "gemini-3.1-flash-lite": "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite-preview": "gemini-3.5-flash-lite", "gemini-2.5-flash-lite": "gemini-3.5-flash-lite",
-    "gemini-2.0-flash-lite": "gemini-3.5-flash-lite",
+    "gemini-4-helium": "gemini-helium",
+    "gemini-3.1-pro-preview": "gemini-4-neon", "gemini-3.1-pro-preview-customtools": "gemini-4-neon",
+    "gemini-3-pro-preview": "gemini-4-neon", "gemini-2.5-pro": "gemini-4-neon",
+    "gemini-3-flash-preview": "gemini-helium", "gemini-2.5-flash": "gemini-helium",
+    "gemini-2.0-flash": "gemini-helium", "gemini-3.1-flash-lite": "gemini-4-hydrogen",
+    "gemini-3.1-flash-lite-preview": "gemini-4-hydrogen", "gemini-2.5-flash-lite": "gemini-4-hydrogen",
+    "gemini-2.0-flash-lite": "gemini-4-hydrogen",
 }
 # Gemini thinking_level per tier; an agent may ask for a different level. Thinking tokens bill as output.
-THINKING = {"reasoning": "MEDIUM", "fast": "LOW", "lite": "LOW"}
+THINKING = {"frontier": "HIGH", "reasoning": "MEDIUM", "fast": "LOW", "lite": "LOW"}
 # When a tier's model is out of capacity or not served, the call goes to these tiers' models, in order.
-_FALLBACK = {"reasoning": ("fast", "lite"), "fast": ("reasoning", "lite"), "lite": ("fast", "reasoning")}
-# USD per 1M tokens (input, output), standard pay-as-you-go on the global endpoint. Introductory prices:
-# gemini-4-argon 2/10 until 2026-11-30, then 4/20; gemini-3.8-flash 0.75/3.75 until 2026-12-31, then 1.50/7.50.
+_FALLBACK = {
+    "frontier": ("reasoning", "fast", "lite"),
+    "reasoning": ("frontier", "fast", "lite"),
+    "fast": ("lite", "reasoning", "frontier"),
+    "lite": ("fast", "reasoning"),
+}
+# USD per 1M tokens (input, output), standard pay-as-you-go on the global endpoint (Dec 2026).
+# Note: gemini-4-argon introductory 2/10 ended 2026-11-30 (now 4/20); gemini-3.8-flash 0.75/3.75 runs
+# through 2026-12-31, then 1.50/7.50 from 2027-01-01 (handled in prices()).
 # CODAS_MODEL_PRICES_JSON ({"model": [input, output], ...}) overrides or adds entries.
 PRICES: dict[str, tuple[float, float]] = {
-    "gemini-4-argon": (2.0, 10.0),
+    "gemini-4-carbon": (4.00, 20.00),
+    "gemini-4-argon": (4.00, 20.00),
+    "gemini-4-neon": (3.00, 15.00),
+    "gemini-helium": (1.50, 7.50),
+    "gemini-4-hydrogen": (1.50, 7.50),
     "gemini-3.8-flash": (0.75, 3.75),
-    "gemini-3.5-flash": (1.5, 9.0),
+    "gemini-3.5-flash": (1.50, 9.00),
     "gemini-3.5-flash-lite": (0.30, 2.50),
 }
+# Implicit / explicit cache reads bill at 5% of the standard input rate on Gemini 4 / Helium;
+# Vertex AI Flex PayGo (TrafficType.ON_DEMAND_FLEX) bills at 50% of standard token rates;
+# Grounding with Google Search bills $14 / 1,000 executed search queries (beyond 5,000/month free).
+CACHED_INPUT_MULTIPLIER = 0.05
+FLEX_MULTIPLIER = 0.50
+SEARCH_GROUNDING_USD_PER_QUERY = 0.014
 
+# Vertex AI Flex PayGo HTTP headers (global endpoint). Models that do not yet support Flex return 400
+# INVALID_ARGUMENT ("Flex API is not supported for model: ..."); callers remember those in NO_FLEX_MODELS
+# and retry automatically on standard PayGo without paying repeated 400 round-trips.
+FLEX_HEADERS: dict[str, str] = {
+    "X-Vertex-AI-LLM-Request-Type": "shared",
+    "X-Vertex-AI-LLM-Shared-Request-Type": "flex",
+}
+NO_FLEX_MODELS: set[str] = set()
 
 LOGGER = logging.getLogger("codas.models")
 
@@ -74,8 +112,38 @@ def fallback_order(tier: str) -> list[str]:
     return list(dict.fromkeys(model(t) for t in (tier, *_FALLBACK[tier])))
 
 
+def flex_enabled() -> bool:
+    """Whether Vertex AI Flex PayGo headers should be attempted on background calls.
+
+    Explicit ``CODAS_VERTEX_FLEX`` (1/0) wins; otherwise enabled by default in All of Us Vertex AI mode
+    (latency-tolerant background research) and off for interactive / developer-key runs.
+    """
+    raw = os.getenv("CODAS_VERTEX_FLEX", "").strip().lower()
+    if raw:
+        return raw not in ("0", "false", "no", "off")
+    return (os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").strip().upper() == "TRUE"
+            and os.getenv("CODAS_AOU_MODE", "").strip().lower() in ("1", "true", "yes", "on"))
+
+
+def is_flex_unsupported_error(exc: Any) -> bool:
+    """True when Vertex AI rejects Flex headers for a model that does not yet serve Flex PayGo."""
+    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    text = str(exc).lower()
+    return (code == 400 or "400" in text or "invalid_argument" in text) and "flex" in text
+
+
+def is_flex_traffic(traffic_type: Any) -> bool:
+    """True when ``usage_metadata.traffic_type`` reports ``ON_DEMAND_FLEX``."""
+    if not traffic_type:
+        return False
+    name = getattr(traffic_type, "name", None) or str(traffic_type)
+    return "ON_DEMAND_FLEX" in str(name).upper()
+
+
 def prices() -> dict[str, tuple[float, float]]:
     table = dict(PRICES)
+    if _dt.date.today() >= _dt.date(2027, 1, 1):
+        table["gemini-3.8-flash"] = (1.50, 7.50)
     raw = os.getenv("CODAS_MODEL_PRICES_JSON", "").strip()
     if raw:
         try:
@@ -96,7 +164,24 @@ def price(model_id: str | None) -> tuple[float, float] | None:
                                     if name.startswith(k)), None)
 
 
-def cost(model_id: str | None, input_tokens: int, output_tokens: int) -> float | None:
-    """Estimated USD at list price; ``output_tokens`` should include thinking tokens."""
+def cost(model_id: str | None, input_tokens: int, output_tokens: int, *,
+         cached_tokens: int = 0, flex: bool = False) -> float | None:
+    """Estimated USD at list price; ``output_tokens`` should include thinking tokens.
+
+    ``cached_tokens`` (a subset of ``input_tokens``) is billed at ``CACHED_INPUT_MULTIPLIER`` (5%) of the
+    input rate, and ``flex=True`` (served as ``ON_DEMAND_FLEX``) applies ``FLEX_MULTIPLIER`` (50%).
+    """
     p = price(model_id)
-    return None if p is None else (input_tokens * p[0] + output_tokens * p[1]) / 1e6
+    if p is None:
+        return None
+    total_in = max(int(input_tokens or 0), 0)
+    cached = min(max(int(cached_tokens or 0), 0), total_in)
+    uncached = total_in - cached
+    total_out = max(int(output_tokens or 0), 0)
+    usd = (uncached * p[0] + cached * p[0] * CACHED_INPUT_MULTIPLIER + total_out * p[1]) / 1e6
+    return usd * (FLEX_MULTIPLIER if flex else 1.0)
+
+
+def search_cost(search_queries: int) -> float:
+    """Upper-bound Google Search grounding fee at $14/1,000 queries (ignores the 5,000/month free tier)."""
+    return max(int(search_queries or 0), 0) * SEARCH_GROUNDING_USD_PER_QUERY

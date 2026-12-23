@@ -33,7 +33,7 @@ from scipy import stats
 from .effects import concordance  # noqa: F401 - Harrell's C, exact and fast; re-exported here
 from .imputation import completed_covariates, nelson_aalen, pool, pooled_cox, pooled_partial_spearman_ci
 from .statistics import benjamini_hochberg, safe_spearman
-from .survival import cox_ph
+from .survival import cox_ph, cox_ridge, ipcw_horizon
 
 _Z = stats.norm.ppf(0.975)
 
@@ -276,9 +276,12 @@ def _oof_predictions(kind: str, x: np.ndarray | None, y: np.ndarray, t: np.ndarr
         if kind == "cox":
             pred[test] = xte @ cox_ph(t[train], y[train], xtr).coef
         elif kind == "logistic":
+            import sklearn
             from sklearn.linear_model import LogisticRegression
 
-            pred[test] = LogisticRegression(C=1e6, max_iter=1000).fit(xtr, y[train]).predict_proba(xte)[:, 1]
+            ver = tuple(int("".join(c for c in p if c.isdigit()) or 0) for p in sklearn.__version__.split(".")[:2])
+            kw = {"alpha": 1e-6} if ver >= (1, 10) else {"C": 1e6}
+            pred[test] = LogisticRegression(max_iter=1000, **kw).fit(xtr, y[train]).predict_proba(xte)[:, 1]
         else:
             from sklearn.linear_model import LinearRegression
 
@@ -350,9 +353,10 @@ def _shape(values: np.ndarray, scale: float) -> str:
 
 
 def nonlinear_model(frame: pd.DataFrame, features: list[str], target: str,
-                    confounders: list[str] | tuple[str, ...] = (), seed: int = 17, folds: int = 5) -> dict[str, Any]:
-    """Gradient boosting against the linear model on features + confounders (held-out R^2 or AUC; a
-    time-to-event outcome is modelled as its event indicator), held-out permutation importance, and the
+                    confounders: list[str] | tuple[str, ...] = (), seed: int = 17, folds: int = 5,
+                    time: str | None = None) -> dict[str, Any]:
+    """Gradient boosting against the linear/Cox model on features + confounders (held-out R^2, AUC, or
+    Harrell's C-index with IPCW for time-to-event outcomes), held-out permutation importance, and the
     shape of each feature's partial dependence over its 5th-95th percentiles."""
     from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
     from sklearn.impute import SimpleImputer
@@ -364,9 +368,11 @@ def nonlinear_model(frame: pd.DataFrame, features: list[str], target: str,
 
     columns = [*features, *confounders]
     y = _num(frame, target)
-    rows = np.isfinite(y)
+    t = _num(frame, time) if time else None
+    rows = np.isfinite(y) & (np.isfinite(t) & (t > 0) if t is not None else True)
     x, y = np.column_stack([_num(frame, c) for c in columns])[rows], y[rows]
-    binary = _is_binary(y)
+    t = t[rows] if t is not None else None
+    binary = _is_binary(y) or t is not None
     make_gbm = lambda: (HistGradientBoostingClassifier if binary else HistGradientBoostingRegressor)(  # noqa: E731
         max_iter=300, learning_rate=0.05, early_stopping=True, random_state=seed)
     make_lin = lambda: make_pipeline(SimpleImputer(strategy="median"), StandardScaler(),  # noqa: E731
@@ -375,14 +381,43 @@ def nonlinear_model(frame: pd.DataFrame, features: list[str], target: str,
     pred_gbm, pred_lin = np.zeros(len(y)), np.zeros(len(y))
     importance = np.zeros(len(columns))
     score = "roc_auc" if binary else "r2"
+    rng = np.random.default_rng(seed)
+    used_ipcw = False
     for train, test in splitter.split(x, y if binary else None):
-        gbm, lin = make_gbm().fit(x[train], y[train]), make_lin().fit(x[train], y[train])
-        pred_gbm[test] = gbm.predict_proba(x[test])[:, 1] if binary else gbm.predict(x[test])
-        pred_lin[test] = lin.predict_proba(x[test])[:, 1] if binary else lin.predict(x[test])
-        imp = permutation_importance(gbm, x[test], y[test], scoring=score, n_repeats=3, random_state=seed)
-        importance += imp.importances_mean / folds
-    kind = "logistic" if binary else "ols"
-    full = make_gbm().fit(x, y)
+        if t is not None:
+            ipcw = ipcw_horizon(t[train], y[train])
+            if ipcw is not None:
+                mask, y_tau, w_tau, _ = ipcw
+                gbm = make_gbm().fit(x[train][mask], y_tau, sample_weight=w_tau)
+                used_ipcw = True
+            else:
+                gbm = make_gbm().fit(x[train], y[train])
+            pred_gbm[test] = gbm.predict_proba(x[test])[:, 1]
+            imp_tr = SimpleImputer(strategy="median").fit(x[train])
+            scl_tr = StandardScaler().fit(imp_tr.transform(x[train]))
+            beta = cox_ridge(t[train], y[train], scl_tr.transform(imp_tr.transform(x[train])), alpha=1.0)
+            pred_lin[test] = scl_tr.transform(imp_tr.transform(x[test])) @ beta
+            base_c = float(concordance(t[test], y[test], pred_gbm[test]))
+            for j in range(len(columns)):
+                drops = []
+                for _ in range(3):
+                    xp = x[test].copy()
+                    xp[:, j] = rng.permutation(xp[:, j])
+                    drops.append(base_c - float(concordance(t[test], y[test], gbm.predict_proba(xp)[:, 1])))
+                importance[j] += float(np.mean(drops)) / folds
+        else:
+            gbm, lin = make_gbm().fit(x[train], y[train]), make_lin().fit(x[train], y[train])
+            pred_gbm[test] = gbm.predict_proba(x[test])[:, 1] if binary else gbm.predict(x[test])
+            pred_lin[test] = lin.predict_proba(x[test])[:, 1] if binary else lin.predict(x[test])
+            imp = permutation_importance(gbm, x[test], y[test], scoring=score, n_repeats=3, random_state=seed)
+            importance += imp.importances_mean / folds
+    kind = "cox" if t is not None else ("logistic" if binary else "ols")
+    if t is not None and used_ipcw:
+        ipcw_full = ipcw_horizon(t, y)
+        full = (make_gbm().fit(x[ipcw_full[0]], ipcw_full[1], sample_weight=ipcw_full[2])
+                if ipcw_full is not None else make_gbm().fit(x, y))
+    else:
+        full = make_gbm().fit(x, y)
     sample = x[np.random.default_rng(seed).choice(len(x), min(len(x), 2000), replace=False)]
     predict = (lambda a: full.predict_proba(a)[:, 1]) if binary else full.predict
     scale = float(np.std(predict(sample)))
@@ -399,8 +434,10 @@ def nonlinear_model(frame: pd.DataFrame, features: list[str], target: str,
                        "range_of_effect": float(values.max() - values.min())})
     ranked = sorted(({"feature": c, "importance": float(v)} for c, v in zip(columns, importance)),
                     key=lambda r: -r["importance"])
-    return {"metric": "auc" if binary else "r2", "n": int(len(y)), "linear": _metric(kind, y, pred_lin, None),
-            "nonlinear": _metric(kind, y, pred_gbm, None), "importance": ranked, "shapes": shapes}
+    metric_name = "c_index" if t is not None else ("auc" if binary else "r2")
+    return {"metric": metric_name, "n": int(len(y)), "linear": _metric(kind, y, pred_lin, t),
+            "nonlinear": _metric(kind, y, pred_gbm, t), "importance": ranked, "shapes": shapes,
+            **({"ipcw": used_ipcw} if t is not None else {})}
 
 
 # --- spline dose-response -------------------------------------------------------------------------

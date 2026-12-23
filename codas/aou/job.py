@@ -44,8 +44,10 @@ ENV_NAME = "explore_env.json"
 HEARTBEAT_NAME = "explore_heartbeat.jsonl"
 HEARTBEAT_S = float(os.getenv("CODAS_HEARTBEAT_S", "60"))
 # Settings worth recording for debugging; nothing else from the environment is written.
-_SETTINGS = ("GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION", "CODAS_AOU_CDR", "CODAS_GEMINI_REASONING_MODEL",
-             "CODAS_GEMINI_FAST_MODEL", "CODAS_GEMINI_LITE_MODEL", "CODAS_GEMINI_FALLBACK_MODELS", "CODAS_MODEL_TIMEOUT_S",
+_SETTINGS = ("GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION", "CODAS_AOU_CDR", "CODAS_GEMINI_FRONTIER_MODEL",
+             "CODAS_GEMINI_REASONING_MODEL", "CODAS_GEMINI_FAST_MODEL", "CODAS_GEMINI_LITE_MODEL",
+             "CODAS_GEMINI_FALLBACK_MODELS", "CODAS_VERTEX_FLEX", "CODAS_MAX_LLM_USD_PER_OUTCOME",
+             "CODAS_GROUNDING_REPAIR_ROUNDS", "CODAS_MAX_EXPLORATORY_HYPOTHESES", "CODAS_MODEL_TIMEOUT_S",
              "CODAS_MODEL_TIMEOUT_RETRIES", "CODAS_OUTCOME_TIMEOUT_MIN", "CODAS_MODEL_RETRY_ATTEMPTS")
 
 
@@ -145,6 +147,15 @@ def _paths(out_dir: str | Path) -> tuple[Path, Path, Path]:
 
 def _alive(pid: int) -> bool:
     """True while ``pid`` runs; a finished child the kernel has not reaped yet (a zombie) counts as ended."""
+    if pid <= 0:
+        return False
+    # Reap our own finished child non-blockingly so it doesn't linger as a zombie (critical on macOS/BSD).
+    try:
+        waited, _ = os.waitpid(pid, os.WNOHANG)
+        if waited == pid:
+            return False
+    except ChildProcessError:
+        pass
     try:
         os.kill(pid, 0)
     except (ProcessLookupError, PermissionError):
@@ -152,7 +163,12 @@ def _alive(pid: int) -> bool:
     try:
         return Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0] != "Z"
     except OSError:
-        return True
+        # macOS / BSD have no /proc: check process state via ps to detect zombies started by another kernel.
+        try:
+            out = subprocess.check_output(["ps", "-o", "stat=", "-p", str(pid)], stderr=subprocess.DEVNULL, text=True).strip()
+            return bool(out) and not out.startswith("Z")
+        except (OSError, subprocess.SubprocessError):
+            return False
 
 
 def _read(path: Path) -> dict[str, Any]:

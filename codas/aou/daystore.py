@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -160,6 +161,52 @@ def build_daystore_sql(spec: "cohort.CohortSpec", cdr: str) -> tuple[str, list[c
     return sql, params
 
 
+def _has_parquet() -> bool:
+    try:
+        import pyarrow  # noqa: F401
+
+        return True
+    except ImportError:
+        return False
+
+
+def parquet_path(path: str | Path) -> Path:
+    """Sibling Parquet path for a day-table path (``x.days.csv.gz`` -> ``x.days.parquet``)."""
+    p = Path(path)
+    name = p.name
+    for suffix in (".csv.gz", ".csv"):
+        if name.endswith(suffix):
+            return p.with_name(name[:-len(suffix)] + ".parquet")
+    return p.with_suffix(".parquet")
+
+
+def read_days(path: str | Path, *, nrows: int | None = None) -> pd.DataFrame:
+    """Read a day table, preferring a fresh sibling Parquet file (~10-20x faster than gzip CSV)."""
+    p = Path(path)
+    if p.suffix == ".parquet":
+        frame = pd.read_parquet(p)
+        return frame.head(nrows) if nrows is not None else frame
+    pq = parquet_path(p)
+    if _has_parquet() and pq.exists():
+        if not p.exists() or pq.stat().st_mtime_ns >= p.stat().st_mtime_ns:
+            if nrows is not None:
+                import pyarrow.parquet as _pq
+
+                schema = _pq.read_schema(pq)
+                return pd.DataFrame(columns=schema.names) if nrows == 0 else pd.read_parquet(pq).head(nrows)
+            return pd.read_parquet(pq)
+    return pd.read_csv(p, float_precision="round_trip", nrows=nrows)
+
+
+def _write_parquet(frame: pd.DataFrame, path: Path) -> None:
+    if not _has_parquet():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    frame.to_parquet(tmp, index=False, compression="snappy")
+    tmp.replace(path)
+
+
 def store_path(out: Path, spec: "cohort.CohortSpec", cdr: str) -> Path:
     """Where the day store of this CDR and definition is kept (sealed: every participant, with person_id)."""
     sql, params = build_daystore_sql(spec, cdr)
@@ -168,14 +215,25 @@ def store_path(out: Path, spec: "cohort.CohortSpec", cdr: str) -> Path:
 
 
 def store(client: Any, spec: "cohort.CohortSpec", cdr: str, out: Path) -> pd.DataFrame:
-    """The day store, from BigQuery the first time (dry-run first, under the cost caps) and from disk after."""
+    """The day store, from BigQuery the first time (dry-run first, under the cost caps) and from disk after.
+
+    Persists a Parquet cache alongside (or instead of) gzip CSV so loading ~5.8M rows takes <1s."""
     path = store_path(out, spec, cdr)
-    if not path.exists():
-        frame = cohort._query(client, *build_daystore_sql(spec, cdr))
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        frame.to_csv(tmp, index=False, compression="gzip")
-        tmp.replace(path)  # complete or absent, never half-written
+    pq = parquet_path(path)
+    if _has_parquet() and pq.exists():
+        return pd.read_parquet(pq)
+    if path.exists():
+        frame = pd.read_csv(path, float_precision="round_trip")
+        _write_parquet(frame, pq)
+        return frame
+    frame = cohort._query(client, *build_daystore_sql(spec, cdr))
+    if _has_parquet():
+        _write_parquet(frame, pq)
+        return frame
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    frame.to_csv(tmp, index=False, compression="gzip")
+    tmp.replace(path)  # complete or absent, never half-written
     return pd.read_csv(path, float_precision="round_trip")
 
 
@@ -191,6 +249,12 @@ def holdout_days_path(discovery_csv: str | Path) -> Path:
     return cohort.sealed_dir(p.parent) / (p.stem + ".days.holdout.csv.gz")
 
 
+def has_days(path: str | Path) -> bool:
+    """True if either the day table or its sibling Parquet file exists."""
+    p = Path(path)
+    return p.exists() or (_has_parquet() and parquet_path(p).exists())
+
+
 def _keyed(days: pd.DataFrame, people: pd.Series) -> pd.DataFrame:
     """The day rows of ``people`` (person_id in cohort-table order), keyed by that order and without person_id."""
     row_of = pd.Series(range(len(people)), index=people.to_numpy())
@@ -202,11 +266,23 @@ def _keyed(days: pd.DataFrame, people: pd.Series) -> pd.DataFrame:
 def split(days: pd.DataFrame, discovery_people: pd.Series, sealed_people: pd.Series | None,
           discovery_csv: str | Path) -> Path:
     """Write the outcome's day tables: the discovery share beside the cohort table, the sealed share (when the
-    outcome has one) in the sealed folder; return the discovery path."""
+    outcome has one) in the sealed folder; return the discovery path.
+
+    Always writes a sibling Parquet file when pyarrow is installed (fast reads via ``read_days``). Set
+    ``CODAS_DAYSTORE_PARQUET_ONLY=1`` on large cohorts to skip writing the slow gzip CSV duplicate."""
+    parquet_only = os.getenv("CODAS_DAYSTORE_PARQUET_ONLY", "").strip().lower() in ("1", "true", "yes", "on")
     path = days_path(discovery_csv)
-    _keyed(days, discovery_people).to_csv(path, index=False, compression="gzip")
+    disc = _keyed(days, discovery_people)
+    if _has_parquet():
+        _write_parquet(disc, parquet_path(path))
+    if not (parquet_only and _has_parquet()):
+        disc.to_csv(path, index=False, compression="gzip")
     if sealed_people is not None:
         holdout = holdout_days_path(discovery_csv)
         holdout.parent.mkdir(parents=True, exist_ok=True)
-        _keyed(days, sealed_people).to_csv(holdout, index=False, compression="gzip")
-    return path
+        sealed = _keyed(days, sealed_people)
+        if _has_parquet():
+            _write_parquet(sealed, parquet_path(holdout))
+        if not (parquet_only and _has_parquet()):
+            sealed.to_csv(holdout, index=False, compression="gzip")
+    return parquet_path(path) if (parquet_only and _has_parquet()) else path

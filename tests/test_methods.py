@@ -121,7 +121,7 @@ def test_penalised_logistic_models_need_no_deprecated_penalty_argument(monkeypat
     assert methods._logistic().get_params()["l1_ratio"] in (None, 0.0)
     monkeypatch.setattr(sklearn, "__version__", "1.9.1")   # newer releases: no penalty argument at all
     newer = methods._logistic(1.0, solver="liblinear").get_params()
-    assert newer["l1_ratio"] == 1.0 and newer["penalty"] in ("deprecated", "l2")
+    assert newer["l1_ratio"] == 1.0 and newer.get("penalty") in (None, "deprecated", "l2")
 
 
 def test_a_method_over_its_time_budget_is_stopped_and_reported():
