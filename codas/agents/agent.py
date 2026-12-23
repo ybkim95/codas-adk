@@ -117,7 +117,7 @@ _MODEL_RETRY = HttpRetryOptions(
     http_status_codes=[408, 429, 500, 502, 503, 504],
 )
 _FALLBACK_CODES = {404, 429}
-MODEL_TIMEOUT_S = float(os.getenv("CODAS_MODEL_TIMEOUT_S", "600"))
+MODEL_TIMEOUT_S = float(os.getenv("CODAS_MODEL_TIMEOUT_S", "240"))
 MODEL_TIMEOUT_RETRIES = int(os.getenv("CODAS_MODEL_TIMEOUT_RETRIES", "1"))
 LOGGER = logging.getLogger("codas.agents")
 
@@ -368,7 +368,7 @@ hypotheses_agent = _agent(
     "Grounds prior expectations in the scientific literature to orient the search (biological anchoring).",
     prompts.HYPOTHESES,
     tier="frontier",
-    thinking="HIGH",  # designing falsifiable hypotheses most rewards deep frontier deliberation
+    thinking="MEDIUM",  # frontier Carbon with MEDIUM thinking: deep reasoning without 8+ min HIGH stalls
     tools=[_ASYNC_SEARCH_LITERATURE, _ASYNC_SEARCH_PAPERS, data_detail, declare_confounders, exclude_features,
            _ASYNC_PROPOSE_FEATURE, _ASYNC_DEFINE_PHENOTYPE, _ASYNC_REGISTER_HYPOTHESES],
     output_key="hypotheses",
@@ -378,7 +378,7 @@ hypothesis_reviewer = _agent(
     "Scores the registered hypotheses as an independent referee; critical flaws trigger pre-discovery pruning.",
     prompts.HYPOTHESIS_REVIEWER,
     tier="frontier",
-    thinking="HIGH",
+    thinking="MEDIUM",
     tools=[record_hypothesis_review],
 )
 hypothesis_reviser = _agent(
@@ -482,7 +482,7 @@ candidate_critic = _agent(
     "Attacks one final candidate at a time, checking its suspicions with the analysis tools.",
     prompts.CANDIDATE_CRITIC,
     tier="frontier",
-    thinking="HIGH",
+    thinking="MEDIUM",
     tools=[*_ASYNC_ANALYSIS_TOOLS, _ASYNC_RUN_METHOD],
     output_key="candidate_critique",
 )

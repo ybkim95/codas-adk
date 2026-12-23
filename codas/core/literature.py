@@ -158,7 +158,9 @@ ESTABLISHED_REVIEWS = int(os.getenv("CODAS_NOVELTY_ESTABLISHED_REVIEWS", "1"))
 NOT_ASSESSED = "not assessed"
 _MAX_QUERY = 300
 _EUROPE_PMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
+_OPENALEX = "https://api.openalex.org/works"
 _CROSSREF = "https://api.crossref.org/works"
+_EUROPE_PMC_UNREACHABLE = False  # set per-process when ebi.ac.uk resets/blocks connections so OpenAlex is used directly
 _REVIEW_TYPES = ('"review"', '"systematic review"', '"meta-analysis"')
 _RETRY_STATUS = {429, 500, 502, 503, 504}
 _PAUSE_S = float(os.getenv("CODAS_LITERATURE_PAUSE_S", "0.2"))  # between requests to one service
@@ -316,13 +318,104 @@ def crossref(query: str, *, rows: int = 5, cache: Cache | None = None, opener: A
     return int(message.get("total-results") or 0), [_crossref_paper(i) for i in message.get("items") or []]
 
 
+def _reconstruct_abstract(inv: Any, max_chars: int | None = 600) -> str | None:
+    """Reconstruct plain-text abstract from OpenAlex's ``abstract_inverted_index``."""
+    if not isinstance(inv, dict) or not inv:
+        return None
+    pairs: list[tuple[int, str]] = []
+    for word, positions in inv.items():
+        if isinstance(positions, list):
+            for pos in positions:
+                if isinstance(pos, int):
+                    pairs.append((pos, str(word)))
+    if not pairs:
+        return None
+    pairs.sort(key=lambda x: x[0])
+    text = " ".join(w for _, w in pairs).strip()
+    return text[:max_chars] if (max_chars is not None and text) else (text or None)
+
+
+def _openalex_paper(work: dict[str, Any], abstract_chars: int | None = 600) -> Paper:
+    ids = work.get("ids") or {}
+    raw_pmid = str(ids.get("pmid") or "").strip()
+    m_pmid = re.search(r"(\d+)$", raw_pmid)
+    pmid = m_pmid.group(1) if m_pmid else None
+    raw_doi = str(work.get("doi") or ids.get("doi") or "").strip()
+    doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", raw_doi, flags=re.IGNORECASE) or None
+    journal = ((work.get("primary_location") or {}).get("source") or {}).get("display_name")
+    wtype = str(work.get("type") or "").strip()
+    cited = work.get("cited_by_count")
+    return Paper(
+        source="OpenAlex",
+        title=re.sub(r"<[^>]+>", "", str(work.get("title") or work.get("display_name") or "")).strip(),
+        pmid=pmid,
+        doi=doi,
+        journal=journal,
+        year=_year(work.get("publication_year")),
+        pub_types=(wtype,) if wtype else (),
+        cited_by=int(cited) if isinstance(cited, (int, float)) else None,
+        abstract=_reconstruct_abstract(work.get("abstract_inverted_index"), abstract_chars),
+    )
+
+
+def openalex(query: str, *, page_size: int = 10, sort: str | None = None, review_only: bool = False,
+             abstracts: bool = False, cache: Cache | None = None, opener: Any = None,
+             abstract_chars: int | None = 600) -> tuple[int, list[Paper]]:
+    """(hit count, papers) for a bibliographic search in OpenAlex (fallback when Europe PMC is unreachable)."""
+    params: dict[str, str] = {"search": sanitize(query), "per-page": str(page_size)}
+    if sort:
+        params["sort"] = sort
+    filters: list[str] = []
+    if review_only:
+        filters.append("type:review")
+    if sort and "publication_year" in sort:
+        filters.append("publication_year:>1900")
+    if filters:
+        params["filter"] = ",".join(filters)
+    data = _get_json(f"{_OPENALEX}?{urllib.parse.urlencode(params)}", cache, opener)
+    total = int((data.get("meta") or {}).get("count") or 0)
+    results = data.get("results") or []
+    return total, [_openalex_paper(w, abstract_chars if abstracts else 0) for w in results]
+
+
+def search(query: str, *, page_size: int = 8, sort: str | None = None, abstracts: bool = True,
+           cache: Cache | None = None, opener: Any = None, abstract_chars: int | None = 600
+           ) -> tuple[int, list[Paper]]:
+    """Search Europe PMC first, falling back seamlessly to OpenAlex if Europe PMC is unreachable (e.g.
+    blocked/reset by a workspace VPC perimeter)."""
+    global _EUROPE_PMC_UNREACHABLE
+    if opener is not None or not _EUROPE_PMC_UNREACHABLE:
+        try:
+            return europe_pmc(query, page_size=page_size, sort=sort, abstracts=abstracts,
+                              cache=cache, opener=opener, abstract_chars=abstract_chars)
+        except Unreachable:
+            if opener is None:
+                _EUROPE_PMC_UNREACHABLE = True
+    oa_sort = "cited_by_count:desc" if sort == "CITED desc" else ("publication_year:asc" if sort == "P_PDATE_D asc" else None)
+    return openalex(query, page_size=page_size, sort=oa_sort, abstracts=abstracts,
+                    cache=cache, opener=opener, abstract_chars=abstract_chars)
+
+
 def lookup(key: str, *, cache: Cache | None = None, opener: Any = None) -> Paper | None:
-    """The paper behind ``PMID:<id>`` (Europe PMC) or ``DOI:<doi>`` (Crossref), or None when it is not
-    registered. Raises Unreachable when the service does not answer."""
+    """The paper behind ``PMID:<id>`` (Europe PMC, OpenAlex fallback) or ``DOI:<doi>`` (Crossref), or None
+    when it is not registered. Raises Unreachable when the service does not answer."""
+    global _EUROPE_PMC_UNREACHABLE
     kind, _, value = key.partition(":")
     if kind == "PMID":
-        _total, papers = europe_pmc(f"EXT_ID:{value} AND SRC:MED", page_size=1, cache=cache, opener=opener)
-        return papers[0] if papers else None
+        if opener is not None or not _EUROPE_PMC_UNREACHABLE:
+            try:
+                _total, papers = europe_pmc(f"EXT_ID:{value} AND SRC:MED", page_size=1, cache=cache, opener=opener)
+                return papers[0] if papers else None
+            except Unreachable:
+                if opener is None:
+                    _EUROPE_PMC_UNREACHABLE = True
+        try:
+            work = _get_json(f"{_OPENALEX}/pmid:{urllib.parse.quote(value.strip(), safe='')}", cache, opener, retries=1)
+        except Unreachable as exc:
+            if str(exc) == "HTTP 404":
+                return None
+            raise
+        return _openalex_paper(work) if isinstance(work, dict) and work.get("id") else None
     try:
         data = _get_json(f"{_CROSSREF}/{urllib.parse.quote(value.strip(), safe='/')}", cache, opener, retries=1)
     except Unreachable as exc:
@@ -344,11 +437,15 @@ def evidence(construct: str, synonyms: list[str], outcome_terms: list[str], *, c
     most cited. Novelty is classed from these counts alone: ``established`` (at least ESTABLISHED_REVIEWS
     reviews or ESTABLISHED_PAPERS papers), ``emerging`` (fewer), ``unexplored`` (none); ``not assessed``
     when the service does not answer, never a guess. Only the terms leave the machine."""
+    global _EUROPE_PMC_UNREACHABLE
     terms = list(dict.fromkeys(sanitize(t) for t in [construct, *synonyms] if t))
     outcome = list(dict.fromkeys(sanitize(t) for t in outcome_terms if t))
     query = f"{_any_of(terms)} AND {_any_of(outcome)}"
     out: dict[str, Any] = {"construct": construct, "terms": terms, "outcome_terms": outcome, "query": query}
+    used_openalex = False
     try:
+        if opener is None and _EUROPE_PMC_UNREACHABLE:
+            raise Unreachable("Europe PMC unreachable earlier in this run")
         total, top = europe_pmc(query, page_size=3, sort="CITED desc", cache=cache, opener=opener)
         reviews = 0
         first: list[Paper] = []
@@ -357,11 +454,25 @@ def evidence(construct: str, synonyms: list[str], outcome_terms: list[str], *, c
                                     page_size=1, cache=cache, opener=opener)
             _, first = europe_pmc(query, page_size=1, sort="P_PDATE_D asc", cache=cache, opener=opener)
     except Unreachable as exc:
-        return {**out, "novelty": NOT_ASSESSED, "error": str(exc)}
+        if opener is None:
+            _EUROPE_PMC_UNREACHABLE = True
+        plain_query = sanitize(" ".join([terms[0] if terms else construct, outcome[0] if outcome else ""]))
+        try:
+            total, top = openalex(plain_query, page_size=3, sort="cited_by_count:desc", cache=cache, opener=opener)
+            reviews, first = 0, []
+            if total:
+                reviews, _ = openalex(plain_query, page_size=1, review_only=True, cache=cache, opener=opener)
+                _, first = openalex(plain_query, page_size=1, sort="publication_year:asc", cache=cache, opener=opener)
+            used_openalex = True
+            out["query"] = plain_query
+            out["source"] = "OpenAlex"
+        except Unreachable:
+            return {**out, "novelty": NOT_ASSESSED, "error": str(exc)}
     novelty = ("established" if reviews >= ESTABLISHED_REVIEWS or total >= ESTABLISHED_PAPERS
                else "emerging" if total else "unexplored")
     return {**out, "papers": total, "reviews": reviews, "earliest_year": first[0].year if first else None,
-            "top_cited": [p.as_dict() for p in top if p.key], "novelty": novelty}
+            "top_cited": [p.as_dict() for p in top if p.key], "novelty": novelty,
+            **({"source": "OpenAlex"} if used_openalex else {})}
 
 
 # A sentence that states an effect with its interval: a ratio or coefficient named, and a 95% interval or a
@@ -390,8 +501,8 @@ def published_effects(query: str, terms: list[str], *, papers: int = 3, cache: C
     """What the most cited papers matching ``query`` state as effects, quoted from their abstracts (sentences
     naming ``terms``, or the ``groups`` as in ``effect_statements``): each with the paper's key, title,
     journal and year. Only the query leaves the machine."""
-    _, top = europe_pmc(query, page_size=papers, sort="CITED desc", abstracts=True, cache=cache, opener=opener,
-                        abstract_chars=None)
+    _, top = search(query, page_size=papers, sort="CITED desc", abstracts=True, cache=cache, opener=opener,
+                    abstract_chars=None)
     return [{"key": p.key, "title": p.title, "journal": p.journal, "year": p.year, "statement": sentence}
             for p in top if p.key for sentence in effect_statements(p.abstract or "", terms, groups=groups)]
 

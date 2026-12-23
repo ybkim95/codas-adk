@@ -51,7 +51,9 @@ SUPERSEDED = {
     "gemini-2.0-flash-lite": "gemini-4-hydrogen",
 }
 # Gemini thinking_level per tier; an agent may ask for a different level. Thinking tokens bill as output.
-THINKING = {"frontier": "HIGH", "reasoning": "MEDIUM", "fast": "LOW", "lite": "LOW"}
+# Frontier uses MEDIUM by default: live Vertex benchmarks showed gemini-4-carbon HIGH can exceed 8+ min on
+# a single multi-tool turn, whereas MEDIUM responds in ~11s with full structured reasoning.
+THINKING = {"frontier": "MEDIUM", "reasoning": "MEDIUM", "fast": "LOW", "lite": "LOW"}
 # When a tier's model is out of capacity or not served, the call goes to these tiers' models, in order.
 _FALLBACK = {
     "frontier": ("reasoning", "fast", "lite"),

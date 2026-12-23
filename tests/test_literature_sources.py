@@ -54,7 +54,8 @@ def test_an_unreachable_service_means_not_assessed_and_is_asked_once():
         matrix = literature.evidence_matrix(["a", "b", "c"], ["outcome"], terms)
     finally:
         literature._urlopen = saved
-    assert [m["novelty"] for m in matrix.values()] == ["not assessed"] * 3 and len(calls) == 1
+    assert [m["novelty"] for m in matrix.values()] == ["not assessed"] * 3 and len(calls) == 2
+    assert "ebi.ac.uk" in calls[0] and "openalex.org" in calls[1]  # primary + fallback once; b and c skipped
     assert "no route" in matrix["c"]["error"]
 
 

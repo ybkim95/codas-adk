@@ -31,6 +31,7 @@ def _literature_offline(monkeypatch):
 
     monkeypatch.setattr(literature, "_urlopen", offline)
     monkeypatch.setattr(literature, "_sleep", lambda _s: None)
+    monkeypatch.setattr(literature, "_EUROPE_PMC_UNREACHABLE", False)
     for key in literature.EGRESS:
         literature.EGRESS[key] = 0
 

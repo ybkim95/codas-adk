@@ -435,3 +435,100 @@ def test_aou_wearable_skill_adapts_to_spec():
     spec = CohortSpec.from_json(spec_path)
     text = skills.aou_wearable_skill(spec, "HbA1c")
     assert "Beta-blockers" in text and "PPG" in text and "Quantitative lab-outcome" in text
+
+
+# --- 10. OpenAlex fallback, concurrent define_phenotype lock & grounding thinking budget --------
+
+def test_literature_openalex_fallback_when_europe_pmc_resets(monkeypatch):
+    from codas.core import literature
+
+    oa_work = {
+        "id": "https://openalex.org/W1",
+        "title": "Sleep reactivity and heart rate in prospective cohorts",
+        "doi": "https://doi.org/10.1093/eurheartj/ehab368",
+        "ids": {"pmid": "https://pubmed.ncbi.nlm.nih.gov/34447992", "doi": "https://doi.org/10.1093/eurheartj/ehab368"},
+        "publication_year": 2021,
+        "type": "article",
+        "cited_by_count": 120,
+        "primary_location": {"source": {"display_name": "European Heart Journal"}},
+        "abstract_inverted_index": {
+            "Short": [0], "sleep": [1], "raised": [2], "hazard": [3], "ratio": [4],
+            "1.24": [5], "(95%": [6], "CI": [7], "1.10-1.40)": [8], "for": [9], "cardiovascular": [10], "events.": [11],
+        },
+    }
+
+    def fake_urlopen(url: str, timeout: float):
+        if "ebi.ac.uk" in url:
+            raise ConnectionResetError("[Errno 104] Connection reset by peer")
+        if "api.openalex.org/works/pmid:" in url:
+            return 200, json.dumps(oa_work).encode()
+        if "api.openalex.org/works" in url:
+            count = 3 if "type%3Areview" in url or "type:review" in url else 42
+            return 200, json.dumps({"meta": {"count": count}, "results": [oa_work]}).encode()
+        raise AssertionError(f"unexpected url: {url}")
+
+    monkeypatch.setattr(literature, "_urlopen", fake_urlopen)
+    hits, papers = literature.search("sleep heart rate", page_size=5)
+    assert hits == 42 and papers[0].key == "PMID:34447992" and papers[0].source == "OpenAlex"
+    assert "hazard ratio 1.24" in (papers[0].abstract or "")
+    ev = literature.evidence("sleep reactivity", [], ["cardiovascular"])
+    assert ev["novelty"] == "established" and ev["papers"] == 42 and ev["reviews"] == 3 and ev["earliest_year"] == 2021
+    looked = literature.lookup("PMID:34447992")
+    assert looked is not None and looked.doi == "10.1093/eurheartj/ehab368"
+    effects = literature.published_effects("sleep heart rate", ["sleep", "cardiovascular"])
+    assert effects and "1.24" in effects[0]["statement"]
+
+
+def test_concurrent_define_phenotype_calls_do_not_lose_columns(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    n = 30
+    csv = tmp_path / "cohort.csv"
+    pd.DataFrame({"age": np.linspace(30, 70, n), "y": np.linspace(0, 1, n)}).to_csv(csv, index=False)
+    days_path = tmp_path / "cohort.days.csv.gz"
+    rows = []
+    for r in range(n):
+        for d in range(25):
+            rows.append({"row": r, "day": d, "weekday": d % 7, "hr_rest": 60.0 + 0.1 * d + 0.05 * r,
+                         "sleep_asleep": 400.0 + (d % 5) * 10.0})
+    pd.DataFrame(rows).to_csv(days_path, index=False, compression="gzip")
+
+    state = {"csv_path": str(csv), "days_path": str(days_path), "target_column": "y", "eda": {"features": {}}}
+    ctx = SimpleNamespace(state=state)
+    d1 = json.dumps({"name": "lag1_cpl", "signal": "hr_rest", "summary": "coupling",
+                     "couple": {"with": "sleep_asleep", "lag": 1}, "min_days": 14})
+    d2 = json.dumps({"name": "lag0_cpl", "signal": "hr_rest", "summary": "coupling",
+                     "couple": {"with": "sleep_asleep", "lag": 0}, "min_days": 14})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        r1, r2 = list(pool.map(lambda d: tools.define_phenotype(d, "test", ctx), [d1, d2]))
+    assert "column" in r1 and "column" in r2
+    df = pd.read_csv(csv)
+    assert r1["column"] in df.columns and r2["column"] in df.columns
+    assert {p["column"] for p in state["defined_phenotypes"]} == {r1["column"], r2["column"]}
+
+
+def test_grounded_reply_uses_low_thinking_and_ample_token_budget(monkeypatch):
+    from codas.core import gemini
+
+    seen = []
+
+    class _FakeModels:
+        def generate_content(self, *, model, contents, config):
+            seen.append((model, config))
+            chunk = SimpleNamespace(web=SimpleNamespace(title="Study", uri="https://example.org/study"))
+            cand = SimpleNamespace(grounding_metadata=SimpleNamespace(grounding_chunks=[chunk], web_search_queries=["q"]))
+            meta = SimpleNamespace(prompt_token_count=10, cached_content_token_count=0, tool_use_prompt_token_count=0,
+                                   candidates_token_count=50, thoughts_token_count=0, total_token_count=60, traffic_type="ON_DEMAND")
+            return SimpleNamespace(text="Grounded summary.", candidates=[cand], usage_metadata=meta, model_version=model)
+
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "TRUE")
+    monkeypatch.delenv("CODAS_GEMINI_MODELS", raising=False)
+    monkeypatch.delenv("CODAS_GEMINI_MODEL", raising=False)
+    monkeypatch.setattr(gemini, "_client", lambda: SimpleNamespace(models=_FakeModels()))
+    reply = gemini.generate_grounded_reply("sleep and cardiovascular disease")
+    assert reply.text == "Grounded summary." and reply.sources
+    model_used, cfg = seen[0]
+    assert model_used == "gemini-helium"
+    assert cfg.max_output_tokens >= 4096
+    assert str(cfg.thinking_config.thinking_level).upper().endswith("LOW")

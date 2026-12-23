@@ -15,8 +15,9 @@ from codas.core.settings import load_local_env
 load_local_env()
 
 
-# The fast, reasoning, lite and frontier tiers' newest models (codas/core/model_tiers.py), in that order.
-DEFAULT_MODELS = [model_tiers.CANDIDATES[tier][0] for tier in ("fast", "reasoning", "lite", "frontier")]
+# The fast, reasoning and frontier tiers' newest models (codas/core/model_tiers.py), in that order.
+# (gemini-4-hydrogen is omitted from grounded search defaults because it exhausts output tokens on thinking.)
+DEFAULT_MODELS = [model_tiers.CANDIDATES[tier][0] for tier in ("fast", "reasoning", "frontier")]
 # Superseded names run on their successor instead of surfacing a 404.
 MODEL_ALIASES = dict(model_tiers.SUPERSEDED)
 
@@ -186,7 +187,7 @@ def generate_grounded_reply(
     *,
     model: str | None = None,
     context: str = "",
-    max_output_tokens: int = 1400,
+    max_output_tokens: int = 4096,
 ) -> GroundedResponse:
     selected_model = normalize_model(model)
     if not configured():
@@ -206,6 +207,7 @@ def generate_grounded_reply(
                     and os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").upper() == "TRUE"
                     and candidate_model not in model_tiers.NO_FLEX_MODELS)
         # A 429 (the search tool's per-minute quota) is retried with backoff before moving on.
+        use_thinking = True
         for attempt in range(_GROUNDING_RETRIES + 1):
             attempts += 1
             try:
@@ -218,6 +220,8 @@ def generate_grounded_reply(
                     "temperature": 0.1,
                     "max_output_tokens": max_output_tokens,
                 }
+                if use_thinking:
+                    cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="LOW")
                 if use_flex:
                     cfg_kwargs["http_options"] = types.HttpOptions(headers=dict(model_tiers.FLEX_HEADERS))
                 response = client.models.generate_content(
@@ -231,6 +235,9 @@ def generate_grounded_reply(
                 if use_flex and model_tiers.is_flex_unsupported_error(exc):
                     model_tiers.NO_FLEX_MODELS.add(candidate_model)
                     use_flex = False
+                    continue
+                if use_thinking and "thinking" in last_error.lower():
+                    use_thinking = False
                     continue
                 rate_limited += int(_rate_limited(last_error))
                 if _rate_limited(last_error) and attempt < _GROUNDING_RETRIES:

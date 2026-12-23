@@ -38,7 +38,7 @@ from codas.core.discovery import DiscoveryRequest, run_discovery_from_csv
 from codas.core.statistics import safe_spearman
 
 _PROPOSE_OPS = ("ratio", "product", "difference", "sum")
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()
 _CSV_CACHE: dict[tuple[str, int], pd.DataFrame] = {}
 _CSV_CACHE_MAX = 2
 
@@ -231,7 +231,7 @@ def search_papers(query: str, tool_context: ToolContext) -> dict[str, Any]:
         return {"papers": [], "note": "Literature search is turned off for this run; cite nothing."}
     text = literature.sanitize(query)
     try:
-        hits, papers = literature.europe_pmc(text, page_size=8, abstracts=True, cache=_literature_cache(state))
+        hits, papers = literature.search(text, page_size=8, abstracts=True, cache=_literature_cache(state))
     except literature.Unreachable as exc:
         return {"papers": [], "note": f"The literature service did not answer ({exc}); cite nothing you did not "
                                       "retrieve."}
@@ -604,10 +604,11 @@ def propose_feature(
         except Exception:
             pass
     label = (name or f"{fa}_{op}_{fb}").strip()
-    proposals = list(tool_context.state.get("proposed_features") or [])
-    if not any(p.get("name") == label for p in proposals):
-        proposals.append({"op": op, "a": fa, "b": fb, "name": label})
-    tool_context.state["proposed_features"] = proposals
+    with _LOCK:
+        proposals = list(tool_context.state.get("proposed_features") or [])
+        if not any(p.get("name") == label for p in proposals):
+            proposals.append({"op": op, "a": fa, "b": fb, "name": label})
+        tool_context.state["proposed_features"] = proposals
 
     exploratory: dict[str, Any] | None = None
     target = str(tool_context.state.get("target_column") or "").strip()
@@ -973,28 +974,32 @@ def define_phenotype(definition_json: str, rationale: str, tool_context: ToolCon
     problems = dsl.validate(definition, set(signals))
     if problems:
         return {"error": "The definition cannot be computed.", "problems": problems, "day_signals": signals}
-    defined = list(state.get("defined_phenotypes") or [])
-    column = dsl.column_name(definition)
-    earlier = next((d for d in defined if d["column"] == column), None)
-    if earlier is not None:
-        return {"column": column, "description": earlier["description"], "note": "already defined"}
-    if len(defined) >= _PHENOTYPE_BUDGET:
-        return {"error": f"At most {_PHENOTYPE_BUDGET} phenotypes per outcome; register or drop the ones defined."}
     path = _resolve_csv_path(state.get("csv_path"), "")
     if path is None:
         return {"error": "No dataset in memory yet: the target must be set first."}
-    dsl.add_columns([definition], days, path)
-    _invalidate_csv_cache(path)
-    table = _read_csv_cached(path)
-    record = {"name": definition["name"], "column": column, "digest": dsl.digest(definition),
-              "definition": {"name": definition["name"], **dsl.canonical(definition)},
-              "description": dsl.describe(definition), "rationale": str(rationale or "")[:300]}
-    state["defined_phenotypes"] = defined + [record]
-    summary = eda.describe(table[column], _dossier_tail())
-    dossier = state.get("eda")
-    if dossier:  # the data summary knows the new column too
-        dossier.setdefault("features", {})[column] = summary
-        state["eda"] = mask_small_counts(dossier) if aou_mode() else dossier
+    column = dsl.column_name(definition)
+    with _LOCK:
+        defined = list(state.get("defined_phenotypes") or [])
+        earlier = next((d for d in defined if d["column"] == column), None)
+        if earlier is not None:
+            return {"column": column, "description": earlier["description"], "note": "already defined"}
+        if len(defined) >= _PHENOTYPE_BUDGET:
+            return {"error": f"At most {_PHENOTYPE_BUDGET} phenotypes per outcome; register or drop the ones defined."}
+        dsl.add_columns([definition], days, path)
+        _invalidate_csv_cache(path)
+        table = _read_csv_cached(path)
+        record = {"name": definition["name"], "column": column, "digest": dsl.digest(definition),
+                  "definition": {"name": definition["name"], **dsl.canonical(definition)},
+                  "description": dsl.describe(definition), "rationale": str(rationale or "")[:300]}
+        state["defined_phenotypes"] = defined + [record]
+        summary = eda.describe(table[column], _dossier_tail())
+        dossier = state.get("eda")
+        if dossier:  # the data summary knows the new column too
+            dossier = dict(dossier)
+            feats = dict(dossier.get("features") or {})
+            feats[column] = summary
+            dossier["features"] = feats
+            state["eda"] = mask_small_counts(dossier) if aou_mode() else dossier
     out: dict[str, Any] = {"column": column, "description": record["description"], "distribution": summary}
     target = str(state.get("target_column") or "")
     if registration_open(state) or target not in table.columns:
