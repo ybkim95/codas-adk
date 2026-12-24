@@ -169,9 +169,14 @@ def slug(construct: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", construct.lower()).strip("_")
 
 
+BUNDLED_INSTRUMENTS = Path(__file__).resolve().parents[2] / "scripts" / "aou" / "gwas_instruments_wearables.csv"
+
+
 def instrument_sets(spec_genetics: dict[str, Any], out: Path, log: Any = print) -> dict[str, Any]:
     """Each construct's instruments: from the spec's table, or from the GWAS Catalog by the traits the
-    literature catalog names for the construct (``gwas_traits``), cached in the sealed folder."""
+    literature catalog names for the construct (``gwas_traits``), cached in the sealed folder.
+    Falls back to ``BUNDLED_INSTRUMENTS`` (official NHGRI-EBI GWAS Catalog snapshot) when live egress to
+    ``www.ebi.ac.uk`` is blocked inside Controlled Tier Workbench."""
     from codas.aou import cohort, runner
     from codas.core import instruments as inst
     from codas.core import literature
@@ -184,12 +189,21 @@ def instrument_sets(spec_genetics: dict[str, Any], out: Path, log: Any = print) 
         return sets
     terms = literature.load_terms(runner.LITERATURE_TERMS) if runner.LITERATURE_TERMS.exists() else {}
     cache = literature.Cache(str(Path(out) / "sealed" / "genetics" / "gwas_catalog_cache.jsonl"))
+    bundled: dict[str, list[Any]] | None = None
     for construct, entry in (terms.get("constructs") or {}).items():
         found, notes = [], []
         for trait in entry.get("gwas_traits") or []:
             got, status = inst.gwas_catalog(construct, trait, cache=cache)
             found += got
             notes.append(status)
+        if not found and any("not reachable" in n for n in notes) and BUNDLED_INSTRUMENTS.exists():
+            if bundled is None:
+                bundled = {}
+                for bi in inst.from_table(BUNDLED_INSTRUMENTS):
+                    bundled.setdefault(bi.construct, []).append(bi)
+            if bundled.get(construct):
+                found = list(bundled[construct])
+                notes = [f"bundled GWAS Catalog snapshot ({len(found)} variants; live EBI unreachable)"]
         if entry.get("gwas_traits"):
             sets[construct] = {"instruments": found, "status": "; ".join(notes)}
             log(f"genetics: {construct}: {'; '.join(notes)}")

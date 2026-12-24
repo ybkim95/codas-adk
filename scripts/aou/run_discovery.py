@@ -34,6 +34,9 @@ from codas.aou.privacy import aou_mode, mask_small_counts
 def _build_base_spec(spec_path: str, mode: str, cdr: str, client: Any) -> CohortSpec:
     raw = json.loads(Path(spec_path).read_text(encoding="utf-8"))
     raw["competing_death"] = True
+    # Use bundled official NHGRI-EBI GWAS Catalog snapshot when present (avoids firewalled EBI timeouts).
+    if isinstance(raw.get("genetics"), dict) and Path("scripts/aou/gwas_instruments_wearables.csv").exists():
+        raw["genetics"]["instruments"] = "scripts/aou/gwas_instruments_wearables.csv"
     # Daily-only day_store avoids a redundant 5.9 TB minute scan while keeping full daily Python synthesis!
     raw["day_store"] = {"from": []}
     if mode == "daily":
@@ -73,9 +76,10 @@ def _run_one_outcome(
         dt = time.monotonic() - t0
         print(f"  [{outcome.name} +{dt:5.0f}s] agent: {name}", flush=True)
 
-    def _on_tool(tool_name: str, _args: Any = None) -> None:
+    def _on_tool(agent_name: str, tool_name: str = "") -> None:
         dt = time.monotonic() - t0
-        print(f"  [{outcome.name} +{dt:5.0f}s] tool: {tool_name}", flush=True)
+        label_t = f"{agent_name}.{tool_name}" if tool_name else agent_name
+        print(f"  [{outcome.name} +{dt:5.0f}s] tool: {label_t}", flush=True)
 
     summary = runner.run_spec(
         spec,

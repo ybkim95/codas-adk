@@ -1,0 +1,2097 @@
+construct,variant,effect_allele,other_allele,beta,p,source
+resting heart rate,rs9388001,G,?,-0.2058,1e-323,PMID:39024449
+resting heart rate,rs365990,A,?,-0.09819,5e-288,PMID:39024449
+resting heart rate,rs2091624,G,?,-0.1531,8e-286,PMID:39024449
+resting heart rate,rs151041685,G,?,-0.1636,8e-283,PMID:39024449
+resting heart rate,rs2881138,A,?,0.09597,8e-279,PMID:39024449
+resting heart rate,rs62172372,A,?,-0.1073,1e-231,PMID:39024449
+resting heart rate,rs7767179,A,?,-0.1383,1e-220,PMID:39024449
+resting heart rate,rs34219605,A,?,0.1029,2e-188,PMID:39024449
+resting heart rate,rs6127466,A,?,0.07824,3e-156,PMID:39024449
+resting heart rate,rs77357563,C,?,-0.4875,2e-144,PMID:39024449
+resting heart rate,rs11047527,A,?,0.09913,2e-141,PMID:39024449
+resting heart rate,rs11062103,A,?,0.09277,1e-138,PMID:39024449
+resting heart rate,rs9320841,A,?,-0.1047,5e-133,PMID:39024449
+resting heart rate,rs3915425,T,?,-0.07093,7.000000000000001e-133,PMID:39024449
+resting heart rate,rs17362588,A,?,0.08634165,2e-132,PMID:39789286
+resting heart rate,rs6069234,G,?,-0.048955694,5e-131,PMID:39789286
+resting heart rate,rs17796783,T,?,0.08315,3e-129,PMID:39024449
+resting heart rate,rs12731740,C,?,-0.09166,3e-103,PMID:39024449
+resting heart rate,rs10497529,G,?,-0.1536,3e-102,PMID:39024449
+resting heart rate,rs4963772,A,?,-0.05907318,1e-100,PMID:39789286
+resting heart rate,rs422068,C,?,0.7307,2e-100,PMID:27798624
+resting heart rate,rs13226864,A,?,0.053969704,1e-96,PMID:39789286
+resting heart rate,rs12886126,G,?,0.06606,8.999999999999999e-96,PMID:39024449
+resting heart rate,rs12889267,A,?,-0.07356,5e-95,PMID:39024449
+resting heart rate,rs11153730,C,?,-0.041424047,1e-94,PMID:39789286
+resting heart rate,rs907683,G,?,0.05693,8.999999999999999e-94,PMID:39024449
+resting heart rate,rs7172038,T,?,0.07335,2e-92,PMID:39024449
+resting heart rate,rs2345386,C,?,0.05361,9e-92,PMID:39024449
+resting heart rate,rs13226502,C,?,-0.07596,6e-78,PMID:39024449
+resting heart rate,rs6123471,C,?,-0.5953,7e-72,PMID:27798624
+resting heart rate,rs17171711,C,?,0.06076,1e-71,PMID:39024449
+resting heart rate,rs17180489,C,?,-0.05027712,7e-71,PMID:39789286
+resting heart rate,rs1994135,C,?,0.03419574,4e-66,PMID:39789286
+resting heart rate,rs236352,A,?,-0.04704,5e-66,PMID:39024449
+resting heart rate,rs13025087,G,?,0.05227,2.9999999999999996e-65,PMID:39024449
+resting heart rate,rs7522233,C,?,-0.035986386,1e-64,PMID:39789286
+resting heart rate,rs1320761,T,?,0.9018,1e-64,PMID:27798624
+resting heart rate,rs7612445,G,?,0.05566,3e-64,PMID:39024449
+resting heart rate,rs445754,G,?,-0.053,3e-64,PMID:39024449
+resting heart rate,rs7172796,G,?,-0.04535966,4e-63,PMID:39789286
+resting heart rate,rs174564,A,?,-0.05187,3e-62,PMID:39024449
+resting heart rate,rs72677052,G,?,0.05358,5e-62,PMID:39024449
+resting heart rate,rs4894803,A,?,-0.04613,5e-60,PMID:39024449
+resting heart rate,rs7412,C,?,-0.08,8e-60,PMID:39024449
+resting heart rate,rs2917677,C,?,0.04475,1e-59,PMID:39024449
+resting heart rate,rs7829573,G,?,0.05668,2e-59,PMID:39024449
+resting heart rate,rs61732533,G,?,0.101,3e-59,PMID:39024449
+resting heart rate,rs35680304,C,?,0.04465,1e-58,PMID:39024449
+resting heart rate,rs1050288,C,?,0.04785,8e-58,PMID:39024449
+resting heart rate,rs7972688,T,?,0.04801,1e-57,PMID:39024449
+resting heart rate,rs7965532,T,?,0.0522,1e-56,PMID:39024449
+resting heart rate,rs3951016,A,?,0.5196,2.9999999999999998e-55,PMID:27798624
+resting heart rate,rs12666989,G,?,-0.05538,1e-52,PMID:39024449
+resting heart rate,rs8044595,A,?,-0.04588,1e-51,PMID:39024449
+resting heart rate,rs1804193,C,?,-0.08875,8e-51,PMID:39024449
+resting heart rate,rs2277923,T,?,0.04478,2e-49,PMID:39024449
+resting heart rate,rs7980799,A,?,0.04288,5.999999999999999e-49,PMID:39024449
+resting heart rate,rs17608766,T,?,0.05605,7e-48,PMID:39024449
+resting heart rate,rs12789028,G,?,0.04942,1e-47,PMID:39024449
+resting heart rate,rs6845865,T,?,0.04504,3.0000000000000003e-46,PMID:39024449
+resting heart rate,rs4765663,C,?,-0.037447765,8e-46,PMID:39789286
+resting heart rate,rs272564,C,?,0.0321722,9e-46,PMID:39789286
+resting heart rate,rs7243852,T,?,0.04675,2e-45,PMID:39024449
+resting heart rate,rs3745195,A,?,-0.03708,2e-44,PMID:39024449
+resting heart rate,rs7184122,G,?,0.03856,2e-44,PMID:39024449
+resting heart rate,rs2283847,C,?,0.0428,2e-44,PMID:39024449
+resting heart rate,rs2327429,T,?,-0.04029,4.999999999999999e-44,PMID:39024449
+resting heart rate,rs74471041,T,?,0.03912,4e-43,PMID:39024449
+resting heart rate,rs72825054,G,?,-0.06618,5e-43,PMID:39024449
+resting heart rate,rs73294955,C,?,0.1781,3e-42,PMID:39024449
+resting heart rate,rs4262,C,?,0.03771,9e-42,PMID:39024449
+resting heart rate,rs7113140,T,?,0.03593,9e-42,PMID:39024449
+resting heart rate,rs17881696,A,?,0.5784,1e-41,PMID:27798624
+resting heart rate,rs117526881,C,?,-0.11681944,3e-41,PMID:39789286
+resting heart rate,rs12466972,T,?,-0.03703,4e-41,PMID:39024449
+resting heart rate,rs138699,G,?,0.04033,4e-41,PMID:39024449
+resting heart rate,rs17825393,T,?,0.03636,1e-40,PMID:39024449
+resting heart rate,rs3760662,A,?,0.03565,2e-39,PMID:39024449
+resting heart rate,rs8007818,G,?,-0.04256,5.999999999999999e-39,PMID:39024449
+resting heart rate,rs11118962,T,?,0.03554,8.999999999999999e-39,PMID:39024449
+resting heart rate,rs76097649,G,?,0.06223,2e-38,PMID:39024449
+resting heart rate,rs174533,A,?,0.027046422,3e-38,PMID:39789286
+resting heart rate,rs4643535,G,?,-0.03627,4e-38,PMID:39024449
+resting heart rate,rs28438575,T,?,-0.02729651,4.999999999999999e-38,PMID:39789286
+resting heart rate,rs12192720,G,?,-0.03822,1e-37,PMID:39024449
+resting heart rate,rs709209,A,?,-0.03667,2e-37,PMID:39024449
+resting heart rate,rs1865712,T,?,0.04316,2e-37,PMID:39024449
+resting heart rate,rs876971,C,?,-0.025527555,5.0000000000000005e-37,PMID:39789286
+resting heart rate,rs6943656,A,?,-0.04624,6e-37,PMID:39024449
+resting heart rate,rs73963850,A,?,-0.1013,7e-37,PMID:39024449
+resting heart rate,rs12501032,C,?,-0.03914,9e-37,PMID:39024449
+resting heart rate,rs12190287,C,?,-0.03237,2.9999999999999998e-36,PMID:39024449
+resting heart rate,rs10776560,C,?,-0.03325,8.999999999999999e-36,PMID:39024449
+resting heart rate,rs12514461,A,?,-0.05525,1e-35,PMID:39024449
+resting heart rate,rs542777476,G,?,-0.03235216,2e-35,PMID:39789286
+resting heart rate,rs3922844,T,?,0.0351,2e-35,PMID:39024449
+resting heart rate,rs11062107,A,?,0.04084,3e-35,PMID:39024449
+resting heart rate,rs780093,T,?,0.03303,4e-35,PMID:39024449
+resting heart rate,rs11072415,T,?,-0.024550896,5e-35,PMID:39789286
+resting heart rate,rs1486286,T,?,-0.03618,7e-35,PMID:39024449
+resting heart rate,rs61735998,G,?,0.1251,8e-35,PMID:39024449
+resting heart rate,rs1996610,A,?,-0.0344,2e-34,PMID:39024449
+resting heart rate,rs6499240,A,?,-0.04023,4e-34,PMID:39024449
+resting heart rate,rs12980262,G,?,0.05421,4.999999999999999e-34,PMID:39024449
+resting heart rate,rs5010889,G,?,0.03409,6e-34,PMID:39024449
+resting heart rate,rs6801957,T,?,-0.0323,7e-34,PMID:39024449
+resting heart rate,rs1015451,C,?,0.713,1e-33,PMID:23583979
+resting heart rate,rs12906962,C,?,0.025653144,3e-33,PMID:39789286
+resting heart rate,rs8062688,G,?,-0.06652,4e-33,PMID:39024449
+resting heart rate,rs11221500,A,?,-0.024735613,5e-33,PMID:39789286
+resting heart rate,rs3812227,A,?,0.04201,5e-33,PMID:39024449
+resting heart rate,rs12627254,G,?,-0.04745,7e-33,PMID:39024449
+resting heart rate,rs73167163,C,?,-0.04556,9.000000000000001e-33,PMID:39024449
+resting heart rate,rs79007131,C,?,-0.04164,1e-32,PMID:39024449
+resting heart rate,rs7173389,T,?,-0.5393,1e-32,PMID:27798624
+resting heart rate,rs6685678,G,?,0.03237,3e-32,PMID:39024449
+resting heart rate,rs381999,G,?,0.03409,5e-32,PMID:39024449
+resting heart rate,rs1260326,C,?,-0.02413188,7.000000000000001e-32,PMID:39789286
+resting heart rate,rs11175457,A,?,0.02354568,1e-31,PMID:39789286
+resting heart rate,rs11786896,C,?,0.09685,3.0000000000000003e-31,PMID:39024449
+resting heart rate,rs41317993,A,?,0.6304,5e-31,PMID:27798624
+resting heart rate,rs17756919,C,?,-0.0316,7.000000000000001e-31,PMID:39024449
+resting heart rate,rs2276864,C,?,0.024455044,2e-30,PMID:39789286
+resting heart rate,rs174536,C,?,0.399,2e-30,PMID:27798624
+resting heart rate,rs17706584,C,?,-0.04425,3.0000000000000003e-30,PMID:39024449
+resting heart rate,rs7634416,T,?,-0.029315913,3.0000000000000003e-30,PMID:39789286
+resting heart rate,rs4102217,G,?,0.03645,7e-30,PMID:39024449
+resting heart rate,rs10787270,G,?,-0.02987,9.000000000000001e-30,PMID:39024449
+resting heart rate,rs73041705,T,?,0.0337,1e-29,PMID:39024449
+resting heart rate,rs13384908,A,?,0.027942028,4e-29,PMID:39789286
+resting heart rate,rs62063639,T,?,0.06211,4e-29,PMID:39024449
+resting heart rate,rs6127471,C,?,0.429,5e-29,PMID:23583979
+resting heart rate,rs17201923,G,?,-0.4096,7e-29,PMID:27798624
+resting heart rate,rs9971652,A,?,0.03222,1e-28,PMID:39024449
+resting heart rate,rs638168,A,?,0.02237418,1e-28,PMID:39789286
+resting heart rate,rs58229713,C,?,-0.06524,2e-28,PMID:39024449
+resting heart rate,rs10789207,C,?,-0.027298765,2e-28,PMID:39789286
+resting heart rate,rs75190942,C,?,0.0578,4e-28,PMID:39024449
+resting heart rate,rs180239,G,?,0.02822,5e-28,PMID:39024449
+resting heart rate,rs4541776,A,?,0.022798685,7e-28,PMID:39789286
+resting heart rate,rs2681736,T,?,0.022020146,2e-27,PMID:39789286
+resting heart rate,rs13245899,G,?,0.447,8e-27,PMID:23583979
+resting heart rate,rs72914576,C,?,0.03519,1e-26,PMID:39024449
+resting heart rate,rs6969811,C,?,0.030320805,1e-26,PMID:39789286
+resting heart rate,rs4746150,A,?,0.04235,1e-26,PMID:39024449
+resting heart rate,rs6575178,A,?,-0.03949,2e-26,PMID:39024449
+resting heart rate,rs869396,C,?,-0.02908,2e-26,PMID:39024449
+resting heart rate,rs11162015,C,?,-0.021776788,2e-26,PMID:39789286
+resting heart rate,rs75928020,G,?,0.03413,3e-26,PMID:39024449
+resting heart rate,rs67006021,C,?,-0.04672,4e-26,PMID:39024449
+resting heart rate,rs11118555,A,?,0.612,4e-26,PMID:23583979
+resting heart rate,rs55853698,T,?,-0.02975,6e-26,PMID:39024449
+resting heart rate,rs185799410,G,?,0.1059,9e-26,PMID:39024449
+resting heart rate,rs1344672,C,?,-0.02763,1e-25,PMID:39024449
+resting heart rate,rs849327,A,?,0.02894,2e-25,PMID:39024449
+resting heart rate,rs9647379,C,?,0.02110044,3.0000000000000002e-25,PMID:39789286
+resting heart rate,rs2286589,G,?,-0.03022,3.0000000000000002e-25,PMID:39024449
+resting heart rate,rs12138316,G,?,0.03044,5.0000000000000005e-25,PMID:39024449
+resting heart rate,rs12361415,T,?,0.03027,2e-24,PMID:39024449
+resting heart rate,rs73969456,C,?,0.03478,2e-24,PMID:39024449
+resting heart rate,rs4836027,T,?,0.0286,2e-24,PMID:39024449
+resting heart rate,rs33381,T,?,-0.03842,2e-24,PMID:39024449
+resting heart rate,rs12652726,C,?,0.03636,2.9999999999999996e-24,PMID:39024449
+resting heart rate,rs384227,T,?,-0.0312,2.9999999999999996e-24,PMID:39024449
+resting heart rate,rs111854398,C,?,0.02568,2.9999999999999996e-24,PMID:39024449
+resting heart rate,rs155459,C,?,0.071979776,4e-24,PMID:39789286
+resting heart rate,rs12982178,T,?,-0.03265,4e-24,PMID:39024449
+resting heart rate,rs7639370,C,?,-0.03751,4e-24,PMID:39024449
+resting heart rate,rs865809,A,?,-0.03287,5e-24,PMID:39024449
+resting heart rate,rs4308481,C,?,-0.02564,7e-24,PMID:39024449
+resting heart rate,rs9849546,C,?,0.03191,8e-24,PMID:39024449
+resting heart rate,rs150394753,T,?,-0.020150336,1e-23,PMID:39789286
+resting heart rate,rs11714096,G,?,0.03076,1e-23,PMID:39024449
+resting heart rate,rs223109,G,?,-0.02527814,2e-23,PMID:39789286
+resting heart rate,rs7208035,T,?,0.02748,4e-23,PMID:39024449
+resting heart rate,rs35429877,A,?,0.020879045,4.9999999999999997e-23,PMID:39789286
+resting heart rate,rs6805807,C,?,-0.0298,6e-23,PMID:39024449
+resting heart rate,rs10498441,G,?,0.0282,6e-23,PMID:39024449
+resting heart rate,rs17265513,T,?,-0.03227,8e-23,PMID:39024449
+resting heart rate,rs844115,A,?,-0.019724617,1e-22,PMID:39789286
+resting heart rate,rs36000907,G,?,-0.0585,1e-22,PMID:39024449
+resting heart rate,rs174549,A,?,0.358,1e-22,PMID:23583979
+resting heart rate,rs79121763,T,?,-0.03432594,2e-22,PMID:39789286
+resting heart rate,rs11172316,A,?,-0.03092,2e-22,PMID:39024449
+resting heart rate,rs5757177,C,?,-0.020938942,2e-22,PMID:39789286
+resting heart rate,rs73604573,A,?,-0.16817868,3e-22,PMID:39789286
+resting heart rate,rs117979970,G,?,-0.05652,4e-22,PMID:39024449
+resting heart rate,rs2429617,A,?,0.03075,9e-22,PMID:39024449
+resting heart rate,rs11227200,C,?,0.03854,1e-21,PMID:39024449
+resting heart rate,rs1275923,C,?,-0.02465,1e-21,PMID:39024449
+resting heart rate,rs10814297,G,?,0.0282,2e-21,PMID:39024449
+resting heart rate,rs7856756,A,?,-0.02721,2e-21,PMID:39024449
+resting heart rate,rs7761800,G,?,-0.02672,2e-21,PMID:39024449
+resting heart rate,rs12102473,T,?,-0.02957,2e-21,PMID:39024449
+resting heart rate,rs374179645,A,?,0.02381,2.9999999999999995e-21,PMID:39024449
+resting heart rate,rs4614769,G,?,-0.02824,2.9999999999999995e-21,PMID:39024449
+resting heart rate,rs748802,A,?,-0.02037218,4e-21,PMID:39789286
+resting heart rate,rs1061093,G,?,0.02935,5e-21,PMID:39024449
+resting heart rate,rs77497239,T,?,-0.06738,5.999999999999999e-21,PMID:39024449
+resting heart rate,rs61782892,G,?,-0.1924,5.999999999999999e-21,PMID:39024449
+resting heart rate,rs6843082,G,?,0.02879,6.999999999999999e-21,PMID:39024449
+resting heart rate,rs1065853,G,?,-0.04211,1e-20,PMID:39024449
+resting heart rate,rs6907508,A,?,0.04114,2e-20,PMID:39024449
+resting heart rate,rs9324918,T,?,-0.03336,2e-20,PMID:39024449
+resting heart rate,rs75345389,T,?,0.02879,2e-20,PMID:39024449
+resting heart rate,rs10210444,G,?,0.02919,2e-20,PMID:39024449
+resting heart rate,rs2540949,A,?,-0.02521,2.9999999999999997e-20,PMID:39024449
+resting heart rate,rs10435062,C,?,0.02616,2.9999999999999997e-20,PMID:39024449
+resting heart rate,rs17287293,A,?,0.444,2.9999999999999997e-20,PMID:23583979
+resting heart rate,rs17668665,A,?,0.03222,2.9999999999999997e-20,PMID:39024449
+resting heart rate,rs4489968,T,?,0.513,4e-20,PMID:23583979
+resting heart rate,rs1689155,T,?,-0.02838,4e-20,PMID:39024449
+resting heart rate,rs6891790,G,?,0.02654,5e-20,PMID:39024449
+resting heart rate,rs112772065,G,?,0.04027,5e-20,PMID:39024449
+resting heart rate,rs2536078,A,?,-0.02905,5.999999999999999e-20,PMID:39024449
+resting heart rate,rs80158681,A,?,0.020473821,5.999999999999999e-20,PMID:39789286
+resting heart rate,rs7038668,T,?,0.02309,5.999999999999999e-20,PMID:39024449
+resting heart rate,rs2283274,C,?,-0.4051,7e-20,PMID:27798624
+resting heart rate,rs17042848,T,?,0.02992,7e-20,PMID:39024449
+resting heart rate,rs2754779,A,?,0.02607,8e-20,PMID:39024449
+resting heart rate,rs3760230,C,?,-0.02524,1e-19,PMID:39024449
+resting heart rate,rs115478735,A,?,0.03027,1e-19,PMID:39024449
+resting heart rate,rs11162017,G,?,0.02516,2e-19,PMID:39024449
+resting heart rate,rs9870433,T,?,-0.02405,2e-19,PMID:39024449
+resting heart rate,rs17168819,T,?,-0.04016,2e-19,PMID:39024449
+resting heart rate,rs4146344,C,?,0.02272,2e-19,PMID:39024449
+resting heart rate,rs6691924,C,?,-0.03906,3e-19,PMID:39024449
+resting heart rate,rs11190709,A,?,0.028780332,3e-19,PMID:39789286
+resting heart rate,rs62231950,G,?,0.02921,3e-19,PMID:39024449
+resting heart rate,rs165177,T,?,-0.02745,3e-19,PMID:39024449
+resting heart rate,rs7635930,G,?,-0.03062,4e-19,PMID:39024449
+resting heart rate,rs6478980,A,?,-0.02214,4e-19,PMID:39024449
+resting heart rate,rs7228089,A,?,0.02479682,4e-19,PMID:39789286
+resting heart rate,rs6545375,A,?,-0.02428,5e-19,PMID:39024449
+resting heart rate,rs867400,C,?,0.2983,5e-19,PMID:27798624
+resting heart rate,rs72760747,A,?,0.020464916,6e-19,PMID:39789286
+resting heart rate,rs7863805,C,?,-0.02663,6.999999999999999e-19,PMID:39024449
+resting heart rate,rs73032363,A,?,0.02576,8e-19,PMID:39024449
+resting heart rate,rs8080386,T,?,-0.02445,9e-19,PMID:39024449
+resting heart rate,rs852978,T,?,-0.03062,1e-18,PMID:39024449
+resting heart rate,rs1442875,A,?,-0.018340303,1e-18,PMID:39789286
+resting heart rate,rs6747755,G,?,0.02636,1e-18,PMID:39024449
+resting heart rate,rs6065325,T,?,-0.03445,1e-18,PMID:39024449
+resting heart rate,rs966757,C,?,0.018548762,2e-18,PMID:39789286
+resting heart rate,rs10169613,C,?,0.022,2e-18,PMID:39024449
+resting heart rate,rs149166,C,?,-0.03299,3.0000000000000002e-18,PMID:39024449
+resting heart rate,rs56233017,A,?,-0.04306345,3.0000000000000002e-18,PMID:39789286
+resting heart rate,rs12476527,G,?,-0.02312,3.0000000000000002e-18,PMID:39024449
+resting heart rate,rs11045173,G,?,-0.020981202,3.0000000000000002e-18,PMID:39789286
+resting heart rate,rs548812076,T,?,-0.05169,3.0000000000000002e-18,PMID:39024449
+resting heart rate,rs73158705,G,?,0.3929,3.0000000000000002e-18,PMID:27798624
+resting heart rate,rs7194801,C,?,-0.2907,4e-18,PMID:27798624
+resting heart rate,rs59212267,A,?,-0.018941138,5e-18,PMID:39789286
+resting heart rate,rs11928162,C,?,-0.0222,5e-18,PMID:39024449
+resting heart rate,rs7897237,C,?,-0.02392,5e-18,PMID:39024449
+resting heart rate,rs78332318,C,?,0.04685,5e-18,PMID:39024449
+resting heart rate,rs4665972,T,?,0.02758,6.0000000000000004e-18,PMID:39024449
+resting heart rate,rs2152735,A,?,-0.3061,7e-18,PMID:27798624
+resting heart rate,rs12343516,A,?,-0.02213,7e-18,PMID:39024449
+resting heart rate,rs8016343,C,?,0.018103981,9.000000000000001e-18,PMID:39789286
+resting heart rate,rs41312411,G,?,-0.024007991,9.000000000000001e-18,PMID:39789286
+resting heart rate,rs3915499,A,?,0.303,1e-17,PMID:27798624
+resting heart rate,rs17800727,A,?,0.03245,1e-17,PMID:39024449
+resting heart rate,rs1275986,C,?,-0.02337,1e-17,PMID:39024449
+resting heart rate,rs62144050,C,?,0.018978318,1e-17,PMID:39789286
+resting heart rate,rs56113315,C,?,0.02548,1e-17,PMID:39024449
+resting heart rate,rs112682076,C,?,0.085420154,2e-17,PMID:39789286
+resting heart rate,rs11773845,C,?,-0.02207,2e-17,PMID:39024449
+resting heart rate,rs1343676,T,?,0.03909,2e-17,PMID:39024449
+resting heart rate,rs11117618,C,?,-0.023192665,2e-17,PMID:39789286
+resting heart rate,rs2282611,T,?,0.02593,2e-17,PMID:39024449
+resting heart rate,rs11968488,C,?,-0.0319,3e-17,PMID:39024449
+resting heart rate,rs4615861,C,?,-0.02419,3e-17,PMID:39024449
+resting heart rate,rs13140688,T,?,0.02202,3e-17,PMID:39024449
+resting heart rate,rs3792943,T,?,0.36,3e-17,PMID:27798624
+resting heart rate,rs2358740,T,?,-0.017962864,3e-17,PMID:39789286
+resting heart rate,rs17695155,C,?,0.017361403,4e-17,PMID:39789286
+resting heart rate,rs66518071,G,?,-0.019810103,4e-17,PMID:39789286
+resting heart rate,rs9924120,T,?,-0.016840493,5.0000000000000005e-17,PMID:39789286
+resting heart rate,rs2643826,C,?,0.02304,5.0000000000000005e-17,PMID:39024449
+resting heart rate,rs1991823,A,?,0.017394094,6e-17,PMID:39789286
+resting heart rate,rs10140312,C,?,-0.04127,6e-17,PMID:39024449
+resting heart rate,rs148377517,C,?,-0.08705,7e-17,PMID:39024449
+resting heart rate,rs111885825,G,?,0.03806158,7e-17,PMID:39789286
+resting heart rate,rs62279162,G,?,-0.017791186,8e-17,PMID:39789286
+resting heart rate,rs4977575,C,?,0.02115,8e-17,PMID:39024449
+resting heart rate,rs41749,A,?,-0.016790885,1e-16,PMID:39789286
+resting heart rate,rs55676755,C,?,-0.02582,1e-16,PMID:39024449
+resting heart rate,rs10760685,A,?,-0.02319,1e-16,PMID:39024449
+resting heart rate,rs68085857,C,?,-0.02919,1e-16,PMID:39024449
+resting heart rate,rs138186803,A,?,-0.3328,1e-16,PMID:27798624
+resting heart rate,rs12112642,A,?,-0.018175447,1e-16,PMID:39789286
+resting heart rate,rs12879556,G,?,0.02299,2e-16,PMID:39024449
+resting heart rate,rs55654562,T,?,-0.020865088,2e-16,PMID:39789286
+resting heart rate,rs7906480,A,?,-0.02575,2e-16,PMID:39024449
+resting heart rate,rs28703923,C,?,-0.02352,2e-16,PMID:39024449
+resting heart rate,rs12187598,C,?,0.018287512,2e-16,PMID:39789286
+resting heart rate,rs11096542,G,?,0.02555,2e-16,PMID:39024449
+resting heart rate,rs7128097,G,?,0.02303,2e-16,PMID:39024449
+resting heart rate,rs11871637,C,?,0.02387,2e-16,PMID:39024449
+resting heart rate,rs12455124,G,?,-0.019638836,2e-16,PMID:39789286
+resting heart rate,rs4985752,T,?,-0.02248,3e-16,PMID:39024449
+resting heart rate,rs2429616,C,?,0.0237,3e-16,PMID:39024449
+resting heart rate,rs4868243,A,?,-0.361,4e-16,PMID:27798624
+resting heart rate,rs1504126,G,?,-0.03406966,4e-16,PMID:39789286
+resting heart rate,rs2274224,G,?,-0.02146,4e-16,PMID:39024449
+resting heart rate,rs823074,T,?,0.02662,4e-16,PMID:39024449
+resting heart rate,rs28791933,A,?,0.017015051,5e-16,PMID:39789286
+resting heart rate,rs2076028,A,?,-0.2949,5e-16,PMID:27798624
+resting heart rate,rs2356210,A,?,0.019494515,5e-16,PMID:39789286
+resting heart rate,rs2681744,C,?,-0.02403,5e-16,PMID:39024449
+resting heart rate,rs7306395,T,?,0.03079,5e-16,PMID:39024449
+resting heart rate,rs12933190,A,?,-0.02206,5e-16,PMID:39024449
+resting heart rate,rs144932197,A,?,-0.05212,6e-16,PMID:39024449
+resting heart rate,rs1152589,A,?,-0.02455,6e-16,PMID:39024449
+resting heart rate,rs7252589,G,?,0.02272,6.999999999999999e-16,PMID:39024449
+resting heart rate,rs10994767,G,?,-0.02784,8e-16,PMID:39024449
+resting heart rate,rs33916666,C,?,-0.016209427,1e-15,PMID:39789286
+resting heart rate,rs236349,G,?,0.2812,1e-15,PMID:27798624
+resting heart rate,rs17450692,C,?,0.02693,1e-15,PMID:39024449
+resting heart rate,rs4551053,G,?,-0.02522,1e-15,PMID:39024449
+resting heart rate,rs12408939,A,?,-0.02985,1e-15,PMID:39024449
+resting heart rate,rs11023064,C,?,0.016164752,1e-15,PMID:39789286
+resting heart rate,rs10739663,G,?,-0.2656,1e-15,PMID:27798624
+resting heart rate,rs3820541,G,?,-0.04393,2e-15,PMID:39024449
+resting heart rate,rs2738413,A,?,-0.02172,2e-15,PMID:39024449
+resting heart rate,rs7200879,A,?,-0.02653,2e-15,PMID:39024449
+resting heart rate,rs7442660,G,?,-0.02138,2e-15,PMID:39024449
+resting heart rate,rs139419283,A,?,-0.06257,3.0000000000000002e-15,PMID:39024449
+resting heart rate,rs10850435,G,?,-0.01945,3.0000000000000002e-15,PMID:39024449
+resting heart rate,rs1483890,G,?,0.2836,3.0000000000000002e-15,PMID:27798624
+resting heart rate,rs545092644,T,?,-0.08539242,3.0000000000000002e-15,PMID:39789286
+resting heart rate,rs11576175,G,?,-0.03915,3.0000000000000002e-15,PMID:39024449
+resting heart rate,rs6762186,G,?,0.017062876,3.0000000000000002e-15,PMID:39789286
+resting heart rate,rs190497091,C,?,-0.07884,3.0000000000000002e-15,PMID:39024449
+resting heart rate,rs138705,C,?,0.02683,4e-15,PMID:39024449
+resting heart rate,rs28623312,T,?,0.029868783,4e-15,PMID:39789286
+resting heart rate,rs7427574,G,?,-0.019886922,4e-15,PMID:39789286
+resting heart rate,rs9398652,A,?,-12.6,4e-15,PMID:20639392
+resting heart rate,rs816375,G,?,0.02039,4e-15,PMID:39024449
+resting heart rate,rs4551692,G,?,-0.03353,5.000000000000001e-15,PMID:39024449
+resting heart rate,rs2569881,G,?,-0.02861,5.000000000000001e-15,PMID:39024449
+resting heart rate,rs12026893,G,?,0.024709621,5.000000000000001e-15,PMID:39789286
+resting heart rate,rs9859248,C,?,-0.016355066,6.0000000000000005e-15,PMID:39789286
+resting heart rate,rs28649096,G,?,0.03392,6.0000000000000005e-15,PMID:39024449
+resting heart rate,rs7271454,T,?,0.02137,8e-15,PMID:39024449
+resting heart rate,rs2002871,C,?,0.02356,8e-15,PMID:39024449
+resting heart rate,rs11627355,T,?,0.02151,1e-14,PMID:39024449
+resting heart rate,rs9471627,C,?,0.015544387,1e-14,PMID:39789286
+resting heart rate,rs9349379,A,?,0.02059,1e-14,PMID:39024449
+resting heart rate,rs7696431,G,?,0.015357317,1e-14,PMID:39789286
+resting heart rate,rs11725517,C,?,0.015381442,1e-14,PMID:39789286
+resting heart rate,rs2158711,G,?,0.015584888,1e-14,PMID:39789286
+resting heart rate,rs12438298,T,?,0.04026,1e-14,PMID:39024449
+resting heart rate,rs186696265,C,?,0.09504,1e-14,PMID:39024449
+resting heart rate,rs80007704,T,?,-0.02308,2e-14,PMID:39024449
+resting heart rate,rs3026445,C,?,-0.015838845,2e-14,PMID:39789286
+resting heart rate,rs4712905,C,?,0.02618,2e-14,PMID:39024449
+resting heart rate,rs4716552,G,?,0.02208,3e-14,PMID:39024449
+resting heart rate,rs7686487,C,?,0.03707,3e-14,PMID:39024449
+resting heart rate,rs7969980,A,?,-0.02079,3e-14,PMID:39024449
+resting heart rate,rs13017833,T,?,-0.041116465,3e-14,PMID:39789286
+resting heart rate,rs12619710,C,?,-0.018492952,3e-14,PMID:39789286
+resting heart rate,rs12056098,G,?,-0.016875397,3e-14,PMID:39789286
+resting heart rate,rs8011687,T,?,-0.02394,3e-14,PMID:39024449
+resting heart rate,rs4455005,G,?,-0.02048,3e-14,PMID:39024449
+resting heart rate,rs72840788,G,?,0.02566,4e-14,PMID:39024449
+resting heart rate,rs452036,A,?,-7.8,4e-14,PMID:20639392
+resting heart rate,rs1883393,T,?,0.03114,4e-14,PMID:39024449
+resting heart rate,rs2050469,A,?,-0.02391,4e-14,PMID:39024449
+resting heart rate,rs7956514,T,?,-0.02207,4e-14,PMID:39024449
+resting heart rate,rs332377,G,?,0.02399,5e-14,PMID:39024449
+resting heart rate,rs2229738,C,?,-0.03602,5e-14,PMID:39024449
+resting heart rate,rs7873846,C,?,-0.01895,5e-14,PMID:39024449
+resting heart rate,rs12654632,A,?,-0.020131996,5e-14,PMID:39789286
+resting heart rate,rs3021082,A,?,0.0204,5e-14,PMID:39024449
+resting heart rate,rs35368920,C,?,-0.02434,5e-14,PMID:39024449
+resting heart rate,rs56254331,A,?,0.02752,5e-14,PMID:39024449
+resting heart rate,rs58747679,C,?,0.016414423,5e-14,PMID:39789286
+resting heart rate,rs682503,C,?,0.02286,5e-14,PMID:39024449
+resting heart rate,rs144378790,A,?,0.03964,6e-14,PMID:39024449
+resting heart rate,rs4478445,C,?,-0.03192,6e-14,PMID:39024449
+resting heart rate,rs60750813,A,?,-0.0208,7e-14,PMID:39024449
+resting heart rate,rs17284253,T,?,-0.02781,8e-14,PMID:39024449
+resting heart rate,rs236321,G,?,0.02357,9e-14,PMID:39024449
+resting heart rate,rs7588008,C,?,0.03508,9e-14,PMID:39024449
+resting heart rate,rs720782,T,?,0.014916567,1e-13,PMID:39789286
+resting heart rate,rs1468333,C,?,-0.2548,1e-13,PMID:27798624
+resting heart rate,rs10457327,C,?,0.7,1e-13,PMID:27798624
+resting heart rate,rs11599399,T,?,-0.030508066,1e-13,PMID:39789286
+resting heart rate,rs932376,T,?,0.02163,1e-13,PMID:39024449
+resting heart rate,rs4818359,G,?,-0.02302,1e-13,PMID:39024449
+resting heart rate,rs12136856,G,?,0.015849007,1e-13,PMID:39789286
+resting heart rate,rs28687901,G,?,0.02186,1e-13,PMID:39024449
+resting heart rate,rs2937857,A,?,-0.01951,1e-13,PMID:39024449
+resting heart rate,rs356929,G,?,-0.017213985,1e-13,PMID:39789286
+resting heart rate,rs4766638,T,?,0.02066,2e-13,PMID:39024449
+resting heart rate,rs3845896,G,?,0.01742694,2e-13,PMID:39789286
+resting heart rate,rs9303578,G,?,-0.02154,2e-13,PMID:39024449
+resting heart rate,rs73056438,C,?,0.0243,2e-13,PMID:39024449
+resting heart rate,rs6808936,A,?,-0.01992,2e-13,PMID:39024449
+resting heart rate,rs2357929,A,?,-0.02183213,2e-13,PMID:39789286
+resting heart rate,rs34751177,G,?,-0.02609,2e-13,PMID:39024449
+resting heart rate,rs1731249,A,?,0.015114446,3.0000000000000003e-13,PMID:39789286
+resting heart rate,rs2719655,T,?,0.0151494,3.0000000000000003e-13,PMID:39789286
+resting heart rate,rs1229984,T,?,-0.04864,3.0000000000000003e-13,PMID:39024449
+resting heart rate,rs12247028,G,?,-0.02317,3.0000000000000003e-13,PMID:39024449
+resting heart rate,rs9462735,C,?,-0.02052,3.0000000000000003e-13,PMID:39024449
+resting heart rate,rs3749237,A,?,0.2583,3.0000000000000003e-13,PMID:27798624
+resting heart rate,rs11593659,A,?,0.017995486,4e-13,PMID:39789286
+resting heart rate,rs1563896,A,?,0.02029,4e-13,PMID:39024449
+resting heart rate,rs7946351,A,?,0.02228,4e-13,PMID:39024449
+resting heart rate,rs3738514,C,?,0.02394,5e-13,PMID:39024449
+resting heart rate,rs12145078,T,?,-0.02251,5e-13,PMID:39024449
+resting heart rate,rs2463775,C,?,-0.01874,5e-13,PMID:39024449
+resting heart rate,rs11920570,A,?,0.2676,5e-13,PMID:27798624
+resting heart rate,rs7592578,G,?,0.018632967,5e-13,PMID:39789286
+resting heart rate,rs34503239,G,?,0.02675,6.000000000000001e-13,PMID:39024449
+resting heart rate,rs2297508,C,?,0.02009,6.000000000000001e-13,PMID:39024449
+resting heart rate,rs6951311,G,?,0.02186,6.000000000000001e-13,PMID:39024449
+resting heart rate,rs11099098,G,?,0.0221,7e-13,PMID:39024449
+resting heart rate,rs35452727,C,?,0.03002,7e-13,PMID:39024449
+resting heart rate,rs10873172,G,?,0.0191,7e-13,PMID:39024449
+resting heart rate,rs2814973,T,?,-0.020793999,7e-13,PMID:39789286
+resting heart rate,rs7645611,C,?,-0.023489375,8e-13,PMID:39789286
+resting heart rate,rs78737394,A,?,0.03366,9e-13,PMID:39024449
+resting heart rate,rs13021201,A,?,-0.033422865,9e-13,PMID:39789286
+resting heart rate,rs34811474,G,?,0.0217,9e-13,PMID:39024449
+resting heart rate,rs4613214,T,?,-0.014690255,1e-12,PMID:39789286
+resting heart rate,rs13268,A,?,-0.06031,1e-12,PMID:39024449
+resting heart rate,rs35587183,C,?,0.02156,1e-12,PMID:39024449
+resting heart rate,rs77826284,T,?,0.1182,1e-12,PMID:39024449
+resting heart rate,rs4782004,T,?,0.01937,1e-12,PMID:39024449
+resting heart rate,rs181750463,C,?,0.07361949,1e-12,PMID:39789286
+resting heart rate,rs8115156,A,?,-0.02062,1e-12,PMID:39024449
+resting heart rate,rs12576326,G,?,0.2528,1e-12,PMID:27798624
+resting heart rate,rs2350782,C,?,0.505,1e-12,PMID:23583979
+resting heart rate,rs11138039,C,?,-0.016424779,1e-12,PMID:39789286
+resting heart rate,rs7673637,G,?,0.01720258,1e-12,PMID:39789286
+resting heart rate,rs7682168,C,?,-0.02311,2e-12,PMID:39024449
+resting heart rate,rs12941356,G,?,-0.014390547,2e-12,PMID:39789286
+resting heart rate,rs1205076,C,?,0.019902011,2e-12,PMID:39789286
+resting heart rate,rs12684934,C,?,-0.01853,2e-12,PMID:39024449
+resting heart rate,rs4608502,C,?,0.2486,2e-12,PMID:27798624
+resting heart rate,rs10232785,C,?,-0.01888,2e-12,PMID:39024449
+resting heart rate,rs6882776,G,?,0.301,2e-12,PMID:23583979
+resting heart rate,rs778269542,T,?,-0.014299002,2e-12,PMID:39789286
+resting heart rate,rs9513523,G,?,-0.02424,2e-12,PMID:39024449
+resting heart rate,rs146643077,A,?,0.03159635,2e-12,PMID:39789286
+resting heart rate,rs58862095,C,?,0.01902,2e-12,PMID:39024449
+resting heart rate,rs8121509,T,?,-0.01889,2e-12,PMID:39024449
+resting heart rate,rs113542380,G,?,0.03722,2e-12,PMID:39024449
+resting heart rate,rs2421206,T,?,0.02395,2e-12,PMID:39024449
+resting heart rate,rs12595858,T,?,0.0196,2e-12,PMID:39024449
+resting heart rate,rs2368575,A,?,-0.01782,2e-12,PMID:39024449
+resting heart rate,rs68075021,G,?,0.020413436,2e-12,PMID:39789286
+resting heart rate,rs295114,T,?,0.014164991,3e-12,PMID:39789286
+resting heart rate,rs843376,C,?,0.014129337,3e-12,PMID:39789286
+resting heart rate,rs822430,G,?,-0.02097,3e-12,PMID:39024449
+resting heart rate,rs6708784,A,?,0.01933,3e-12,PMID:39024449
+resting heart rate,rs1046316,A,?,-0.02111,3e-12,PMID:39024449
+resting heart rate,rs1921102,C,?,-0.014163226,3e-12,PMID:39789286
+resting heart rate,rs35349183,A,?,0.02097,3e-12,PMID:39024449
+resting heart rate,rs13061233,T,?,0.01803,3e-12,PMID:39024449
+resting heart rate,rs2545021,G,?,0.02521,3e-12,PMID:39024449
+resting heart rate,rs112812424,C,?,-0.046675738,3e-12,PMID:39789286
+resting heart rate,rs138155833,T,?,0.05596981,3e-12,PMID:39789286
+resting heart rate,rs58437978,C,?,-0.2402,3e-12,PMID:27798624
+resting heart rate,rs3944151,G,?,-0.015783776,3e-12,PMID:39789286
+resting heart rate,rs35399547,A,?,0.02582,3e-12,PMID:39024449
+resting heart rate,rs55678992,A,?,-0.02826,4e-12,PMID:39024449
+resting heart rate,rs1355642,A,?,0.01928,4e-12,PMID:39024449
+resting heart rate,rs143643139,C,?,-0.05013,4e-12,PMID:39024449
+resting heart rate,rs823152,G,?,0.02055,4e-12,PMID:39024449
+resting heart rate,rs12197704,C,?,0.08988697,4e-12,PMID:39789286
+resting heart rate,rs17790804,T,?,-0.02794,4e-12,PMID:39024449
+resting heart rate,rs6826029,A,?,0.01874,4e-12,PMID:39024449
+resting heart rate,rs144307085,G,?,-0.1343,4e-12,PMID:39024449
+resting heart rate,rs78342174,T,?,0.036571465,5e-12,PMID:39789286
+resting heart rate,rs1362208,G,?,0.01755,5e-12,PMID:39024449
+resting heart rate,rs60533028,G,?,-0.013799861,5e-12,PMID:39789286
+resting heart rate,rs2389122,C,?,-0.013830142,6e-12,PMID:39789286
+resting heart rate,rs1925223,C,?,-1.27202,6e-12,PMID:35121771
+resting heart rate,rs1784776,C,?,-0.02127,6e-12,PMID:39024449
+resting heart rate,rs1422457,C,?,0.02082,7e-12,PMID:39024449
+resting heart rate,rs6915322,T,?,-0.013841022,7e-12,PMID:39789286
+resting heart rate,rs11211135,C,?,0.01713,7e-12,PMID:39024449
+resting heart rate,rs28516750,G,?,0.0295,7e-12,PMID:39024449
+resting heart rate,rs11154027,C,?,0.32,7e-12,PMID:23583979
+resting heart rate,rs180242,T,?,0.316,7e-12,PMID:23583979
+resting heart rate,rs10278679,A,?,-0.01832,7e-12,PMID:39024449
+resting heart rate,rs55781567,C,?,-0.01874,8e-12,PMID:39024449
+resting heart rate,rs7836542,C,?,-0.02056,8e-12,PMID:39024449
+resting heart rate,rs59604901,C,?,-0.027535515,9e-12,PMID:39789286
+resting heart rate,rs62250661,A,?,0.013670884,9e-12,PMID:39789286
+resting heart rate,rs4963814,T,?,-0.016744426,9e-12,PMID:39789286
+resting heart rate,rs16974196,A,?,0.2436,1e-11,PMID:27798624
+resting heart rate,rs2745959,C,?,-0.3,1e-11,PMID:27798624
+resting heart rate,rs10990975,G,?,-0.0178352,1e-11,PMID:39789286
+resting heart rate,rs1885105,T,?,0.014526091,1e-11,PMID:39789286
+resting heart rate,rs188914456,C,?,-0.09084689,1e-11,PMID:39789286
+resting heart rate,rs1978727,T,?,-0.014520646,1e-11,PMID:39789286
+resting heart rate,rs2307111,C,?,0.013840877,1e-11,PMID:39789286
+resting heart rate,rs28711295,T,?,-0.013576886,1e-11,PMID:39789286
+resting heart rate,rs71592749,A,?,-0.016926143,1e-11,PMID:39789286
+resting heart rate,rs8048448,C,?,0.015414833,1e-11,PMID:39789286
+resting heart rate,rs140570886,T,?,0.07486,1e-11,PMID:39024449
+resting heart rate,rs2290130,G,?,0.02006,1e-11,PMID:39024449
+resting heart rate,rs77206395,G,?,0.03627,1e-11,PMID:39024449
+resting heart rate,rs4757247,A,?,-0.02254,1e-11,PMID:39024449
+resting heart rate,rs2261081,G,?,0.02051,1e-11,PMID:39024449
+resting heart rate,rs55667714,C,?,0.02798,1e-11,PMID:39024449
+resting heart rate,rs10742156,C,?,-0.02503,1e-11,PMID:39024449
+resting heart rate,rs72758375,G,?,0.03024,2e-11,PMID:39024449
+resting heart rate,rs4715446,A,?,0.01762,2e-11,PMID:39024449
+resting heart rate,rs12570388,T,?,-0.014380889,2e-11,PMID:39789286
+resting heart rate,rs2341439,G,?,-0.02233,2e-11,PMID:39024449
+resting heart rate,rs1333047,A,?,0.02048,2e-11,PMID:39024449
+resting heart rate,rs7742789,C,?,0.01856,2e-11,PMID:39024449
+resting heart rate,rs11946728,G,?,-0.02184,2e-11,PMID:39024449
+resting heart rate,rs464901,T,?,-0.01851,3e-11,PMID:39024449
+resting heart rate,rs339683,G,?,0.02443,3e-11,PMID:39024449
+resting heart rate,rs6882081,A,?,-0.0187,3e-11,PMID:39024449
+resting heart rate,rs1361944,G,?,0.03196,3e-11,PMID:39024449
+resting heart rate,rs62567129,G,?,0.02251,3e-11,PMID:39024449
+resting heart rate,rs7234226,A,?,-0.01865,3e-11,PMID:39024449
+resting heart rate,rs13165531,T,?,-0.221,4e-11,PMID:27798624
+resting heart rate,rs9859406,G,?,-0.01883,4e-11,PMID:39024449
+resting heart rate,rs6580702,A,?,0.01857,4e-11,PMID:39024449
+resting heart rate,rs111504524,C,?,-0.0363,4e-11,PMID:39024449
+resting heart rate,rs9360910,T,?,-0.02205,4e-11,PMID:39024449
+resting heart rate,rs2523972,T,?,0.01872,4e-11,PMID:39024449
+resting heart rate,rs1934813,A,?,-0.01894,4e-11,PMID:39024449
+resting heart rate,rs12721051,G,?,-0.2874,4.9999999999999995e-11,PMID:27798624
+resting heart rate,rs13030174,A,?,0.3,1e-10,PMID:23583979
+resting heart rate,rs140367586,G,?,-1.05,2e-10,PMID:27798624
+resting heart rate,rs6599255,C,?,0.27,2e-10,PMID:27798624
+resting heart rate,rs35118522,T,?,-0.654314,3e-10,PMID:29769521
+resting heart rate,rs11578508,A,?,0.51,4e-10,PMID:23583979
+resting heart rate,rs281868,G,?,-6.3,4e-10,PMID:20639392
+resting heart rate,rs11563648,C,?,-0.2311,4e-10,PMID:27798624
+resting heart rate,rs12579753,T,?,-0.2456,5e-10,PMID:27798624
+resting heart rate,rs11083258,C,?,-0.2761,6e-10,PMID:27798624
+resting heart rate,rs314370,C,?,-7.6,6e-10,PMID:20639392
+resting heart rate,rs10880689,G,?,0.2084,8e-10,PMID:27798624
+resting heart rate,rs174547,C,?,-6.2,2e-09,PMID:20639392
+resting heart rate,rs12110693,A,?,0.66,2e-09,PMID:19396169
+resting heart rate,rs2067615,A,?,0.278,2e-09,PMID:23583979
+resting heart rate,rs17117817,G,?,-5.53,2e-09,PMID:29478026
+resting heart rate,rs148397504,A,?,18.537754,3.0000000000000004e-09,PMID:28270201
+resting heart rate,rs10841486,C,?,-0.2382,3.0000000000000004e-09,PMID:27798624
+resting heart rate,rs826838,C,?,0.234,4e-09,PMID:23583979
+resting heart rate,rs4900069,C,?,0.1999,5e-09,PMID:27798624
+resting heart rate,rs41748,G,?,-0.1926,7.000000000000001e-09,PMID:27798624
+resting heart rate,rs12713404,T,?,-0.1992,9.000000000000001e-09,PMID:27798624
+resting heart rate,rs2364349,A,?,-3.5,1e-08,PMID:29478026
+resting heart rate,rs11081761,A,?,-0.2669,1e-08,PMID:27798624
+resting heart rate,rs17083533,A,?,0.74,1e-08,PMID:23583979
+resting heart rate,rs2132673,A,?,2.86,2e-08,PMID:42586059
+resting heart rate,rs142916219,G,?,5.9711304,2e-08,PMID:28270201
+resting heart rate,rs145669495,G,?,7.664554,2e-08,PMID:28270201
+resting heart rate,rs755291044,A,?,8.600103,2e-08,PMID:28270201
+resting heart rate,rs12364753,A,?,-0.26,3.0000000000000004e-08,PMID:27798624
+resting heart rate,rs112421686,A,?,0.42,3.0000000000000004e-08,PMID:27798624
+resting heart rate,rs223116,A,?,-7.4,3.0000000000000004e-08,PMID:20639392
+resting heart rate,rs1171563,G,?,-0.28,4e-08,PMID:27798624
+resting heart rate,rs9326726,A,?,0.29,4e-08,PMID:27798624
+resting heart rate,rs9970334,G,?,0.6965627,4e-08,PMID:28270201
+resting heart rate,rs6822628,G,?,-5.29,4e-08,PMID:29478026
+resting heart rate,rs17044565,T,?,-5.29,4e-08,PMID:29478026
+resting heart rate,rs723730,A,?,-5.29,4e-08,PMID:29478026
+resting heart rate,rs6835078,C,?,-5.29,4e-08,PMID:29478026
+resting heart rate,rs6840738,A,?,-5.29,4e-08,PMID:29478026
+resting heart rate,rs985676,T,?,-5.29,4e-08,PMID:29478026
+resting heart rate,rs4140885,A,?,0.217,5e-08,PMID:23583979
+resting heart rate,rs1549118,T,?,0.2003,5e-08,PMID:27798624
+resting heart rate,rs11931264,T,?,-5.27,5e-08,PMID:29478026
+resting heart rate,rs10002082,A,?,-5.27,5e-08,PMID:29478026
+resting heart rate,rs9991538,T,?,-5.27,5e-08,PMID:29478026
+resting heart rate,rs11943491,G,?,-5.27,5e-08,PMID:29478026
+resting heart rate,rs11930019,T,?,-5.28,5e-08,PMID:29478026
+resting heart rate,rs17044630,T,?,-5.28,5e-08,PMID:29478026
+heart rate variability,rs12974991,A,?,-0.11701,2e-63,PMID:28613276
+heart rate variability,rs35952442,T,?,-0.093,6.000000000000001e-56,PMID:37803156
+heart rate variability,rs12974440,A,?,-0.11701,4e-46,PMID:28613276
+heart rate variability,rs4963772,G,?,-0.065,3e-35,PMID:37803156
+heart rate variability,rs10842383,C,?,-0.049403,8e-33,PMID:28613276
+heart rate variability,rs236349,G,?,-0.033,2e-28,PMID:28613276
+heart rate variability,rs6488162,T,?,-0.041,2e-26,PMID:37803156
+heart rate variability,rs12980262,A,?,-0.060229,2e-24,PMID:28613276
+heart rate variability,rs7980799,A,?,-0.038742,2e-22,PMID:28613276
+heart rate variability,rs4262,C,?,-0.02771,5e-19,PMID:28613276
+heart rate variability,rs180238,C,?,-0.034439,8e-19,PMID:28613276
+heart rate variability,rs180251,C,?,-0.032,1e-16,PMID:37803156
+heart rate variability,rs17180489,G,?,-0.041,4e-16,PMID:37803156
+heart rate variability,rs12982903,G,?,0.129,6.999999999999999e-16,PMID:28610988
+heart rate variability,rs180244,G,?,-0.027,3.0000000000000002e-15,PMID:37803156
+heart rate variability,rs1384598,T,?,-0.022636,3.0000000000000002e-15,PMID:28613276
+heart rate variability,rs76097649,G,?,-0.052,5.000000000000001e-15,PMID:37803156
+heart rate variability,rs1351682,G,?,-0.073237,6.0000000000000005e-15,PMID:28613276
+heart rate variability,rs36423,T,?,-0.032977,2e-14,PMID:28613276
+heart rate variability,rs4899412,T,?,-0.025882,3.0000000000000003e-13,PMID:28613276
+heart rate variability,rs2529471,C,?,-0.02116,2e-12,PMID:28613276
+heart rate variability,rs2680344,A,?,-0.024063,3e-11,PMID:28613276
+heart rate variability,rs1906263,C,?,-0.025,9e-11,PMID:37803156
+heart rate variability,rs2052015,T,?,-0.036107,4e-10,PMID:28613276
+heart rate variability,rs802122,G,?,-0.024,4e-10,PMID:37803156
+heart rate variability,rs1812835,A,?,-0.02527,5e-10,PMID:28613276
+heart rate variability,rs7612445,G,?,-0.029,6e-10,PMID:37803156
+heart rate variability,rs1979409,A,?,-0.023,1e-09,PMID:37803156
+heart rate variability,rs56210945,C,?,-0.03,1e-09,PMID:37803156
+heart rate variability,rs2905583,G,?,-0.025,4e-09,PMID:37803156
+heart rate variability,rs7102584,C,?,-0.087,5e-09,PMID:37803156
+heart rate variability,rs1083698,C,?,-0.022,6.000000000000001e-09,PMID:37803156
+heart rate variability,rs6123471,T,?,-0.023783,1e-08,PMID:28613276
+heart rate variability,rs35861884,A,?,-0.022,3.0000000000000004e-08,PMID:37803156
+heart rate variability,rs156653,T,?,-0.023,4e-08,PMID:37803156
+heart rate variability,rs200050752,T,?,36.02,4e-08,PMID:35136033
+heart rate variability,rs186507741,C,?,24.03,5e-08,PMID:35136033
+sleep timing,rs1144566,T,?,0.21849275309878233,2e-95,PMID:30696823
+sleep timing,rs509476,T,?,0.099,7.0000000000000005e-56,PMID:30804565
+sleep timing,rs2653349,A,?,0.06590000015425948,3e-48,PMID:30696823
+sleep timing,rs12040629,A,?,0.06887286428637532,5e-45,PMID:30696823
+sleep timing,rs1843888,A,?,0.050693114315518165,2e-43,PMID:30696823
+sleep timing,rs12427164,A,?,0.051643233151838386,4e-43,PMID:30696823
+sleep timing,rs80271258,C,?,0.08939993045658297,4e-43,PMID:30696823
+sleep timing,rs7312879,G,?,0.050872280773755316,5e-43,PMID:30696823
+sleep timing,rs61773390,T,?,0.06297479916138839,5e-41,PMID:30696823
+sleep timing,rs11182930,A,?,0.04964693988941372,8e-41,PMID:30696823
+sleep timing,rs35817541,T,?,0.04945660871259249,1e-40,PMID:30696823
+sleep timing,rs13377754,T,?,0.048500026845573786,2.9999999999999998e-40,PMID:30696823
+sleep timing,rs12030598,A,?,0.06156535565815473,4e-40,PMID:30696823
+sleep timing,rs150812083,C,?,-0.15862,6.9999999999999995e-40,PMID:30696823
+sleep timing,rs7314227,A,?,0.04793265375530272,2e-39,PMID:30696823
+sleep timing,rs12927162,A,?,0.05610004841323825,6e-38,PMID:30696823
+sleep timing,rs9964420,C,?,0.048799973645128523,2e-37,PMID:30696823
+sleep timing,rs4729854,T,?,0.048500026845573786,4e-36,PMID:30696823
+sleep timing,rs9573980,A,?,0.12649995490496785,4.9999999999999994e-36,PMID:30696823
+sleep timing,rs4882315,C,?,0.04614867851597991,7e-36,PMID:30696823
+sleep timing,rs72993073,G,?,0.0667810672503507,8e-36,PMID:30696823
+sleep timing,rs1705773,A,?,0.04650183365141986,3e-35,PMID:30696823
+sleep timing,rs11833948,T,?,0.04707440738592885,3e-35,PMID:30696823
+sleep timing,rs11162296,C,?,0.036,1e-34,PMID:30804565
+sleep timing,rs28458909,C,?,0.07019999595229867,1e-33,PMID:30696823
+sleep timing,rs7314457,A,?,0.044686517622406094,1e-33,PMID:30696823
+sleep timing,rs9381812,G,?,0.04950000740919176,1e-33,PMID:30696823
+sleep timing,rs11180986,G,?,0.04447448405182955,2e-33,PMID:30696823
+sleep timing,rs9479402,C,?,0.21859996484054775,4e-33,PMID:30696823
+sleep timing,rs11900963,A,?,0.045,3e-32,PMID:30804565
+sleep timing,rs1421085,C,?,0.041900005257829685,5e-32,PMID:30696823
+sleep timing,rs11526064,T,?,0.04405640616691973,1e-31,PMID:30696823
+sleep timing,rs35833281,C,?,0.04888539772981066,2e-31,PMID:30696823
+sleep timing,rs1283298,G,?,0.0430118829632911,2e-31,PMID:30696823
+sleep timing,rs1064213,A,?,0.04162167469081945,4e-31,PMID:30696823
+sleep timing,rs8189580,C,?,0.04353399372372838,5e-31,PMID:30696823
+sleep timing,rs1405024,A,?,0.04219704869978828,7.000000000000001e-31,PMID:30696823
+sleep timing,rs11545787,G,?,0.04980003503054054,4e-30,PMID:30696823
+sleep timing,rs9436119,A,?,0.04018178963283176,6.0000000000000005e-30,PMID:30696823
+sleep timing,rs74340015,T,?,0.23301467110947272,7e-30,PMID:30696823
+sleep timing,rs4419127,A,?,0.04439996992527,8e-30,PMID:30696823
+sleep timing,rs2794681,T,?,0.03960525459235942,8e-30,PMID:30696823
+sleep timing,rs827749,T,?,-0.0203698,9.000000000000001e-30,PMID:30696823
+sleep timing,rs7313852,A,?,-0.025,1e-29,PMID:30804565
+sleep timing,rs10254050,G,?,0.05477308787728968,4e-29,PMID:30696823
+sleep timing,rs1400283,C,?,0.041429809763139556,5.999999999999999e-29,PMID:30696823
+sleep timing,rs9565309,T,?,0.066,1e-28,PMID:30804565
+sleep timing,rs78743131,T,?,0.22522139110917538,1e-28,PMID:30696823
+sleep timing,rs2048061,C,?,0.04155136046823297,4e-28,PMID:30696823
+sleep timing,rs9705901,C,?,0.041447175054173314,7e-28,PMID:30696823
+sleep timing,rs9739706,T,?,0.04162167469081945,8e-28,PMID:30696823
+sleep timing,rs11495590,T,?,0.04152574682849831,8e-28,PMID:30696823
+sleep timing,rs57862683,G,?,0.0400930248864418,1e-27,PMID:30696823
+sleep timing,rs4394914,G,?,0.03915667264119302,1e-27,PMID:30696823
+sleep timing,rs114769095,C,?,0.13461830172476105,1e-27,PMID:30696823
+sleep timing,rs11032362,A,?,0.07166928669035968,1e-27,PMID:30696823
+sleep timing,rs12472359,T,?,0.03989356366167662,1e-27,PMID:30696823
+sleep timing,rs62436127,C,?,0.024844,3e-27,PMID:30696823
+sleep timing,rs80261926,T,?,0.0672728,4e-27,PMID:30696823
+sleep timing,rs960783,T,?,-0.0440497,1e-26,PMID:30696823
+sleep timing,rs228726,A,?,-0.0299295,3e-26,PMID:30696823
+sleep timing,rs2550298,C,?,0.040000024795680565,6e-26,PMID:30696823
+sleep timing,rs138267314,T,?,0.29719391609437307,6e-26,PMID:30696823
+sleep timing,rs10788872,A,?,0.037488444410991605,8e-26,PMID:30696823
+sleep timing,rs141498473,G,?,0.21790722565896165,2e-25,PMID:30696823
+sleep timing,rs28380327,A,?,0.040000024795680565,5.0000000000000005e-25,PMID:30696823
+sleep timing,rs12736689,C,?,0.0518,2e-24,PMID:30804565
+sleep timing,rs186768855,G,?,0.20370871237559957,2e-24,PMID:30696823
+sleep timing,rs7586062,C,?,-0.022,2.9999999999999996e-24,PMID:30804565
+sleep timing,rs6465876,T,?,0.03931686237695041,4e-24,PMID:30696823
+sleep timing,rs10520176,T,?,0.035174075007654085,5e-24,PMID:30696823
+sleep timing,rs1061032,T,?,0.06439998029123123,2e-23,PMID:30696823
+sleep timing,rs3731570,T,?,0.03662118345564541,3e-23,PMID:30696823
+sleep timing,rs7795180,C,?,0.08970586858449198,3e-23,PMID:30696823
+sleep timing,rs2340688,C,?,0.03624909071512014,6e-23,PMID:30696823
+sleep timing,rs12456222,T,?,0.04238876649178652,9e-23,PMID:30696823
+sleep timing,rs6716898,A,?,0.021,2e-22,PMID:30804565
+sleep timing,rs7314943,A,?,0.03527061408191933,4e-22,PMID:30696823
+sleep timing,rs2794682,T,?,0.021,4e-22,PMID:30804565
+sleep timing,rs735459,C,?,0.03624909071512014,7e-22,PMID:30696823
+sleep timing,rs76626729,A,?,0.20587530974768992,9e-22,PMID:30696823
+sleep timing,rs12969848,T,?,0.036331929247390204,1e-21,PMID:30696823
+sleep timing,rs2232839,T,?,-0.025,2e-21,PMID:30804565
+sleep timing,rs2398144,A,?,-0.021,2e-21,PMID:30804565
+sleep timing,rs2232831,A,?,0.0183454,2e-21,PMID:30696823
+sleep timing,rs72720396,G,?,0.04159999579875975,4e-21,PMID:30696823
+sleep timing,rs6967481,T,?,0.03207989346341165,8e-21,PMID:30696823
+sleep timing,rs787988,C,?,0.03510909896356493,8e-21,PMID:30696823
+sleep timing,rs112613078,A,?,-0.025,2e-20,PMID:30804565
+sleep timing,rs12844850,A,?,-0.013,4e-20,PMID:30804565
+sleep timing,rs6993892,C,?,0.033349956241553756,5e-20,PMID:30696823
+sleep timing,rs4269995,C,?,0.033900045007879756,5.999999999999999e-20,PMID:30696823
+sleep timing,rs77181415,C,?,0.0622233431801319,5.999999999999999e-20,PMID:30696823
+sleep timing,rs10951325,T,?,0.032273560550295635,8e-20,PMID:30696823
+sleep timing,rs183708046,A,?,0.18780648702452424,1e-19,PMID:30696823
+sleep timing,rs7429614,T,?,0.034899949777055135,2e-19,PMID:30696823
+sleep timing,rs76187115,T,?,-0.0542925,2e-19,PMID:30696823
+sleep timing,rs17604349,G,?,0.03780567399589801,3e-19,PMID:30696823
+sleep timing,rs1367233,A,?,0.03333805961051041,3e-19,PMID:30696823
+sleep timing,rs61963491,A,?,0.100919,4e-19,PMID:30696823
+sleep timing,rs12541362,T,?,0.03324665394363386,4e-19,PMID:30696823
+sleep timing,rs35333999,T,?,-0.047,5e-19,PMID:30804565
+sleep timing,rs10916892,C,?,0.033039823828199616,5e-19,PMID:30696823
+sleep timing,rs12636669,T,?,0.05700008463987561,5e-19,PMID:30696823
+sleep timing,rs13208701,A,?,0.03285433687094728,6e-19,PMID:30696823
+sleep timing,rs1929447,A,?,0.03120792712419322,6e-19,PMID:30696823
+sleep timing,rs62082402,T,?,0.04688358589885046,6.999999999999999e-19,PMID:30696823
+sleep timing,rs12140153,G,?,0.06039993775333174,6.999999999999999e-19,PMID:30696823
+sleep timing,rs62260771,C,?,0.05685281159278279,6.999999999999999e-19,PMID:30696823
+sleep timing,rs4527088,A,?,0.033531483208792345,6.999999999999999e-19,PMID:30696823
+sleep timing,rs7845620,C,?,0.04165563094883158,8e-19,PMID:30696823
+sleep timing,rs10052000,C,?,0.02,8e-19,PMID:30804565
+sleep timing,rs9574021,A,?,0.1075082077152852,8e-19,PMID:30696823
+sleep timing,rs139911,C,?,0.032833144465240105,1e-18,PMID:30696823
+sleep timing,rs9573999,C,?,0.10691728326607748,1e-18,PMID:30696823
+sleep timing,rs67988891,G,?,0.0338670810815772,2e-18,PMID:30696823
+sleep timing,rs10237162,T,?,0.03679999712143806,2e-18,PMID:30696823
+sleep timing,rs9395520,T,?,0.02,2e-18,PMID:30804565
+sleep timing,rs35524253,A,?,0.0342000537861597,3.0000000000000002e-18,PMID:30696823
+sleep timing,rs112017743,C,?,0.05911326853250651,3.0000000000000002e-18,PMID:30696823
+sleep timing,rs78440618,A,?,0.04917104400644938,3.0000000000000002e-18,PMID:30696823
+sleep timing,rs12752290,C,?,0.030665374230884303,3.0000000000000002e-18,PMID:30696823
+sleep timing,rs10877962,T,?,0.035900013420085385,4e-18,PMID:30696823
+sleep timing,rs75650221,T,?,0.0389,4e-18,PMID:30804565
+sleep timing,rs7736377,G,?,0.03324665394363386,4e-18,PMID:30696823
+sleep timing,rs2910032,T,?,0.019,6.0000000000000004e-18,PMID:30804565
+sleep timing,rs4958318,T,?,0.035367143837291344,7e-18,PMID:30696823
+sleep timing,rs957163,T,?,0.03111099502505273,9.000000000000001e-18,PMID:30696823
+sleep timing,rs79864120,G,?,0.03552350226904528,1e-17,PMID:30696823
+sleep timing,rs2922966,A,?,0.025,1e-17,PMID:30804565
+sleep timing,rs62262670,T,?,0.0574172247899497,1e-17,PMID:30696823
+sleep timing,rs11174782,T,?,-0.0214393,1e-17,PMID:30696823
+sleep timing,rs62172117,A,?,-0.019,1e-17,PMID:30804565
+sleep timing,rs12404954,G,?,0.03097478954943042,1e-17,PMID:30696823
+sleep timing,rs6680486,C,?,0.030871629427086482,1e-17,PMID:30696823
+sleep timing,rs62259941,A,?,0.057702710128289154,1e-17,PMID:30696823
+sleep timing,rs7315607,A,?,0.03401487858727762,1e-17,PMID:30696823
+sleep timing,rs4239386,A,?,-0.019,2e-17,PMID:30804565
+sleep timing,rs827751,A,?,0.019,2e-17,PMID:30804565
+sleep timing,rs72799142,C,?,0.03397051263115336,2e-17,PMID:30696823
+sleep timing,rs2737245,T,?,0.0321767316952212,3e-17,PMID:30696823
+sleep timing,rs12470914,A,?,0.05002749359964807,3e-17,PMID:30696823
+sleep timing,rs11539148,C,?,0.06049341320896206,4e-17,PMID:30696823
+sleep timing,rs308521,T,?,0.02830004917916243,4e-17,PMID:30696823
+sleep timing,rs17474942,T,?,0.062,4e-17,PMID:30804565
+sleep timing,rs247929,C,?,0.031000093179664023,5.0000000000000005e-17,PMID:30696823
+sleep timing,rs56411893,G,?,0.04322077913456049,6e-17,PMID:30696823
+sleep timing,rs8044054,T,?,0.03101405352916954,7e-17,PMID:30696823
+sleep timing,rs6001817,G,?,0.030871629427086482,7e-17,PMID:30696823
+sleep timing,rs812925,G,?,0.03060000757191094,7e-17,PMID:30696823
+sleep timing,rs9416744,A,?,0.034498040407567356,7e-17,PMID:30696823
+sleep timing,rs75120545,T,?,0.08620008131160559,7e-17,PMID:30696823
+sleep timing,rs8063159,A,?,0.0144983,7e-17,PMID:30696823
+sleep timing,rs11183201,C,?,0.02829654962511244,8e-17,PMID:30696823
+sleep timing,rs62262466,A,?,0.05401458830623835,1e-16,PMID:30696823
+sleep timing,rs77942338,T,?,-0.056,1e-16,PMID:30804565
+sleep timing,rs12554976,G,?,0.02829654962511244,1e-16,PMID:30696823
+sleep timing,rs359248,G,?,0.027499985302536216,2e-16,PMID:30696823
+sleep timing,rs1456038,G,?,0.03241985116611043,2e-16,PMID:30696823
+sleep timing,rs4739403,A,?,0.0299470763679521,2e-16,PMID:30696823
+sleep timing,rs4853283,G,?,-0.0143,2e-16,PMID:30804565
+sleep timing,rs2236950,C,?,0.03998907173636129,2e-16,PMID:30696823
+sleep timing,rs2291589,T,?,0.018,2e-16,PMID:30804565
+sleep timing,rs62260798,T,?,0.05135829227514204,2e-16,PMID:30696823
+sleep timing,rs2518022,T,?,0.032,2e-16,PMID:30804565
+sleep timing,rs7459675,A,?,0.030044121348376644,2e-16,PMID:30696823
+sleep timing,rs113240734,A,?,0.0192,2e-16,PMID:30804565
+sleep timing,rs191268001,G,?,0.17852879000525784,3e-16,PMID:30696823
+sleep timing,rs17448682,T,?,0.03479989804172607,3e-16,PMID:30696823
+sleep timing,rs11924337,C,?,0.034691239789930474,3e-16,PMID:30696823
+sleep timing,rs228654,A,?,-0.03,3e-16,PMID:30804565
+sleep timing,rs2736208,T,?,0.03440142671733232,4e-16,PMID:30696823
+sleep timing,rs7959983,C,?,0.030562279172639675,5e-16,PMID:30696823
+sleep timing,rs1468945,G,?,0.03624909071512014,6e-16,PMID:30696823
+sleep timing,rs116131939,T,?,0.05287703960076694,6e-16,PMID:30696823
+sleep timing,rs6131942,G,?,0.027062874469688025,6.999999999999999e-16,PMID:30696823
+sleep timing,rs13203948,C,?,0.04845525094940282,8e-16,PMID:30696823
+sleep timing,rs4241964,G,?,0.02869998696331078,9e-16,PMID:30696823
+sleep timing,rs11641811,C,?,0.02829654962511244,1e-15,PMID:30696823
+sleep timing,rs974552,A,?,-0.022,1e-15,PMID:30804565
+sleep timing,rs2053457,C,?,-0.016,1e-15,PMID:30804565
+sleep timing,rs7970129,C,?,0.027062874469688025,1e-15,PMID:30696823
+sleep timing,rs5467,C,?,0.03262651916709411,2e-15,PMID:30696823
+sleep timing,rs1873958,A,?,0.02751788603673928,2e-15,PMID:30696823
+sleep timing,rs9396083,A,?,-0.017,2e-15,PMID:30804565
+sleep timing,rs4245555,T,?,-0.018,2e-15,PMID:30804565
+sleep timing,rs9381653,A,?,0.03333805961051041,2e-15,PMID:30696823
+sleep timing,rs6944123,T,?,0.018,2e-15,PMID:30804565
+sleep timing,rs1599374,A,?,0.030899941347269654,3.0000000000000002e-15,PMID:30696823
+sleep timing,rs12808544,C,?,0.0338670810815772,3.0000000000000002e-15,PMID:30696823
+sleep timing,rs10917513,C,?,0.030899941347269654,3.0000000000000002e-15,PMID:30696823
+sleep timing,rs7534480,T,?,0.017,3.0000000000000002e-15,PMID:30804565
+sleep timing,rs3850174,T,?,0.034599957733383674,3.0000000000000002e-15,PMID:30696823
+sleep timing,rs10742179,A,?,0.03519994839373056,3.0000000000000002e-15,PMID:30696823
+sleep timing,rs112289739,T,?,0.14002277791982765,3.0000000000000002e-15,PMID:30696823
+sleep timing,rs11705370,A,?,-0.019,3.0000000000000002e-15,PMID:30804565
+sleep timing,rs2194316,C,?,0.030253027231020763,3.0000000000000002e-15,PMID:30696823
+sleep timing,rs2072727,T,?,0.02820001543105614,4e-15,PMID:30696823
+sleep timing,rs4958316,A,?,0.015,4e-15,PMID:30804565
+sleep timing,rs6477309,T,?,0.029655884907510675,5.000000000000001e-15,PMID:30696823
+sleep timing,rs12195792,A,?,0.033999993496793016,5.000000000000001e-15,PMID:30696823
+sleep timing,rs149611468,T,?,0.14320002538866783,6.0000000000000005e-15,PMID:30696823
+sleep timing,rs2055975,A,?,0.032273560550295635,6.0000000000000005e-15,PMID:30696823
+sleep timing,rs1579641,A,?,0.024887715507778883,7e-15,PMID:30696823
+sleep timing,rs202157,T,?,-0.018,1e-14,PMID:30804565
+sleep timing,rs142872577,A,?,0.5577855426292688,1e-14,PMID:30696823
+sleep timing,rs4842509,T,?,0.029073247485707165,1e-14,PMID:30696823
+sleep timing,rs16939162,A,?,0.03799996834744422,1e-14,PMID:30696823
+sleep timing,rs13403127,G,?,0.025317782984289588,1e-14,PMID:30696823
+sleep timing,rs2592199,C,?,0.022,1e-14,PMID:30804565
+sleep timing,rs11052689,C,?,0.02860524095033425,2e-14,PMID:30696823
+sleep timing,rs7304278,G,?,0.02909995912506262,2e-14,PMID:30696823
+sleep timing,rs2404340,C,?,0.02665205747742616,2e-14,PMID:30696823
+sleep timing,rs621421,C,?,0.027371265696129594,2e-14,PMID:30696823
+sleep timing,rs2731553,C,?,0.030562279172639675,2e-14,PMID:30696823
+sleep timing,rs115807391,A,?,0.16610748293092706,2e-14,PMID:30696823
+sleep timing,rs267733,G,?,0.03687141725590305,2e-14,PMID:30696823
+sleep timing,rs17040190,C,?,0.055434706888100524,2e-14,PMID:30696823
+sleep timing,rs4715491,G,?,0.03272978876291823,2e-14,PMID:30696823
+sleep timing,rs10953388,T,?,0.028781801425451947,2e-14,PMID:30696823
+sleep timing,rs10916866,A,?,-0.017,2e-14,PMID:30804565
+sleep timing,rs6846730,C,?,0.03229999319862628,3e-14,PMID:30696823
+sleep timing,rs61773374,G,?,0.0164,3e-14,PMID:30804565
+sleep timing,rs2553100,A,?,0.028781801425451947,3e-14,PMID:30696823
+sleep timing,rs2916148,A,?,0.027900048629346124,3e-14,PMID:30696823
+sleep timing,rs304137,A,?,0.016,3e-14,PMID:30804565
+sleep timing,rs2706762,C,?,0.033556818928842096,4e-14,PMID:30696823
+sleep timing,rs17575798,G,?,0.03360004289314283,4e-14,PMID:30696823
+sleep timing,rs7111582,G,?,0.03880004776292453,4e-14,PMID:30696823
+sleep timing,rs79821347,A,?,0.052497568957754044,4e-14,PMID:30696823
+sleep timing,rs12657776,A,?,0.019,4e-14,PMID:30804565
+sleep timing,rs2979139,G,?,0.026857389719880494,4e-14,PMID:30696823
+sleep timing,rs848552,G,?,0.02820001543105614,5e-14,PMID:30696823
+sleep timing,rs4800998,A,?,0.03940002399920747,5e-14,PMID:30696823
+sleep timing,rs10495976,A,?,-0.0130441,5e-14,PMID:30696823
+sleep timing,rs10070734,C,?,0.025215402741051936,5e-14,PMID:30696823
+sleep timing,rs62261468,T,?,0.053256366300431464,5e-14,PMID:30696823
+sleep timing,rs13306728,A,?,0.03,6e-14,PMID:30804565
+sleep timing,rs35982802,A,?,0.05892906752928747,6e-14,PMID:30696823
+sleep timing,rs1886205,A,?,0.02929993378654068,6e-14,PMID:30696823
+sleep timing,rs11992186,G,?,0.027062874469688025,6e-14,PMID:30696823
+sleep timing,rs975025,C,?,0.04761585589166326,7e-14,PMID:30696823
+sleep timing,rs1242490,C,?,-0.018,7e-14,PMID:30804565
+sleep timing,rs2306061,T,?,0.02654455522211221,8e-14,PMID:30696823
+sleep timing,rs9597241,A,?,0.03320002899951253,9e-14,PMID:30696823
+sleep timing,rs2600667,T,?,0.02870824644674046,9e-14,PMID:30696823
+sleep timing,rs9876864,A,?,0.016,9e-14,PMID:30804565
+sleep timing,rs723427,A,?,0.034594644764498965,9e-14,PMID:30696823
+sleep timing,rs2979256,T,?,0.02751788603673928,9e-14,PMID:30696823
+sleep timing,rs188004381,A,?,-0.0313766,9e-14,PMID:30696823
+sleep timing,rs11152350,C,?,0.028099971675197757,1e-13,PMID:30696823
+sleep timing,rs13011556,G,?,0.028499989469901302,1e-13,PMID:30696823
+sleep timing,rs2860457,T,?,0.03304785404620042,1e-13,PMID:30696823
+sleep timing,rs140647239,C,?,0.100151894310441,1e-13,PMID:30696823
+sleep timing,rs9347926,A,?,0.026399934773843642,1e-13,PMID:30696823
+sleep timing,rs114848860,T,?,0.07680000965273642,1e-13,PMID:30696823
+sleep timing,rs62260125,T,?,0.05562390374799701,1e-13,PMID:30696823
+sleep timing,rs184033703,A,?,0.05892906752928747,1e-13,PMID:30696823
+sleep timing,rs712255,A,?,0.027128667388252696,1e-13,PMID:30696823
+sleep timing,rs73228360,C,?,0.055829992990664656,1e-13,PMID:30696823
+sleep timing,rs1017168,C,?,0.029119870973851707,1e-13,PMID:30696823
+sleep timing,rs7925560,G,?,0.032110107998232135,1e-13,PMID:30696823
+sleep timing,rs9836621,C,?,0.027900048629346124,2e-13,PMID:30696823
+sleep timing,rs10838687,T,?,0.03449997258616641,2e-13,PMID:30696823
+sleep timing,rs7488974,A,?,0.016,2e-13,PMID:30804565
+sleep timing,rs71523448,G,?,0.049900024237307564,2e-13,PMID:30696823
+sleep timing,rs113851554,G,?,0.054000092701414384,2e-13,PMID:30696823
+sleep timing,rs4859215,T,?,0.0124602,2e-13,PMID:30696823
+sleep timing,rs77556405,A,?,0.0168,2e-13,PMID:30804565
+sleep timing,rs1931814,A,?,0.026399934773843642,3.0000000000000003e-13,PMID:30696823
+sleep timing,rs6769642,A,?,0.016,3.0000000000000003e-13,PMID:30804565
+sleep timing,rs62124718,G,?,0.04470000132226279,3.0000000000000003e-13,PMID:30696823
+sleep timing,rs1131359,T,?,0.039267,3.0000000000000003e-13,PMID:30696823
+sleep timing,rs12799529,T,?,0.018,5e-13,PMID:30804565
+sleep timing,rs11165655,G,?,0.028099971675197757,5e-13,PMID:30696823
+sleep timing,rs662094,A,?,0.02820001543105614,5e-13,PMID:30696823
+sleep timing,rs62263597,A,?,0.028,5e-13,PMID:30804565
+sleep timing,rs2256459,A,?,0.0148723,5e-13,PMID:30696823
+sleep timing,rs4672440,T,?,0.016,5e-13,PMID:30804565
+sleep timing,rs12051,G,?,0.026399934773843642,5e-13,PMID:30696823
+sleep timing,rs11845599,G,?,0.027400066079410163,5e-13,PMID:30696823
+sleep timing,rs1449403,A,?,0.042399980844701625,6.000000000000001e-13,PMID:30696823
+sleep timing,rs1013987,C,?,0.02909995912506262,6.000000000000001e-13,PMID:30696823
+sleep timing,rs4483990,C,?,-0.0172,6.000000000000001e-13,PMID:30804565
+sleep timing,rs72796401,A,?,0.024600022938228303,7e-13,PMID:30696823
+sleep timing,rs7543480,T,?,0.016,7e-13,PMID:30804565
+sleep timing,rs1508608,A,?,0.02800001514842486,8e-13,PMID:30696823
+sleep timing,rs9476310,T,?,0.026300002972831686,8e-13,PMID:30696823
+sleep timing,rs34509802,A,?,0.03959996815008951,1e-12,PMID:30696823
+sleep timing,rs2396719,A,?,0.033100000519366735,1e-12,PMID:30696823
+sleep timing,rs12871550,A,?,0.026799951566639755,1e-12,PMID:30696823
+sleep timing,rs7248205,T,?,0.026700059734028198,1e-12,PMID:30696823
+sleep timing,rs10494041,C,?,0.02,1e-12,PMID:30804565
+sleep timing,rs62553781,C,?,0.06890002717705193,1e-12,PMID:30696823
+sleep timing,rs7297799,T,?,-0.0128,1e-12,PMID:30804565
+sleep timing,rs56382918,T,?,0.018,1e-12,PMID:30804565
+sleep timing,rs6960360,A,?,-0.0122393,1e-12,PMID:30696823
+sleep timing,rs62182135,C,?,0.024199905864491424,1e-12,PMID:30696823
+sleep timing,rs77598468,A,?,-0.042,1e-12,PMID:30804565
+sleep timing,rs35748596,T,?,-0.016,2e-12,PMID:30804565
+sleep timing,rs2593487,G,?,0.028499989469901302,2e-12,PMID:30696823
+sleep timing,rs12701263,T,?,-0.0121911,2e-12,PMID:30696823
+sleep timing,rs56049037,A,?,-0.017,2e-12,PMID:30804565
+sleep timing,rs4375148,T,?,0.015,2e-12,PMID:30804565
+sleep timing,rs1323591,T,?,-0.016,2e-12,PMID:30804565
+sleep timing,rs148266530,T,?,0.0358219,2e-12,PMID:30696823
+sleep timing,rs9611597,A,?,0.03740001823219994,3e-12,PMID:30696823
+sleep timing,rs9597250,A,?,-0.019,3e-12,PMID:30804565
+sleep timing,rs1520524,T,?,0.025,3e-12,PMID:30804565
+sleep timing,rs2321993,A,?,-0.0119341,3e-12,PMID:30696823
+sleep timing,rs10262462,A,?,-0.015,3e-12,PMID:30804565
+sleep timing,rs56357549,T,?,0.0154127,3e-12,PMID:30696823
+sleep timing,rs6958557,T,?,0.026100011982962055,4e-12,PMID:30696823
+sleep timing,rs3168135,A,?,-0.017,4e-12,PMID:30804565
+sleep timing,rs115073088,G,?,0.07550006702558362,4e-12,PMID:30696823
+sleep timing,rs35233100,T,?,-0.0243579,4e-12,PMID:30696823
+sleep timing,rs73182221,A,?,0.0186748,4e-12,PMID:30696823
+sleep timing,rs7701529,T,?,0.029499965559244397,5e-12,PMID:30696823
+sleep timing,rs10818834,T,?,0.03019995588191573,5e-12,PMID:30696823
+sleep timing,rs4550782,T,?,0.02820001543105614,5e-12,PMID:30696823
+sleep timing,rs213462,C,?,0.03630174557103846,5e-12,PMID:30696823
+sleep timing,rs6472936,T,?,0.018,5e-12,PMID:30804565
+sleep timing,rs6778003,T,?,0.016,5e-12,PMID:30804565
+sleep timing,rs7626335,C,?,0.028599993216480595,6e-12,PMID:30696823
+sleep timing,rs34239319,T,?,0.024,6e-12,PMID:30804565
+sleep timing,rs10832648,C,?,0.031399921874148175,7e-12,PMID:30696823
+sleep timing,rs36055559,G,?,0.035999955152980594,7e-12,PMID:30696823
+sleep timing,rs3935182,G,?,0.012,7e-12,PMID:30804565
+sleep timing,rs9898091,T,?,0.038,7e-12,PMID:30804565
+sleep timing,rs762995,A,?,-0.0115978,8e-12,PMID:30696823
+sleep timing,rs4102203,T,?,0.024,8e-12,PMID:30804565
+sleep timing,rs2916142,T,?,0.015,8e-12,PMID:30804565
+sleep timing,rs7006885,A,?,0.030100014982805002,9e-12,PMID:30696823
+sleep timing,rs359237,T,?,-0.015,9e-12,PMID:30804565
+sleep timing,rs4698678,C,?,0.030699995492949113,1e-11,PMID:30696823
+sleep timing,rs59986227,G,?,0.030699995492949113,1e-11,PMID:30696823
+sleep timing,rs7060620,T,?,0.04485328195113768,1e-11,PMID:30696823
+sleep timing,rs17464772,A,?,0.0123,1e-11,PMID:30804565
+sleep timing,rs148137538,G,?,0.0389,1e-11,PMID:30804565
+sleep timing,rs9788226,C,?,0.022,1e-11,PMID:30804565
+sleep timing,rs6433478,C,?,0.02530003782640161,1e-11,PMID:30696823
+sleep timing,rs72841368,T,?,0.030100014982805002,2e-11,PMID:30696823
+sleep timing,rs11988076,A,?,-0.019,2e-11,PMID:30804565
+sleep timing,rs77641763,T,?,-0.0176,2e-11,PMID:30804565
+sleep timing,rs3867239,A,?,0.026199963770433765,2e-11,PMID:30696823
+sleep timing,rs116298301,T,?,-0.0172,2e-11,PMID:30804565
+sleep timing,rs6131805,T,?,0.025699909974025742,2e-11,PMID:30696823
+sleep timing,rs4899502,A,?,-0.016,2e-11,PMID:30804565
+sleep timing,rs1420607,A,?,0.0131,2e-11,PMID:30804565
+sleep timing,rs2971970,T,?,0.017,2e-11,PMID:30804565
+sleep timing,rs12065331,C,?,0.02439988682353512,2e-11,PMID:30696823
+sleep timing,rs1760217,A,?,0.0141847,2e-11,PMID:30696823
+sleep timing,rs58876439,A,?,0.04739996018828387,3e-11,PMID:30696823
+sleep timing,rs55753638,T,?,-0.022,3e-11,PMID:30804565
+sleep timing,rs78580841,T,?,0.042399980844701625,3e-11,PMID:30696823
+sleep timing,rs2011528,C,?,0.032899913536979436,3e-11,PMID:30696823
+sleep timing,rs4008953,A,?,-0.016,3e-11,PMID:30804565
+sleep timing,rs3100052,A,?,0.024600022938228303,3e-11,PMID:30696823
+sleep timing,rs11610973,T,?,-0.024,3e-11,PMID:30804565
+sleep timing,rs17596722,T,?,-0.018,3e-11,PMID:30804565
+sleep timing,rs7617588,T,?,-0.021,3e-11,PMID:30804565
+sleep timing,rs57180764,A,?,0.017,3e-11,PMID:30804565
+sleep timing,rs10988239,C,?,0.021300035033180776,3e-11,PMID:30696823
+sleep timing,rs13065394,G,?,0.027400066079410163,4e-11,PMID:30696823
+sleep timing,rs111261826,C,?,0.02800001514842486,4e-11,PMID:30696823
+sleep timing,rs73050286,T,?,0.029699957327240317,4e-11,PMID:30696823
+sleep timing,rs2580160,A,?,0.02830004917916243,4e-11,PMID:30696823
+sleep timing,rs66507804,C,?,0.03219997147552888,4e-11,PMID:30696823
+sleep timing,rs962961,C,?,0.021900034043190242,4e-11,PMID:30696823
+sleep timing,rs9636202,G,?,0.026000050204132083,4e-11,PMID:30696823
+sleep timing,rs12442008,T,?,0.028499989469901302,4.9999999999999995e-11,PMID:30696823
+sleep timing,rs2881955,T,?,0.027100053840202837,4.9999999999999995e-11,PMID:30696823
+sleep timing,rs7299922,A,?,0.023900005877717075,4.9999999999999995e-11,PMID:30696823
+sleep timing,rs77655131,T,?,-0.022,4.9999999999999995e-11,PMID:30804565
+sleep timing,rs55846845,G,?,0.02100004735744791,4.9999999999999995e-11,PMID:30696823
+sleep timing,rs4254526,T,?,-0.0115233,4.9999999999999995e-11,PMID:30696823
+sleep timing,rs7332608,G,?,-0.0313,4.9999999999999995e-11,PMID:30804565
+sleep timing,rs11039308,A,?,0.014,4.9999999999999995e-11,PMID:30804565
+sleep timing,rs3782860,T,?,0.0250000775133094,6e-11,PMID:30696823
+sleep timing,rs11642015,T,?,0.0114,6e-11,PMID:30804565
+sleep timing,rs1402121,C,?,0.014,6.999999999999999e-11,PMID:30804565
+sleep timing,rs9348050,T,?,0.02209998634486318,6.999999999999999e-11,PMID:30696823
+sleep timing,rs11611435,T,?,0.027799974857678968,6.999999999999999e-11,PMID:30696823
+sleep timing,rs77960,A,?,0.02209998634486318,8e-11,PMID:30696823
+sleep timing,rs4657983,G,?,0.02519999604473595,8e-11,PMID:30696823
+sleep timing,rs2944831,A,?,0.0250000775133094,9e-11,PMID:30696823
+sleep timing,rs148173313,A,?,0.0164,9e-11,PMID:30804565
+sleep timing,rs1737893,C,?,0.02530003782640161,9e-11,PMID:30696823
+sleep timing,rs11714286,A,?,0.014,9e-11,PMID:30804565
+sleep timing,rs4936290,C,?,0.022900080134322796,1e-10,PMID:30696823
+sleep timing,rs301218,G,?,0.02370002257487501,1e-10,PMID:30696823
+sleep timing,rs4236237,C,?,0.024199905864491424,1e-10,PMID:30696823
+sleep timing,rs72829706,A,?,0.05629998994400537,1e-10,PMID:30696823
+sleep timing,rs4436614,A,?,0.0136065,1e-10,PMID:30696823
+sleep timing,rs2760545,T,?,0.0109403,1e-10,PMID:30696823
+sleep timing,rs17455138,T,?,0.030699995492949113,1e-10,PMID:30696823
+sleep timing,rs7298532,T,?,0.026999997310126474,1e-10,PMID:30696823
+sleep timing,rs6504758,A,?,-0.014,1e-10,PMID:30804565
+sleep timing,rs11229264,A,?,-0.0122,1e-10,PMID:30804565
+sleep timing,rs9956387,A,?,-0.014,1e-10,PMID:30804565
+sleep timing,rs112201801,C,?,0.08519363422916433,1e-10,PMID:30696823
+sleep timing,rs482204,A,?,-0.0125335,1e-10,PMID:30696823
+sleep timing,rs6621219,T,?,0.026,1e-10,PMID:30804565
+sleep timing,rs72729847,C,?,0.03029998380929195,1e-10,PMID:30696823
+sleep timing,rs72950188,T,?,0.04470000132226279,2e-10,PMID:30696823
+sleep timing,rs6581138,A,?,0.0127,2e-10,PMID:30804565
+sleep timing,rs9817910,G,?,0.021600030606458532,2e-10,PMID:30696823
+sleep timing,rs2712056,T,?,0.018,2e-10,PMID:30804565
+sleep timing,rs56113850,C,?,0.022900080134322796,2e-10,PMID:30696823
+sleep timing,rs4672458,C,?,0.022399937638034766,2e-10,PMID:30696823
+sleep timing,rs10236197,T,?,0.014,2e-10,PMID:30804565
+sleep timing,rs2190500,C,?,-0.022,2e-10,PMID:30804565
+sleep timing,rs6499821,A,?,0.0180586,2e-10,PMID:30696823
+sleep timing,rs6443810,C,?,0.015,2e-10,PMID:30804565
+sleep timing,rs6727752,A,?,0.025600005662779323,2e-10,PMID:30696823
+sleep timing,rs61963123,T,?,0.017,2e-10,PMID:30804565
+sleep timing,rs4903203,A,?,0.02470002719702949,2e-10,PMID:30696823
+sleep timing,rs295268,C,?,0.030799973417402458,2e-10,PMID:30696823
+sleep timing,rs10175975,T,?,0.018,2e-10,PMID:30804565
+sleep timing,rs17577073,A,?,0.024600022938228303,2e-10,PMID:30696823
+sleep timing,rs12298405,C,?,0.023399972613133604,2e-10,PMID:30696823
+sleep timing,rs13219518,T,?,-0.037,2e-10,PMID:33075057
+sleep timing,rs79402305,A,?,0.0203097,2e-10,PMID:30696823
+sleep timing,rs12518401,G,?,0.023600015923958887,2e-10,PMID:30696823
+sleep timing,rs187028,T,?,0.02219994750485184,2e-10,PMID:30696823
+sleep timing,rs497338,T,?,0.027100053840202837,2e-10,PMID:30696823
+sleep timing,rs555784,T,?,0.024900005717076453,3e-10,PMID:30696823
+sleep timing,rs10861694,T,?,0.014,3e-10,PMID:30804565
+sleep timing,rs6794796,A,?,0.025299940324664195,3e-10,PMID:30696823
+sleep timing,rs465670,T,?,0.024099949195233773,3e-10,PMID:30696823
+sleep timing,rs271043,A,?,0.0107238,3e-10,PMID:30696823
+sleep timing,rs60616179,A,?,0.05090003207006096,3e-10,PMID:30696823
+sleep timing,rs60984271,A,?,-0.02,3e-10,PMID:30804565
+sleep timing,rs7524620,A,?,0.0108808,3e-10,PMID:30696823
+sleep timing,rs1606803,T,?,0.0119,3e-10,PMID:30804565
+sleep timing,rs11588913,G,?,0.023600015923958887,3e-10,PMID:30696823
+sleep timing,rs6968240,A,?,0.021600030606458532,3e-10,PMID:30696823
+sleep timing,rs76322105,C,?,0.528,4e-10,PMID:33075057
+sleep timing,rs35346733,G,?,0.03160001851228629,4e-10,PMID:30696823
+sleep timing,rs10759208,C,?,0.02480002145597913,4e-10,PMID:30696823
+sleep timing,rs3760381,A,?,0.027400066079410163,4e-10,PMID:30696823
+sleep timing,rs57690685,A,?,-0.0517931,4e-10,PMID:30696823
+sleep timing,rs56242353,T,?,0.0164642,4e-10,PMID:30696823
+sleep timing,rs74357745,A,?,0.031199979045694347,4e-10,PMID:30696823
+sleep timing,rs1788784,G,?,0.02730003956451632,4e-10,PMID:30696823
+sleep timing,rs3815983,C,?,0.021600030606458532,4e-10,PMID:30696823
+sleep timing,rs62479736,T,?,0.02429995014270842,4e-10,PMID:30696823
+sleep timing,rs11670534,C,?,0.030500009652288888,5e-10,PMID:30696823
+sleep timing,rs12515274,A,?,-0.0123,5e-10,PMID:30804565
+sleep timing,rs79055896,A,?,0.033,5e-10,PMID:30804565
+sleep timing,rs5016898,C,?,0.024099949195233773,5e-10,PMID:30696823
+sleep timing,rs7203707,C,?,0.01969997496878625,5e-10,PMID:30696823
+sleep timing,rs2433634,C,?,0.026799951566639755,5e-10,PMID:30696823
+sleep timing,rs42210,G,?,0.02909995912506262,5e-10,PMID:30696823
+sleep timing,rs388340,A,?,-0.0106183,5e-10,PMID:30696823
+sleep timing,rs28602385,A,?,0.0107271,6e-10,PMID:30696823
+sleep timing,rs6544906,A,?,0.023299935949222063,6e-10,PMID:30696823
+sleep timing,rs34580810,A,?,-0.0110672,6e-10,PMID:30696823
+sleep timing,rs6007594,G,?,0.024999882451322977,6e-10,PMID:30696823
+sleep timing,rs2901796,A,?,0.024600022938228303,6e-10,PMID:30696823
+sleep timing,rs11852820,C,?,-0.014,6e-10,PMID:30804565
+sleep timing,rs11677484,T,?,0.015,6e-10,PMID:30804565
+sleep timing,rs17786957,C,?,-0.018,6e-10,PMID:30804565
+sleep timing,rs213443,C,?,0.013,6e-10,PMID:30804565
+sleep timing,rs4923541,T,?,0.02470002719702949,6e-10,PMID:30696823
+sleep timing,rs10735836,A,?,-0.015389,7.000000000000001e-10,PMID:30696823
+sleep timing,rs3138490,A,?,0.023499999270712012,7.000000000000001e-10,PMID:30696823
+sleep timing,rs766406,G,?,0.023600015923958887,7.000000000000001e-10,PMID:30696823
+sleep timing,rs4484214,A,?,0.0112208,7.000000000000001e-10,PMID:30696823
+sleep timing,rs4761989,C,?,0.03330004747496222,7.000000000000001e-10,PMID:30696823
+sleep timing,rs12380242,C,?,0.020599956403652187,8e-10,PMID:30696823
+sleep timing,rs9394154,G,?,0.02169994389922226,8e-10,PMID:30696823
+sleep timing,rs12401456,A,?,-0.018,8e-10,PMID:30804565
+sleep timing,rs9521184,T,?,0.013,8e-10,PMID:30804565
+sleep timing,rs11157143,A,?,-0.015,8e-10,PMID:30804565
+sleep timing,rs4634827,G,?,0.0127,9e-10,PMID:30804565
+sleep timing,rs6440833,A,?,0.020999949435551453,9e-10,PMID:30696823
+sleep timing,rs72827839,A,?,0.03,9e-10,PMID:28604731
+sleep timing,rs76048411,T,?,0.0106,9e-10,PMID:30804565
+sleep timing,rs17822102,G,?,0.0111,9e-10,PMID:30804565
+sleep timing,rs7138306,A,?,0.013,9e-10,PMID:30804565
+sleep timing,rs7943634,C,?,0.023499999270712012,9e-10,PMID:30696823
+sleep timing,rs7337911,A,?,0.015,1e-09,PMID:30804565
+sleep timing,rs6443788,A,?,-0.015,1e-09,PMID:30804565
+sleep timing,rs3780204,C,?,-0.0108315,1e-09,PMID:30696823
+sleep timing,rs35888008,A,?,-0.0121717,1e-09,PMID:30696823
+sleep timing,rs58681483,A,?,0.03519994839373056,1e-09,PMID:30696823
+sleep timing,rs56376592,A,?,0.017,1e-09,PMID:30804565
+sleep timing,rs28459838,T,?,0.02659996317192088,1e-09,PMID:30696823
+sleep timing,rs4785296,C,?,0.026399934773843642,1e-09,PMID:30696823
+sleep timing,rs55715427,C,?,-0.022,1e-09,PMID:30804565
+sleep timing,rs486416,G,?,0.02010003404679955,1e-09,PMID:30696823
+sleep timing,rs938836,G,?,0.02119998387190651,1e-09,PMID:30696823
+sleep timing,rs12464387,G,?,0.021399978302488458,1e-09,PMID:30696823
+sleep timing,rs6485751,C,?,-0.016,1e-09,PMID:30804565
+sleep timing,rs925947,T,?,0.016,1e-09,PMID:30804565
+sleep timing,rs11154718,C,?,0.023299935949222063,1e-09,PMID:30696823
+sleep timing,rs9997394,G,?,0.025400069600710336,1e-09,PMID:30696823
+sleep timing,rs1811899,C,?,0.029800035278437758,1e-09,PMID:30696823
+sleep timing,rs72673588,C,?,-0.017,1e-09,PMID:30804565
+sleep timing,rs4671328,T,?,0.0107,1e-09,PMID:30804565
+sleep timing,rs16917522,C,?,0.0136,1e-09,PMID:30804565
+sleep timing,rs11643192,A,?,-0.0107,1e-09,PMID:30804565
+sleep timing,rs12601968,T,?,-0.0112,1e-09,PMID:30804565
+sleep timing,rs8182491,T,?,-0.0174,1e-09,PMID:30804565
+sleep timing,rs1458146,A,?,-0.0114226,1e-09,PMID:30696823
+sleep timing,rs12998046,A,?,0.0105904,1e-09,PMID:30696823
+sleep timing,rs3797051,T,?,0.015,1e-09,PMID:30804565
+sleep timing,rs58356259,T,?,-0.013,2e-09,PMID:30804565
+sleep timing,rs412000,G,?,0.022399937638034766,2e-09,PMID:30696823
+sleep timing,rs2322605,G,?,0.021500009457089134,2e-09,PMID:30696823
+sleep timing,rs2166559,C,?,0.032899913536979436,2e-09,PMID:30696823
+sleep timing,rs10058356,C,?,0.020699969662104214,2e-09,PMID:30696823
+sleep timing,rs6665637,G,?,0.019599959701666485,2e-09,PMID:30696823
+sleep timing,rs13004345,C,?,0.01889996511726806,2e-09,PMID:30696823
+sleep timing,rs7721608,T,?,0.020399997854461477,2e-09,PMID:30696823
+sleep timing,rs117974417,C,?,-0.018,2e-09,PMID:30804565
+sleep timing,rs13172141,A,?,0.02169994389922226,2e-09,PMID:30696823
+sleep timing,rs6833573,C,?,-0.515,2e-09,PMID:33075057
+sleep timing,rs4550384,T,?,0.02370002257487501,2e-09,PMID:30696823
+sleep timing,rs4962716,T,?,-0.0156,2e-09,PMID:30804565
+sleep timing,rs2138759,A,?,0.014,2e-09,PMID:30804565
+sleep timing,rs12600452,A,?,0.02549999388743024,2e-09,PMID:30696823
+sleep timing,rs61875203,T,?,0.02589998098869596,2e-09,PMID:30696823
+sleep timing,rs2844016,T,?,0.02659996317192088,2e-09,PMID:30696823
+sleep timing,rs2514214,A,?,0.026999997310126474,2e-09,PMID:30696823
+sleep timing,rs7449161,T,?,0.013,2e-09,PMID:30804565
+sleep timing,rs487722,T,?,0.02730003956451632,2e-09,PMID:30696823
+sleep timing,rs1278402,A,?,0.028099971675197757,2e-09,PMID:30696823
+sleep timing,rs3857599,A,?,0.03219997147552888,2e-09,PMID:30696823
+sleep timing,rs4557564,A,?,0.025,2e-09,PMID:30804565
+sleep timing,rs11969918,A,?,-0.013,2e-09,PMID:30804565
+sleep timing,rs335433,T,?,-0.013,2e-09,PMID:30804565
+sleep timing,rs12477345,T,?,-0.013,2e-09,PMID:30804565
+sleep timing,rs13203140,C,?,0.02519999604473595,2e-09,PMID:30696823
+sleep timing,rs9664044,C,?,0.026799951566639755,2e-09,PMID:30696823
+sleep timing,rs5987510,A,?,0.014,2e-09,PMID:30804565
+sleep timing,rs2396004,A,?,0.021399978302488458,3.0000000000000004e-09,PMID:30696823
+sleep timing,rs17712705,G,?,0.02470002719702949,3.0000000000000004e-09,PMID:30696823
+sleep timing,rs10797119,T,?,-0.013,3.0000000000000004e-09,PMID:30804565
+sleep timing,rs10173945,T,?,0.013,3.0000000000000004e-09,PMID:30804565
+sleep timing,rs6047481,A,?,0.025299940324664195,3.0000000000000004e-09,PMID:30696823
+sleep timing,rs10402849,T,?,0.02589998098869596,3.0000000000000004e-09,PMID:30696823
+sleep timing,rs12249410,G,?,0.03369992468365882,3.0000000000000004e-09,PMID:30696823
+sleep timing,rs2742986,T,?,-0.0103924,3.0000000000000004e-09,PMID:30696823
+sleep timing,rs9523817,A,?,-0.0112048,3.0000000000000004e-09,PMID:30696823
+sleep timing,rs3747463,C,?,0.0315669786795674,3.0000000000000004e-09,PMID:30696823
+sleep timing,rs9465253,T,?,0.023000059078234575,3.0000000000000004e-09,PMID:30696823
+sleep timing,rs34344642,T,?,-0.024,3.0000000000000004e-09,PMID:30804565
+sleep timing,rs17643207,A,?,0.0184417,3.0000000000000004e-09,PMID:30696823
+sleep timing,rs1047998,T,?,0.015,3.0000000000000004e-09,PMID:30804565
+sleep timing,rs78146603,T,?,0.033,3.0000000000000004e-09,PMID:30804565
+sleep timing,rs2850979,C,?,0.023399972613133604,3.0000000000000004e-09,PMID:30696823
+sleep timing,rs1109088,A,?,0.013,3.0000000000000004e-09,PMID:30804565
+sleep timing,rs12631477,T,?,0.02770008560627751,3.0000000000000004e-09,PMID:30696823
+sleep timing,rs80097534,G,?,0.03570000349128469,3.0000000000000004e-09,PMID:30696823
+sleep timing,rs1593205,A,?,0.0129873,4e-09,PMID:30696823
+sleep timing,rs495593,A,?,0.022599985548514136,4e-09,PMID:30696823
+sleep timing,rs4804951,A,?,0.023399972613133604,4e-09,PMID:30696823
+sleep timing,rs73405966,T,?,0.019,4e-09,PMID:30804565
+sleep timing,rs2944822,T,?,0.0101,4e-09,PMID:30804565
+sleep timing,rs11678584,T,?,0.027799974857678968,4e-09,PMID:30696823
+sleep timing,rs7700110,A,?,0.02420000347354312,4e-09,PMID:30696823
+sleep timing,rs10193431,T,?,0.013,4e-09,PMID:30804565
+sleep timing,rs286808,T,?,0.013,4e-09,PMID:30804565
+sleep timing,rs57236847,C,?,0.026900028113599404,4e-09,PMID:30696823
+sleep timing,rs12150229,G,?,0.0122,4e-09,PMID:30804565
+sleep timing,rs28365587,A,?,-0.013,4e-09,PMID:30804565
+sleep timing,rs487952,A,?,0.013,4e-09,PMID:30804565
+sleep timing,rs1750785,A,?,0.014,4e-09,PMID:30804565
+sleep timing,rs4666682,G,?,0.025400069600710336,4e-09,PMID:30696823
+sleep timing,rs9950528,G,?,0.023499999270712012,4e-09,PMID:30696823
+sleep timing,rs7196720,T,?,0.013,4e-09,PMID:30804565
+sleep timing,rs2298117,C,?,0.022499966595670252,4e-09,PMID:30696823
+sleep timing,rs11200159,C,?,0.023399972613133604,4e-09,PMID:30696823
+sleep timing,rs10491171,C,?,0.019,4e-09,PMID:30804565
+sleep timing,rs2173244,T,?,-0.0104665,4e-09,PMID:30696823
+sleep timing,rs1163628,C,?,0.02869998696331078,4e-09,PMID:30696823
+sleep timing,rs11641239,T,?,0.022900080134322796,5e-09,PMID:30696823
+sleep timing,rs9571526,G,?,0.02720000304331768,5e-09,PMID:30696823
+sleep timing,rs2701524,T,?,0.013,5e-09,PMID:30804565
+sleep timing,rs2699869,A,?,0.013,5e-09,PMID:30804565
+sleep timing,rs77248969,G,?,0.03330004747496222,5e-09,PMID:30696823
+sleep timing,rs7975791,T,?,0.05129996436530627,5e-09,PMID:30696823
+sleep timing,rs1800828,C,?,0.014,5e-09,PMID:30804565
+sleep timing,rs10830107,A,?,0.02830004917916243,5e-09,PMID:30696823
+sleep timing,rs11208844,G,?,0.028999908225298195,5e-09,PMID:30696823
+sleep timing,rs12378543,C,?,0.023299935949222063,5e-09,PMID:30696823
+sleep timing,rs1559253,A,?,0.02169994389922226,5e-09,PMID:30696823
+sleep timing,rs12828063,T,?,-0.014,5e-09,PMID:30804565
+sleep timing,rs13414393,C,?,0.021900034043190242,6.000000000000001e-09,PMID:30696823
+sleep timing,rs61990287,A,?,0.02480002145597913,6.000000000000001e-09,PMID:30696823
+sleep timing,rs78095690,T,?,-0.013,6.000000000000001e-09,PMID:30804565
+sleep timing,rs13059636,A,?,-0.00987093,6.000000000000001e-09,PMID:30696823
+sleep timing,rs2978382,T,?,0.023199986983686367,6.000000000000001e-09,PMID:30696823
+sleep timing,rs72828815,T,?,0.016,6.000000000000001e-09,PMID:30804565
+sleep timing,rs7649164,T,?,0.021100020611503536,6.000000000000001e-09,PMID:30696823
+sleep timing,rs196973,A,?,-0.015,6.000000000000001e-09,PMID:30804565
+sleep timing,rs2362775,C,?,0.021800042897508608,6.000000000000001e-09,PMID:30696823
+sleep timing,rs3743794,G,?,0.021500009457089134,6.000000000000001e-09,PMID:30696823
+sleep timing,rs8094095,A,?,0.018,6.000000000000001e-09,PMID:30804565
+sleep timing,rs3843751,T,?,0.013,6.000000000000001e-09,PMID:30804565
+sleep timing,rs11681299,T,?,0.02370002257487501,6.000000000000001e-09,PMID:30696823
+sleep timing,rs711098,A,?,0.02169994389922226,6.000000000000001e-09,PMID:30696823
+sleep timing,rs6935086,T,?,0.02,6.000000000000001e-09,PMID:30804565
+sleep timing,rs17416934,T,?,0.013,6.000000000000001e-09,PMID:30804565
+sleep timing,rs2304467,G,?,0.02370002257487501,7.000000000000001e-09,PMID:30696823
+sleep timing,rs72966564,C,?,0.023399972613133604,7.000000000000001e-09,PMID:30696823
+sleep timing,rs11788633,C,?,0.01969997496878625,7.000000000000001e-09,PMID:30696823
+sleep timing,rs9795439,A,?,0.018,7.000000000000001e-09,PMID:30804565
+sleep timing,rs2878172,G,?,0.021300035033180776,7.000000000000001e-09,PMID:30696823
+sleep timing,rs72742394,T,?,0.021,7.000000000000001e-09,PMID:30804565
+sleep timing,rs695459,T,?,-0.013,7.000000000000001e-09,PMID:30804565
+sleep timing,rs2050185,A,?,0.02169994389922226,7.000000000000001e-09,PMID:30696823
+sleep timing,rs7143933,T,?,0.024600022938228303,7.000000000000001e-09,PMID:30696823
+sleep timing,rs10190053,A,?,-0.013,7.000000000000001e-09,PMID:30804565
+sleep timing,rs6702412,T,?,0.00984452,7.000000000000001e-09,PMID:30696823
+sleep timing,rs35461065,T,?,-0.012,8e-09,PMID:30804565
+sleep timing,rs76518095,T,?,0.03980006452762865,8e-09,PMID:30696823
+sleep timing,rs12442674,A,?,0.022900080134322796,8e-09,PMID:30696823
+sleep timing,rs17302081,T,?,0.02199991736761521,8e-09,PMID:30696823
+sleep timing,rs4121878,C,?,0.021900034043190242,8e-09,PMID:30696823
+sleep timing,rs11102807,G,?,0.021900034043190242,8e-09,PMID:30696823
+sleep timing,rs1871729,G,?,0.023199986983686367,8e-09,PMID:30696823
+sleep timing,rs11520042,C,?,0.0123,8e-09,PMID:30804565
+sleep timing,rs7522677,T,?,0.015,8e-09,PMID:30804565
+sleep timing,rs9611302,A,?,-0.019,8e-09,PMID:30804565
+sleep timing,rs1936637,T,?,0.013,9.000000000000001e-09,PMID:30804565
+sleep timing,rs10873936,A,?,-0.013,9.000000000000001e-09,PMID:30804565
+sleep timing,rs10109566,G,?,0.02219994750485184,9.000000000000001e-09,PMID:30696823
+sleep timing,rs3807651,A,?,0.024600022938228303,9.000000000000001e-09,PMID:30696823
+sleep timing,rs10448340,T,?,-0.013,9.000000000000001e-09,PMID:30804565
+sleep timing,rs4850712,T,?,0.013,9.000000000000001e-09,PMID:30804565
+sleep timing,rs7949336,A,?,-0.0111271,9.000000000000001e-09,PMID:30696823
+sleep timing,rs8072058,T,?,0.028099971675197757,9.000000000000001e-09,PMID:30696823
+sleep timing,rs4319473,A,?,0.017,9.000000000000001e-09,PMID:30804565
+sleep timing,rs4790352,G,?,-0.0181,9.000000000000001e-09,PMID:30804565
+sleep timing,rs406952,C,?,0.0101,1e-08,PMID:30804565
+sleep timing,rs77576509,C,?,-0.496,1e-08,PMID:33075057
+sleep timing,rs77677460,G,?,0.471,1e-08,PMID:33075057
+sleep timing,rs9382484,G,?,-0.028,1e-08,PMID:28604731
+sleep timing,rs909757,T,?,0.01969997496878625,1e-08,PMID:30696823
+sleep timing,rs671255,A,?,-0.014,1e-08,PMID:30804565
+sleep timing,rs1221502,A,?,0.01969997496878625,1e-08,PMID:30696823
+sleep timing,rs34967119,A,?,0.019999960765826375,1e-08,PMID:30696823
+sleep timing,rs3808964,T,?,0.019999960765826375,1e-08,PMID:30696823
+sleep timing,rs6429233,A,?,0.02019999931385283,1e-08,PMID:30696823
+sleep timing,rs77531286,T,?,-0.017,1e-08,PMID:30804565
+sleep timing,rs6718511,A,?,0.020900064107741662,1e-08,PMID:30696823
+sleep timing,rs4652514,C,?,-0.0107,1e-08,PMID:30804565
+sleep timing,rs1919346,A,?,0.012,1e-08,PMID:30804565
+sleep timing,rs6573308,T,?,0.02480002145597913,1e-08,PMID:30696823
+sleep timing,rs12206814,C,?,0.025400069600710336,1e-08,PMID:30696823
+sleep timing,rs12432176,A,?,0.013,1e-08,PMID:30804565
+sleep timing,rs9991917,A,?,0.045270357865046705,1e-08,PMID:30696823
+sleep timing,rs34329963,C,?,0.03179997824974193,1e-08,PMID:30696823
+sleep timing,rs17655548,A,?,-0.0118261,1e-08,PMID:30696823
+sleep timing,rs12959908,T,?,-0.012,1e-08,PMID:30804565
+sleep timing,rs2378824,T,?,0.00976017,1e-08,PMID:30696823
+sleep timing,rs11676272,A,?,0.00967895,1e-08,PMID:30696823
+sleep timing,rs4884166,A,?,-0.0123,1e-08,PMID:30804565
+sleep timing,rs62378355,A,?,-0.0100352,1e-08,PMID:30696823
+sleep timing,rs225289,T,?,0.016,1e-08,PMID:30804565
+sleep timing,rs58574366,A,?,-0.0221134,1e-08,PMID:30696823
+sleep timing,rs4834311,A,?,-0.00978561,1e-08,PMID:30696823
+sleep timing,rs17140201,G,?,0.028499989469901302,1e-08,PMID:30696823
+sleep timing,rs74643199,T,?,-0.0137,1e-08,PMID:30804565
+sleep timing,rs4775086,G,?,0.026700059734028198,1e-08,PMID:30696823
+sleep timing,rs62465218,C,?,0.027400066079410163,1e-08,PMID:30696823
+sleep timing,rs62135536,T,?,0.035,1e-08,PMID:30804565
+sleep timing,rs9399613,T,?,-0.0109,1e-08,PMID:30804565
+sleep timing,rs3796618,T,?,0.022900080134322796,1e-08,PMID:30696823
+sleep timing,rs6560218,C,?,0.022399937638034766,1e-08,PMID:30696823
+sleep timing,rs60650667,C,?,0.512,1e-08,PMID:33075057
+sleep timing,rs11605681,A,?,0.027,1e-08,PMID:30804565
+sleep timing,rs12445235,G,?,0.021100118523601538,1e-08,PMID:30696823
+sleep timing,rs1474754,G,?,0.021399978302488458,2e-08,PMID:30696823
+sleep timing,rs9683585,C,?,-0.012,2e-08,PMID:30804565
+sleep timing,rs56040212,A,?,-0.014,2e-08,PMID:30804565
+sleep timing,rs28634184,T,?,-0.014,2e-08,PMID:30804565
+sleep timing,rs7579662,A,?,-0.012,2e-08,PMID:30804565
+sleep timing,rs40465,T,?,-0.013,2e-08,PMID:30804565
+sleep timing,rs17049270,T,?,-0.02,2e-08,PMID:30804565
+sleep timing,rs12025393,A,?,-0.014,2e-08,PMID:30804565
+sleep timing,rs9295795,T,?,-0.026,2e-08,PMID:30804565
+sleep timing,rs12746073,T,?,0.012,2e-08,PMID:30804565
+sleep timing,rs734597,A,?,0.016,2e-08,PMID:30804565
+sleep timing,rs956796,A,?,-0.019,2e-08,PMID:30804565
+sleep timing,rs144870624,T,?,-0.039,2e-08,PMID:30804565
+sleep timing,rs12139650,T,?,0.015,2e-08,PMID:30804565
+sleep timing,rs74802342,A,?,-0.019,2e-08,PMID:30804565
+sleep timing,rs9375352,A,?,0.014,2e-08,PMID:30804565
+sleep timing,rs11697690,C,?,0.0097,2e-08,PMID:30804565
+sleep timing,rs4395148,T,?,-0.0104,2e-08,PMID:30804565
+sleep timing,rs1949072,A,?,0.0097,2e-08,PMID:30804565
+sleep timing,rs2193749,T,?,-0.0097,2e-08,PMID:30804565
+sleep timing,rs3735478,T,?,-0.0107,2e-08,PMID:30804565
+sleep timing,rs1459192,T,?,-0.0102,2e-08,PMID:30804565
+sleep timing,rs79751662,C,?,-0.0156,2e-08,PMID:30804565
+sleep timing,rs9995419,A,?,0.0114,2e-08,PMID:30804565
+sleep timing,rs13116306,T,?,-0.0099,2e-08,PMID:30804565
+sleep timing,rs13393656,A,?,0.0113,2e-08,PMID:30804565
+sleep timing,rs1996866,A,?,-0.016,2e-08,PMID:30804565
+sleep timing,rs77576965,T,?,0.0109,2e-08,PMID:30804565
+sleep timing,rs73026775,G,?,0.033500054419777166,2e-08,PMID:30696823
+sleep timing,rs10973160,T,?,-0.013,2e-08,PMID:30804565
+sleep timing,rs6690292,C,?,0.02470002719702949,2e-08,PMID:30696823
+sleep timing,rs11597421,G,?,0.02380001922546121,2e-08,PMID:30696823
+sleep timing,rs2648721,G,?,0.02380001922546121,2e-08,PMID:30696823
+sleep timing,rs12771973,G,?,0.022299996468291606,2e-08,PMID:30696823
+sleep timing,rs45597035,G,?,0.02219994750485184,2e-08,PMID:30696823
+sleep timing,rs7428484,A,?,0.013,2e-08,PMID:30804565
+sleep timing,rs4690085,G,?,0.019300050044995447,2e-08,PMID:30696823
+sleep timing,rs577924,T,?,0.012,2e-08,PMID:30804565
+sleep timing,rs4822107,A,?,0.012,2e-08,PMID:30804565
+sleep timing,rs4324483,T,?,-0.00950261,2e-08,PMID:30696823
+sleep timing,rs17396357,T,?,0.021100020611503536,2e-08,PMID:30696823
+sleep timing,rs710284,T,?,0.02199991736761521,2e-08,PMID:30696823
+sleep timing,rs481214,A,?,0.023199986983686367,2e-08,PMID:30696823
+sleep timing,rs118047999,C,?,0.023600015923958887,2e-08,PMID:30696823
+sleep timing,rs10762434,C,?,0.024900005717076453,2e-08,PMID:30696823
+sleep timing,rs7735794,A,?,0.03439997744091981,2e-08,PMID:30696823
+sleep timing,rs1007204,A,?,-0.0102898,2e-08,PMID:30696823
+sleep timing,rs75457814,A,?,-0.0119233,2e-08,PMID:30696823
+sleep timing,rs612720,A,?,0.00946707,2e-08,PMID:30696823
+sleep timing,rs72790386,T,?,0.06039993775333174,2e-08,PMID:30696823
+sleep timing,rs6537747,T,?,-0.0107681,2e-08,PMID:30696823
+sleep timing,rs72834074,A,?,0.0148128,2e-08,PMID:30696823
+sleep timing,rs972557,T,?,0.00947014,2e-08,PMID:30696823
+sleep timing,rs7652260,C,?,0.017,2e-08,PMID:30804565
+sleep timing,rs1163238,G,?,0.02370002257487501,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs9496623,G,?,0.023499999270712012,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs3923809,G,?,0.02200011301565936,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs1025601,C,?,0.021800042897508608,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs6838677,C,?,0.021300035033180776,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs1799464,G,?,0.019999960765826375,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs6468316,C,?,0.01969997496878625,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs4365329,T,?,0.019399997231965015,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs1502249,A,?,0.017300086787455433,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs4860734,A,?,0.01949993443049271,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs747003,T,?,0.019600057760748805,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs2506089,T,?,0.01980007827332317,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs6988733,T,?,0.022900080134322796,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs3955311,T,?,0.026000050204132083,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs72773411,A,?,0.02929993378654068,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs12436039,T,?,0.03320002899951253,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs76064513,T,?,0.0337999898517873,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs4909296,T,?,-0.00935643,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs12938235,T,?,0.00944011,3.0000000000000004e-08,PMID:30696823
+sleep timing,rs6691053,T,?,0.0389,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs553108,A,?,0.0097,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs72663537,G,?,-0.0143,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs6575012,A,?,-0.0096,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs7222039,T,?,0.0095,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs3746601,C,?,0.01,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs74555583,A,?,-0.017,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs16839841,T,?,0.022,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs28362672,A,?,-0.014,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs75863239,T,?,-0.023,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs67000219,T,?,-0.019,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs139757732,T,?,-0.029,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs34578339,A,?,-0.016,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs17748165,A,?,0.014,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs605765,T,?,-0.012,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs1110698,A,?,-0.022,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs9915731,A,?,-0.013,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs66791238,T,?,-0.015,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs28580373,A,?,0.014,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs2294203,A,?,0.013,3.0000000000000004e-08,PMID:30804565
+sleep timing,rs28361713,A,?,-0.508,3.0000000000000004e-08,PMID:33075057
+sleep timing,rs569778919,C,?,0.027,4e-08,PMID:28604731
+sleep timing,rs66617308,T,?,0.018399977375887465,4e-08,PMID:30696823
+sleep timing,rs12481462,T,?,0.012,4e-08,PMID:30804565
+sleep timing,rs9958145,A,?,-0.015,4e-08,PMID:30804565
+sleep timing,rs989885,A,?,-0.024,4e-08,PMID:30804565
+sleep timing,rs4237555,T,?,0.012,4e-08,PMID:30804565
+sleep timing,rs1110275,T,?,0.02,4e-08,PMID:30804565
+sleep timing,rs16873715,A,?,-0.015,4e-08,PMID:30804565
+sleep timing,rs542867945,A,?,0.49,4e-08,PMID:30804565
+sleep timing,rs6799356,A,?,0.014,4e-08,PMID:30804565
+sleep timing,rs9437742,C,?,-0.012,4e-08,PMID:30804565
+sleep timing,rs10470887,G,?,-0.0095,4e-08,PMID:30804565
+sleep timing,rs4535583,T,?,0.02119998387190651,4e-08,PMID:30696823
+sleep timing,rs1344490,T,?,-0.00951045,4e-08,PMID:30696823
+sleep timing,rs7602499,T,?,0.022299996468291606,4e-08,PMID:30696823
+sleep timing,rs1630848,A,?,0.00929779,4e-08,PMID:30696823
+sleep timing,rs74162666,A,?,0.499,4e-08,PMID:33075057
+sleep timing,rs34054660,A,?,0.024900005717076453,4e-08,PMID:30696823
+sleep timing,rs1398346,T,?,0.02589998098869596,4e-08,PMID:30696823
+sleep timing,rs6725031,T,?,-0.00976359,4e-08,PMID:30696823
+sleep timing,rs111867612,C,?,0.03200009171261193,4e-08,PMID:30696823
+sleep timing,rs4027217,C,?,0.025799999211412267,4e-08,PMID:30696823
+sleep timing,rs6816922,C,?,0.019999960765826375,4e-08,PMID:30696823
+sleep timing,rs9558942,C,?,0.019200092867586952,4e-08,PMID:30696823
+sleep timing,rs113161209,A,?,0.0442000265401518,4e-08,PMID:30696823
+sleep timing,rs3760185,T,?,-0.0111,5e-08,PMID:30804565
+sleep timing,rs117554039,A,?,0.021,5e-08,PMID:30804565
+sleep timing,rs12950382,A,?,0.023399972613133604,5e-08,PMID:30696823
+sleep timing,rs1174510,A,?,0.012,5e-08,PMID:30804565
+sleep timing,rs2072413,C,?,0.020799972918904883,5e-08,PMID:30696823
+sleep timing,rs10180284,T,?,0.014,5e-08,PMID:30804565
+sleep timing,rs3847634,T,?,0.0290297,5e-08,PMID:36519390
+sleep timing,rs7910164,A,?,0.012,5e-08,PMID:30804565
+sleep timing,rs4565536,A,?,-0.012,5e-08,PMID:30804565
+sleep timing,rs10758971,T,?,0.012,5e-08,PMID:30804565
+sleep timing,rs7900191,C,?,0.018700058906668385,5e-08,PMID:30696823
+sleep timing,rs301806,C,?,-0.0095,5e-08,PMID:30804565
+sleep timing,rs6978514,T,?,-0.013,5e-08,PMID:30804565
+sleep timing,rs7225002,G,?,0.017900034199516315,5e-08,PMID:30696823
+sleep timing,rs4878734,A,?,0.021800042897508608,5e-08,PMID:30696823
+sleep timing,rs17007397,C,?,0.02309993031087827,5e-08,PMID:30696823
+sleep timing,rs72831198,T,?,-0.016,5e-08,PMID:30804565
+sleep timing,rs17682747,A,?,0.014,5e-08,PMID:30804565
+sleep duration,rs113851554,G,?,9.051,1e-116,PMID:41922918
+sleep duration,rs7556815,A,?,2.352,2e-54,PMID:30846698
+sleep duration,rs6737318,G,?,0.0408,5e-53,PMID:37384397
+sleep duration,rs62158206,C,?,0.04093,3.0000000000000004e-43,PMID:30804565
+daily step count,rs3751812,T,?,0.0803,6.0000000000000006e-108,PMID:28448500
+daily step count,rs9930333,G,?,0.0835,1e-103,PMID:28448500
+daily step count,rs8050136,A,?,0.0844,2e-58,PMID:28448500
+daily step count,rs2867125,C,?,0.0702,1e-49,PMID:28448500
+daily step count,rs12969709,A,?,0.057,1e-45,PMID:28448500
+daily step count,rs113851554,T,?,0.142,8e-39,PMID:35043453
+daily step count,rs543874,G,?,0.054,2e-34,PMID:28448500
+daily step count,rs2820436,C,?,0.0568,5.999999999999999e-29,PMID:28448500
+daily step count,rs10195252,T,?,0.056,7e-27,PMID:28448500
+daily step count,rs7766106,T,?,0.0424,1e-26,PMID:28448500
+daily step count,rs571312,A,?,0.0646,1e-25,PMID:28448500
+daily step count,rs633715,C,?,0.0616,5e-24,PMID:28448500
+daily step count,rs7103411,T,?,0.0419,2e-22,PMID:28448500
+daily step count,rs7615206,T,?,-0.035,2e-22,PMID:36071172
+daily step count,rs4854344,T,?,0.0678,2e-22,PMID:28448500
+daily step count,rs2371767,G,?,0.0558,3e-22,PMID:28448500
+daily step count,rs11275375,T,?,-0.042,3e-22,PMID:36071172
+daily step count,rs10923724,T,?,0.0361,6e-22,PMID:28448500
+daily step count,rs10938397,G,?,0.0347,2e-21,PMID:28448500
+daily step count,rs998584,A,?,0.0503,2.9999999999999995e-21,PMID:28448500
+daily step count,rs9482120,A,?,-0.054,2.9999999999999995e-21,PMID:36071172
+daily step count,rs1358980,T,?,0.0531,4e-21,PMID:28448500
+daily step count,rs7133378,G,?,0.0485,8e-21,PMID:28448500
+daily step count,rs62253088,T,?,0.04879016416943205,1e-19,PMID:29899525
+daily step count,rs1691471,T,?,0.038,2e-19,PMID:36071172
+daily step count,rs10842707,T,?,0.052,4e-19,PMID:28448500
+daily step count,rs1563352,T,?,0.0437,6e-19,PMID:28448500
+daily step count,rs718314,G,?,0.0398,3.0000000000000002e-18,PMID:28448500
+daily step count,rs4765219,C,?,0.0456,5e-18,PMID:28448500
+daily step count,rs10842708,G,?,0.0361,6.0000000000000004e-18,PMID:28448500
+daily step count,rs6752378,A,?,0.0331,7e-18,PMID:28448500
+daily step count,rs2008514,A,?,0.0307,2e-17,PMID:28448500
+daily step count,rs1872992,G,?,0.0489,3e-17,PMID:28448500
+daily step count,rs6809651,G,?,0.0478,3e-17,PMID:28448500
+daily step count,rs7647305,C,?,0.0366,3e-17,PMID:28448500
+daily step count,rs4504165,T,?,0.0361,7e-17,PMID:28448500
+daily step count,rs987237,G,?,0.0378,2e-16,PMID:28448500
+daily step count,rs262890,A,?,-0.034,2e-16,PMID:36071172
+daily step count,rs11209951,T,?,0.032,3e-16,PMID:28448500
+daily step count,rs1294409,T,?,0.0307,4e-16,PMID:28448500
+daily step count,rs3791033,C,?,-0.033,4e-16,PMID:36071172
+daily step count,rs2001129,T,?,0.032,5e-16,PMID:28448500
+daily step count,rs7138803,A,?,0.0298,5e-16,PMID:28448500
+daily step count,rs1894633,G,?,0.032,5e-16,PMID:28448500
+daily step count,rs7613360,C,?,-0.032,6.999999999999999e-16,PMID:36071172
+daily step count,rs2030323,C,?,0.0443,9e-16,PMID:28448500
+daily step count,rs10804591,A,?,0.0499,1e-15,PMID:28448500
+daily step count,rs17024393,C,?,0.0835,2e-15,PMID:28448500
+daily step count,rs12325113,C,?,0.0301,2e-15,PMID:28448500
+daily step count,rs1055144,T,?,0.0371,3.0000000000000002e-15,PMID:28448500
+daily step count,rs6857,T,?,-0.037,6.0000000000000005e-15,PMID:36071172
+daily step count,rs10189857,A,?,-0.027,8e-15,PMID:36071172
+daily step count,rs2365389,C,?,0.0283,2e-14,PMID:28448500
+daily step count,rs2645294,T,?,0.0389,2e-14,PMID:28448500
+daily step count,rs2294239,A,?,0.031,4e-14,PMID:28448500
+daily step count,rs4303732,C,?,-0.027,5e-14,PMID:36071172
+daily step count,rs12617870,G,?,-0.026,7e-14,PMID:36071172
+daily step count,rs1160545,T,?,-0.029,1e-13,PMID:36071172
+daily step count,rs12641981,T,?,0.0397,1e-13,PMID:28448500
+daily step count,rs1443512,A,?,0.0349,1e-13,PMID:28448500
+daily step count,rs912057,G,?,0.03,1e-13,PMID:28448500
+daily step count,rs3786897,G,?,0.0278,2e-13,PMID:28448500
+daily step count,rs3759344,G,?,-0.045,4e-13,PMID:36071172
+daily step count,rs7969719,C,?,-0.027,4e-13,PMID:36071172
+daily step count,rs7550173,T,?,0.027,4e-13,PMID:28448500
+daily step count,rs10968577,T,?,0.03,5e-13,PMID:28448500
+daily step count,rs429358,T,?,-0.022,6.000000000000001e-13,PMID:29899525
+daily step count,rs2229383,T,?,-0.029,6.000000000000001e-13,PMID:36071172
+daily step count,rs8025790,G,?,0.03,7e-13,PMID:28448500
+daily step count,rs2241423,G,?,0.0332,8e-13,PMID:28448500
+daily step count,rs2532402,G,?,0.04,2e-12,PMID:35043453
+daily step count,rs7141420,T,?,0.0248,2e-12,PMID:28448500
+daily step count,rs13424740,T,?,0.0282,2e-12,PMID:28448500
+daily step count,rs9369062,C,?,-0.037,2e-12,PMID:35043453
+daily step count,rs7004766,T,?,0.0439,3e-12,PMID:28448500
+daily step count,rs7258031,T,?,0.0298,3e-12,PMID:28448500
+daily step count,rs2696625,A,?,-0.037,3e-12,PMID:30531941
+daily step count,rs4483592,C,?,-0.036,4e-12,PMID:36071172
+daily step count,rs55657917,T,?,-0.3,5e-12,PMID:29899525
+daily step count,rs3817334,T,?,0.0258,5e-12,PMID:28448500
+daily step count,rs7124681,A,?,0.0262,5e-12,PMID:28448500
+daily step count,rs10919388,C,?,0.0395,5e-12,PMID:28448500
+daily step count,rs13130484,T,?,0.0393,6e-12,PMID:28448500
+daily step count,rs67777640,T,?,-0.029,8e-12,PMID:36071172
+daily step count,rs1947066,G,?,-0.03,9e-12,PMID:36071172
+daily step count,rs3838037,T,?,-0.042,9e-12,PMID:36071172
+daily step count,rs7804463,T,?,0.015,1e-11,PMID:29899525
+daily step count,rs1999065,C,?,-0.025,1e-11,PMID:36071172
+daily step count,rs62055696,A,?,-0.309,1e-11,PMID:34753499
+daily step count,rs2531995,T,?,0.0311,1e-11,PMID:28448500
+daily step count,rs144839021,C,?,-0.296,2e-11,PMID:36071172
+daily step count,rs1625595,C,?,0.021,2e-11,PMID:36071172
+daily step count,rs2764261,A,?,0.03922071315328133,2e-11,PMID:29899525
+daily step count,rs12062845,C,?,-0.028,2e-11,PMID:36071172
+daily step count,rs13191362,A,?,0.0371,2e-11,PMID:28448500
+daily step count,rs17451107,T,?,0.0281,2e-11,PMID:28448500
+daily step count,rs166840,G,?,0.02955880224154443,3e-11,PMID:29899525
+daily step count,rs3936510,T,?,0.0439,3e-11,PMID:28448500
+daily step count,rs197439,A,?,-0.026,3e-11,PMID:36071172
+daily step count,rs2138543,A,?,0.03,4e-11,PMID:35043453
+daily step count,rs12678836,C,?,-0.023,4.9999999999999995e-11,PMID:36071172
+daily step count,rs7946119,C,?,0.04,4.9999999999999995e-11,PMID:36071172
+daily step count,rs4923460,G,?,0.0411,4.9999999999999995e-11,PMID:28448500
+daily step count,rs4141278,C,?,0.0412,4.9999999999999995e-11,PMID:28448500
+daily step count,rs169504,C,?,0.018,4.9999999999999995e-11,PMID:29899525
+daily step count,rs12406019,G,?,0.0309,6e-11,PMID:28448500
+daily step count,rs68049022,C,?,-0.031,6e-11,PMID:36071172
+daily step count,rs12446632,G,?,0.0358,6e-11,PMID:28448500
+daily step count,rs10510554,C,?,0.0233,6e-11,PMID:28448500
+daily step count,rs148544378,T,?,-0.088,6.999999999999999e-11,PMID:36071172
+daily step count,rs62398709,A,?,0.24,6.999999999999999e-11,PMID:29899525
+daily step count,rs2006810,C,?,-0.031,8e-11,PMID:35043453
+daily step count,rs2035935,G,?,0.0429,8e-11,PMID:28448500
+daily step count,rs4929923,C,?,0.0249,9e-11,PMID:28448500
+daily step count,rs7067170,G,?,-0.026,9e-11,PMID:36071172
+daily step count,rs1860337,T,?,-0.025,9e-11,PMID:36071172
+daily step count,rs13243553,G,?,0.03922071315328133,9e-11,PMID:29899525
+daily step count,rs11672660,C,?,0.0305,1e-10,PMID:28448500
+daily step count,rs12962050,A,?,-0.023,1e-10,PMID:36071172
+daily step count,rs200307517,C,?,-0.028,1e-10,PMID:36071172
+daily step count,rs56151256,C,?,-0.029,1e-10,PMID:36071172
+daily step count,rs4738141,G,?,0.028,1e-10,PMID:28448500
+daily step count,rs4889530,A,?,-0.025,1e-10,PMID:36071172
+daily step count,rs199551309,A,?,-0.038,1e-10,PMID:36071172
+daily step count,rs1268539,A,?,0.03,1e-10,PMID:35043453
+daily step count,rs9469913,T,?,0.0428,2e-10,PMID:28448500
+daily step count,rs58541850,G,?,-0.052,2e-10,PMID:36071172
+daily step count,rs73581580,G,?,-0.037,2e-10,PMID:36071172
+daily step count,rs7550711,T,?,0.0856,2e-10,PMID:28448500
+daily step count,rs4130548,C,?,0.0308,2e-10,PMID:28448500
+daily step count,rs13107325,T,?,0.0505,2e-10,PMID:28448500
+daily step count,rs9867121,A,?,-0.032,2e-10,PMID:36071172
+daily step count,rs8450,A,?,-0.032,2e-10,PMID:36071172
+daily step count,rs13201721,T,?,0.026,2e-10,PMID:36071172
+daily step count,rs2395607,T,?,0.0446,2e-10,PMID:28448500
+daily step count,rs71658797,T,?,-0.037,2e-10,PMID:36071172
+daily step count,rs1788761,A,?,-0.023,3e-10,PMID:36071172
+daily step count,rs2964252,A,?,-0.024,3e-10,PMID:36071172
+daily step count,rs1375561,C,?,-0.023,3e-10,PMID:36071172
+daily step count,rs3781411,C,?,0.058268908123975824,3e-10,PMID:29899525
+daily step count,rs13235840,A,?,-0.031,3e-10,PMID:36071172
+daily step count,rs114590429,C,?,-0.038,3e-10,PMID:36071172
+daily step count,rs2854277,C,?,0.032,3e-10,PMID:29899525
+daily step count,rs2783992,T,?,-0.024,3e-10,PMID:36071172
+daily step count,rs59131741,C,?,-0.028,4e-10,PMID:36071172
+daily step count,rs7526762,A,?,0.0222,4e-10,PMID:28448500
+daily step count,rs4518438,C,?,-0.026,4e-10,PMID:36071172
+daily step count,rs76267866,A,?,-0.03,4e-10,PMID:36071172
+daily step count,rs185350,T,?,0.0243,4e-10,PMID:28448500
+daily step count,rs72834698,A,?,0.032,5e-10,PMID:36071172
+daily step count,rs1144566,T,?,-0.086,5e-10,PMID:35043453
+daily step count,rs558134,T,?,-0.023,5e-10,PMID:36071172
+daily step count,rs13404250,C,?,0.0347,5e-10,PMID:28448500
+daily step count,rs36079846,T,?,-0.024,5e-10,PMID:36071172
+daily step count,rs7903146,C,?,0.0243,5e-10,PMID:28448500
+daily step count,rs6685030,A,?,-0.022,5e-10,PMID:36071172
+daily step count,rs7791992,C,?,-0.014,6e-10,PMID:29899525
+daily step count,rs759250,A,?,0.0291,6e-10,PMID:28448500
+daily step count,rs10772643,T,?,-0.039,6e-10,PMID:36071172
+daily step count,rs7715806,C,?,0.023,6e-10,PMID:28448500
+daily step count,rs12717867,G,?,-0.029,6e-10,PMID:35043453
+daily step count,rs78140587,G,?,-0.062,6e-10,PMID:36071172
+daily step count,rs4576826,T,?,0.015,6e-10,PMID:29899525
+daily step count,rs4551799,A,?,-0.024,7.000000000000001e-10,PMID:36071172
+daily step count,rs29943,C,?,0.0232,7.000000000000001e-10,PMID:28448500
+daily step count,rs4911492,A,?,0.0361,7.000000000000001e-10,PMID:28448500
+daily step count,rs200756759,G,?,-0.03,7.000000000000001e-10,PMID:36071172
+daily step count,rs2777795,G,?,0.044,7.000000000000001e-10,PMID:28448500
+daily step count,rs7531118,C,?,0.029,8e-10,PMID:28448500
+daily step count,rs568546,T,?,0.022,9e-10,PMID:36071172
+daily step count,rs2049045,G,?,0.0428,9e-10,PMID:28448500
+daily step count,rs2909950,A,?,-0.028,9e-10,PMID:35043453
+daily step count,rs11074658,T,?,-0.024,9e-10,PMID:36071172
+daily step count,rs150123913,T,?,-0.025,9e-10,PMID:36071172
+daily step count,rs181220614,C,?,-0.07,9e-10,PMID:29899525
+daily step count,rs4788102,A,?,0.0283,9e-10,PMID:28448500
+daily step count,rs3094622,A,?,0.02,1e-09,PMID:29899525
+daily step count,rs2179129,A,?,0.0316,1e-09,PMID:28448500
+daily step count,rs841020,C,?,-0.027,1e-09,PMID:36071172
+daily step count,rs62244886,G,?,-0.024,1e-09,PMID:36071172
+daily step count,rs71604175,A,?,-0.025,1e-09,PMID:36071172
+daily step count,rs4352559,T,?,0.018,1e-09,PMID:36071172
+daily step count,rs4858697,G,?,0.037,1e-09,PMID:28448500
+daily step count,rs743580,A,?,0.025,1e-09,PMID:29899525
+daily step count,rs58190421,A,?,-0.024,1e-09,PMID:36071172
+daily step count,rs566017137,C,?,-0.066,1e-09,PMID:36071172
+daily step count,rs7551507,C,?,0.0228,1e-09,PMID:28448500
+daily step count,rs2529484,G,?,-0.022,1e-09,PMID:36071172
+daily step count,rs7875078,A,?,0.021,1e-09,PMID:36071172
+daily step count,rs564819152,G,?,-0.031,1e-09,PMID:35043453
+daily step count,rs1604558,A,?,-0.023,1e-09,PMID:36071172
+daily step count,rs396321,T,?,-0.021,1e-09,PMID:36071172
+daily step count,rs4416502,G,?,-0.029,1e-09,PMID:36071172
+daily step count,rs3101340,G,?,0.03922071315328133,1e-09,PMID:29899525
+daily step count,rs12927162,G,?,0.032,1e-09,PMID:35043453
+daily step count,rs743699,A,?,-0.027,1e-09,PMID:36071172
+daily step count,rs149943,G,?,0.019,2e-09,PMID:29899525
+daily step count,rs1391954,G,?,-0.025,2e-09,PMID:36071172
+daily step count,rs17405819,T,?,0.0244,2e-09,PMID:28448500
+daily step count,rs182484063,C,?,0.13,2e-09,PMID:36071172
+daily step count,rs385301,C,?,0.028,2e-09,PMID:36071172
+daily step count,rs12992995,A,?,-0.026,2e-09,PMID:36071172
+daily step count,rs59499656,A,?,-0.028,2e-09,PMID:30531941
+daily step count,rs9852127,A,?,0.0297,2e-09,PMID:28448500
+daily step count,rs9818758,A,?,-0.036,2e-09,PMID:35043453
+daily step count,rs455660,T,?,0.0275,2e-09,PMID:28448500
+daily step count,rs1381660,A,?,0.0251,2e-09,PMID:28448500
+daily step count,rs301799,C,?,0.027,2e-09,PMID:35043453
+daily step count,rs11913445,C,?,0.017,2e-09,PMID:29899525
+daily step count,rs9852859,C,?,0.0272,2e-09,PMID:28448500
+daily step count,rs2590838,G,?,0.0235,2e-09,PMID:28448500
+daily step count,rs11184939,T,?,0.022,3.0000000000000004e-09,PMID:36071172
+daily step count,rs12463321,A,?,-0.032,3.0000000000000004e-09,PMID:36071172
+daily step count,rs2303108,C,?,0.0246,3.0000000000000004e-09,PMID:28448500
+daily step count,rs10673865,T,?,0.04,3.0000000000000004e-09,PMID:36071172
+daily step count,rs10786152,A,?,0.0221,3.0000000000000004e-09,PMID:28448500
+daily step count,rs2894254,T,?,0.0557,3.0000000000000004e-09,PMID:28448500
+daily step count,rs2075171,G,?,0.026,3.0000000000000004e-09,PMID:28448500
+daily step count,rs7598674,G,?,0.0254,3.0000000000000004e-09,PMID:28448500
+daily step count,rs62131183,A,?,-0.054,3.0000000000000004e-09,PMID:36071172
+daily step count,rs6804842,G,?,0.0333,3.0000000000000004e-09,PMID:28448500
+daily step count,rs2112347,T,?,0.0229,3.0000000000000004e-09,PMID:28448500
+daily step count,rs26579,G,?,0.028,3.0000000000000004e-09,PMID:30531941
+daily step count,rs25981,G,?,0.028,3.0000000000000004e-09,PMID:30531941
+daily step count,rs1858242,A,?,0.031,3.0000000000000004e-09,PMID:30531941
+daily step count,rs7430216,C,?,-0.025,3.0000000000000004e-09,PMID:36071172
+daily step count,rs11989077,A,?,0.027,3.0000000000000004e-09,PMID:36071172
+daily step count,rs17551090,T,?,0.34,3.0000000000000004e-09,PMID:29899525
+daily step count,rs7432837,T,?,-0.024,3.0000000000000004e-09,PMID:36071172
+daily step count,rs4865656,G,?,0.02955880224154443,3.0000000000000004e-09,PMID:29899525
+daily step count,rs7821826,C,?,-0.021,3.0000000000000004e-09,PMID:36071172
+daily step count,rs111901094,G,?,0.03922071315328133,3.0000000000000004e-09,PMID:29899525
+daily step count,rs10400776,A,?,-0.026,3.0000000000000004e-09,PMID:36071172
+daily step count,rs73420302,C,?,-0.03,3.0000000000000004e-09,PMID:36071172
+daily step count,rs11762545,T,?,0.028,3.0000000000000004e-09,PMID:36071172
+daily step count,rs6010651,C,?,-0.024,3.0000000000000004e-09,PMID:36071172
+daily step count,rs1043595,G,?,0.014,4e-09,PMID:29899525
+daily step count,rs2035562,A,?,-0.014,4e-09,PMID:29899525
+daily step count,rs2710323,T,?,0.0235,4e-09,PMID:28448500
+daily step count,rs6063831,A,?,-0.022,4e-09,PMID:36071172
+daily step count,rs1423056,G,?,0.0256,4e-09,PMID:28448500
+daily step count,rs4596363,A,?,-0.034,4e-09,PMID:36071172
+daily step count,rs17381664,C,?,0.0228,4e-09,PMID:28448500
+daily step count,rs2173650,T,?,-0.032,4e-09,PMID:36071172
+daily step count,rs12981974,G,?,-0.033,4e-09,PMID:36071172
+daily step count,rs3129950,G,?,0.0593,4e-09,PMID:28448500
+daily step count,rs9821299,G,?,-0.029,4e-09,PMID:36071172
+daily step count,rs17025214,T,?,-0.022,4e-09,PMID:36071172
+daily step count,rs1017550,A,?,0.02,4e-09,PMID:36071172
+daily step count,rs6457816,T,?,-0.041,4e-09,PMID:36071172
+daily step count,rs78394231,T,?,-0.038,4e-09,PMID:36071172
+daily step count,rs2988004,T,?,-0.013,4e-09,PMID:29899525
+daily step count,rs9513416,G,?,-0.028,4e-09,PMID:36071172
+daily step count,rs9903845,C,?,0.02,4e-09,PMID:36071172
+daily step count,rs62151809,C,?,-0.023,4e-09,PMID:36071172
+daily step count,rs12324720,A,?,-0.027,4e-09,PMID:36071172
+daily step count,rs34858520,A,?,0.028,4e-09,PMID:30531941
+daily step count,rs6689056,G,?,0.03922071315328133,5e-09,PMID:29899525
+daily step count,rs2820315,T,?,0.0237,5e-09,PMID:28448500
+daily step count,rs6433478,T,?,-0.024,5e-09,PMID:29899525
+daily step count,rs185829646,A,?,-2.7,5e-09,PMID:29899525
+daily step count,rs167025,A,?,0.0427,6.000000000000001e-09,PMID:28448500
+daily step count,rs7194,A,?,0.0221,6.000000000000001e-09,PMID:28448500
+daily step count,rs7801581,T,?,0.026,6.000000000000001e-09,PMID:28448500
+daily step count,rs3843262,A,?,0.027,6.000000000000001e-09,PMID:28448500
+daily step count,rs1308362,A,?,0.0296,6.000000000000001e-09,PMID:28448500
+daily step count,rs75986475,C,?,-0.436,7.000000000000001e-09,PMID:34753499
+daily step count,rs2430307,T,?,0.043,7.000000000000001e-09,PMID:28448500
+daily step count,rs17033702,C,?,0.0336,8e-09,PMID:28448500
+daily step count,rs7164727,T,?,0.0215,1e-08,PMID:28448500
+daily step count,rs12885454,C,?,0.0211,1e-08,PMID:28448500
+daily step count,rs1928295,T,?,0.0202,1e-08,PMID:28448500
+daily step count,rs6976930,G,?,0.0294,1e-08,PMID:28448500
+daily step count,rs9641123,C,?,0.0243,1e-08,PMID:28448500
+daily step count,rs754635,G,?,0.0356,1e-08,PMID:28448500
+daily step count,rs40067,G,?,0.0346,1e-08,PMID:28448500
+daily step count,rs943005,T,?,0.0389,1e-08,PMID:28448500
+daily step count,rs34719019,A,?,0.242,1e-08,PMID:34753499
+daily step count,rs984877,A,?,0.0308,1e-08,PMID:28448500
+daily step count,rs8066985,A,?,0.0209,1e-08,PMID:28448500
+daily step count,rs1707322,G,?,0.0216,2e-08,PMID:28448500
+daily step count,rs17522122,T,?,0.0208,2e-08,PMID:28448500
+daily step count,rs1808192,A,?,0.0227,2e-08,PMID:28448500
+daily step count,rs4715210,T,?,0.0411,2e-08,PMID:28448500
+daily step count,rs7757419,T,?,0.0283,2e-08,PMID:28448500
+daily step count,rs757318,C,?,0.0213,2e-08,PMID:28448500
+daily step count,rs1569980,C,?,0.0335,2e-08,PMID:28448500
+daily step count,rs6870096,C,?,-0.028,2e-08,PMID:30531941
+daily step count,rs7548269,T,?,-0.027,2e-08,PMID:30531941
+daily step count,rs10849145,T,?,0.035,2e-08,PMID:30531941
+daily step count,rs10101061,T,?,0.0295,2e-08,PMID:28448500
+daily step count,rs11897119,C,?,0.0233,2e-08,PMID:28448500
+daily step count,rs2925979,T,?,0.0317,2e-08,PMID:28448500
+daily step count,rs4650943,A,?,0.0267,2e-08,PMID:28448500
+daily step count,rs4911180,A,?,0.0224,2e-08,PMID:28448500
+daily step count,rs7087063,G,?,0.027,3.0000000000000004e-08,PMID:33075057
+daily step count,rs10132280,C,?,0.0221,3.0000000000000004e-08,PMID:28448500
+daily step count,rs173269,A,?,0.0308,3.0000000000000004e-08,PMID:28448500
+daily step count,rs3800229,T,?,0.0213,3.0000000000000004e-08,PMID:28448500
+daily step count,rs2650492,A,?,0.0238,3.0000000000000004e-08,PMID:28448500
+daily step count,rs7801766,G,?,-0.029138,3.0000000000000004e-08,PMID:37106081
+daily step count,rs1720825,A,?,0.026,3.0000000000000004e-08,PMID:28448500
+daily step count,rs6870983,C,?,0.0248,3.0000000000000004e-08,PMID:28448500
+daily step count,rs6864049,G,?,0.021,3.0000000000000004e-08,PMID:28448500
+daily step count,rs943466,G,?,0.0242,3.0000000000000004e-08,PMID:28448500
+daily step count,rs13329850,C,?,-0.308,3.0000000000000004e-08,PMID:34753499
+daily step count,rs974471,A,?,0.035,3.0000000000000004e-08,PMID:28448500
+daily step count,rs2145272,G,?,0.0231,3.0000000000000004e-08,PMID:28448500
+daily step count,rs6895232,T,?,0.027,3.0000000000000004e-08,PMID:30531941
+daily step count,rs4498364,C,?,0.0242,3.0000000000000004e-08,PMID:28448500
+daily step count,rs10067451,G,?,0.333,3.0000000000000004e-08,PMID:34753499
+daily step count,rs889512,C,?,0.0506,3.0000000000000004e-08,PMID:28448500
+daily step count,rs8042543,C,?,0.028,3.0000000000000004e-08,PMID:28448500
+daily step count,rs7943191,G,?,0.0266,3.0000000000000004e-08,PMID:28448500
+daily step count,rs199533,G,?,-0.25,4e-08,PMID:34753499
+daily step count,rs6124901,T,?,0.0243,4e-08,PMID:28448500
+daily step count,rs9378213,G,?,0.0227,4e-08,PMID:28448500
+daily step count,rs17819328,G,?,0.0283,4e-08,PMID:28448500
+daily step count,rs935111,G,?,0.0514,4e-08,PMID:28448500
+daily step count,rs6775319,A,?,0.027428398,4e-08,PMID:30531941
+daily step count,rs1998710,T,?,0.0282,4e-08,PMID:28448500
+daily step count,rs12429545,A,?,0.031,4e-08,PMID:28448500
+daily step count,rs1167827,G,?,0.0207,5e-08,PMID:28448500
+daily step count,rs78661713,G,?,-0.7,5e-08,PMID:34753499
+daily step count,rs3094013,G,?,0.0494,5e-08,PMID:28448500
+daily step count,rs7949030,G,?,0.0324,5e-08,PMID:28448500
+daily step count,rs61776614,C,?,0.05,5e-08,PMID:30531941
+daily step count,rs2790732,C,?,-0.031915,5e-08,PMID:37106081
+daily step count,rs6667222,C,?,-0.033029,5e-08,PMID:37106081
+daily step count,rs34517439,C,?,0.316,5e-08,PMID:34753499
+moderate-to-vigorous physical activity,rs3751812,T,?,0.0803,6.0000000000000006e-108,PMID:28448500
+moderate-to-vigorous physical activity,rs9930333,G,?,0.0835,1e-103,PMID:28448500
+moderate-to-vigorous physical activity,rs8050136,A,?,0.0844,2e-58,PMID:28448500
+moderate-to-vigorous physical activity,rs2867125,C,?,0.0702,1e-49,PMID:28448500
+moderate-to-vigorous physical activity,rs12969709,A,?,0.057,1e-45,PMID:28448500
+moderate-to-vigorous physical activity,rs113851554,T,?,0.142,8e-39,PMID:35043453
+moderate-to-vigorous physical activity,rs543874,G,?,0.054,2e-34,PMID:28448500
+moderate-to-vigorous physical activity,rs2820436,C,?,0.0568,5.999999999999999e-29,PMID:28448500
+moderate-to-vigorous physical activity,rs10195252,T,?,0.056,7e-27,PMID:28448500
+moderate-to-vigorous physical activity,rs7766106,T,?,0.0424,1e-26,PMID:28448500
+moderate-to-vigorous physical activity,rs571312,A,?,0.0646,1e-25,PMID:28448500
+moderate-to-vigorous physical activity,rs633715,C,?,0.0616,5e-24,PMID:28448500
+moderate-to-vigorous physical activity,rs7103411,T,?,0.0419,2e-22,PMID:28448500
+moderate-to-vigorous physical activity,rs7615206,T,?,-0.035,2e-22,PMID:36071172
+moderate-to-vigorous physical activity,rs4854344,T,?,0.0678,2e-22,PMID:28448500
+moderate-to-vigorous physical activity,rs2371767,G,?,0.0558,3e-22,PMID:28448500
+moderate-to-vigorous physical activity,rs11275375,T,?,-0.042,3e-22,PMID:36071172
+moderate-to-vigorous physical activity,rs10923724,T,?,0.0361,6e-22,PMID:28448500
+moderate-to-vigorous physical activity,rs10938397,G,?,0.0347,2e-21,PMID:28448500
+moderate-to-vigorous physical activity,rs998584,A,?,0.0503,2.9999999999999995e-21,PMID:28448500
+moderate-to-vigorous physical activity,rs9482120,A,?,-0.054,2.9999999999999995e-21,PMID:36071172
+moderate-to-vigorous physical activity,rs1358980,T,?,0.0531,4e-21,PMID:28448500
+moderate-to-vigorous physical activity,rs7133378,G,?,0.0485,8e-21,PMID:28448500
+moderate-to-vigorous physical activity,rs62253088,T,?,0.04879016416943205,1e-19,PMID:29899525
+moderate-to-vigorous physical activity,rs1691471,T,?,0.038,2e-19,PMID:36071172
+moderate-to-vigorous physical activity,rs10842707,T,?,0.052,4e-19,PMID:28448500
+moderate-to-vigorous physical activity,rs1563352,T,?,0.0437,6e-19,PMID:28448500
+moderate-to-vigorous physical activity,rs718314,G,?,0.0398,3.0000000000000002e-18,PMID:28448500
+moderate-to-vigorous physical activity,rs4765219,C,?,0.0456,5e-18,PMID:28448500
+moderate-to-vigorous physical activity,rs10842708,G,?,0.0361,6.0000000000000004e-18,PMID:28448500
+moderate-to-vigorous physical activity,rs6752378,A,?,0.0331,7e-18,PMID:28448500
+moderate-to-vigorous physical activity,rs2008514,A,?,0.0307,2e-17,PMID:28448500
+moderate-to-vigorous physical activity,rs1872992,G,?,0.0489,3e-17,PMID:28448500
+moderate-to-vigorous physical activity,rs6809651,G,?,0.0478,3e-17,PMID:28448500
+moderate-to-vigorous physical activity,rs7647305,C,?,0.0366,3e-17,PMID:28448500
+moderate-to-vigorous physical activity,rs4504165,T,?,0.0361,7e-17,PMID:28448500
+moderate-to-vigorous physical activity,rs987237,G,?,0.0378,2e-16,PMID:28448500
+moderate-to-vigorous physical activity,rs262890,A,?,-0.034,2e-16,PMID:36071172
+moderate-to-vigorous physical activity,rs11209951,T,?,0.032,3e-16,PMID:28448500
+moderate-to-vigorous physical activity,rs1294409,T,?,0.0307,4e-16,PMID:28448500
+moderate-to-vigorous physical activity,rs3791033,C,?,-0.033,4e-16,PMID:36071172
+moderate-to-vigorous physical activity,rs2001129,T,?,0.032,5e-16,PMID:28448500
+moderate-to-vigorous physical activity,rs7138803,A,?,0.0298,5e-16,PMID:28448500
+moderate-to-vigorous physical activity,rs1894633,G,?,0.032,5e-16,PMID:28448500
+moderate-to-vigorous physical activity,rs7613360,C,?,-0.032,6.999999999999999e-16,PMID:36071172
+moderate-to-vigorous physical activity,rs2030323,C,?,0.0443,9e-16,PMID:28448500
+moderate-to-vigorous physical activity,rs10804591,A,?,0.0499,1e-15,PMID:28448500
+moderate-to-vigorous physical activity,rs17024393,C,?,0.0835,2e-15,PMID:28448500
+moderate-to-vigorous physical activity,rs12325113,C,?,0.0301,2e-15,PMID:28448500
+moderate-to-vigorous physical activity,rs1055144,T,?,0.0371,3.0000000000000002e-15,PMID:28448500
+moderate-to-vigorous physical activity,rs6857,T,?,-0.037,6.0000000000000005e-15,PMID:36071172
+moderate-to-vigorous physical activity,rs10189857,A,?,-0.027,8e-15,PMID:36071172
+moderate-to-vigorous physical activity,rs2365389,C,?,0.0283,2e-14,PMID:28448500
+moderate-to-vigorous physical activity,rs2645294,T,?,0.0389,2e-14,PMID:28448500
+moderate-to-vigorous physical activity,rs2294239,A,?,0.031,4e-14,PMID:28448500
+moderate-to-vigorous physical activity,rs4303732,C,?,-0.027,5e-14,PMID:36071172
+moderate-to-vigorous physical activity,rs12617870,G,?,-0.026,7e-14,PMID:36071172
+moderate-to-vigorous physical activity,rs1160545,T,?,-0.029,1e-13,PMID:36071172
+moderate-to-vigorous physical activity,rs12641981,T,?,0.0397,1e-13,PMID:28448500
+moderate-to-vigorous physical activity,rs1443512,A,?,0.0349,1e-13,PMID:28448500
+moderate-to-vigorous physical activity,rs912057,G,?,0.03,1e-13,PMID:28448500
+moderate-to-vigorous physical activity,rs3786897,G,?,0.0278,2e-13,PMID:28448500
+moderate-to-vigorous physical activity,rs3759344,G,?,-0.045,4e-13,PMID:36071172
+moderate-to-vigorous physical activity,rs7969719,C,?,-0.027,4e-13,PMID:36071172
+moderate-to-vigorous physical activity,rs7550173,T,?,0.027,4e-13,PMID:28448500
+moderate-to-vigorous physical activity,rs10968577,T,?,0.03,5e-13,PMID:28448500
+moderate-to-vigorous physical activity,rs429358,T,?,-0.022,6.000000000000001e-13,PMID:29899525
+moderate-to-vigorous physical activity,rs2229383,T,?,-0.029,6.000000000000001e-13,PMID:36071172
+moderate-to-vigorous physical activity,rs8025790,G,?,0.03,7e-13,PMID:28448500
+moderate-to-vigorous physical activity,rs2241423,G,?,0.0332,8e-13,PMID:28448500
+moderate-to-vigorous physical activity,rs2532402,G,?,0.04,2e-12,PMID:35043453
+moderate-to-vigorous physical activity,rs7141420,T,?,0.0248,2e-12,PMID:28448500
+moderate-to-vigorous physical activity,rs13424740,T,?,0.0282,2e-12,PMID:28448500
+moderate-to-vigorous physical activity,rs9369062,C,?,-0.037,2e-12,PMID:35043453
+moderate-to-vigorous physical activity,rs7004766,T,?,0.0439,3e-12,PMID:28448500
+moderate-to-vigorous physical activity,rs7258031,T,?,0.0298,3e-12,PMID:28448500
+moderate-to-vigorous physical activity,rs2696625,A,?,-0.037,3e-12,PMID:30531941
+moderate-to-vigorous physical activity,rs4483592,C,?,-0.036,4e-12,PMID:36071172
+moderate-to-vigorous physical activity,rs55657917,T,?,-0.3,5e-12,PMID:29899525
+moderate-to-vigorous physical activity,rs3817334,T,?,0.0258,5e-12,PMID:28448500
+moderate-to-vigorous physical activity,rs7124681,A,?,0.0262,5e-12,PMID:28448500
+moderate-to-vigorous physical activity,rs10919388,C,?,0.0395,5e-12,PMID:28448500
+moderate-to-vigorous physical activity,rs13130484,T,?,0.0393,6e-12,PMID:28448500
+moderate-to-vigorous physical activity,rs67777640,T,?,-0.029,8e-12,PMID:36071172
+moderate-to-vigorous physical activity,rs1947066,G,?,-0.03,9e-12,PMID:36071172
+moderate-to-vigorous physical activity,rs3838037,T,?,-0.042,9e-12,PMID:36071172
+moderate-to-vigorous physical activity,rs7804463,T,?,0.015,1e-11,PMID:29899525
+moderate-to-vigorous physical activity,rs1999065,C,?,-0.025,1e-11,PMID:36071172
+moderate-to-vigorous physical activity,rs62055696,A,?,-0.309,1e-11,PMID:34753499
+moderate-to-vigorous physical activity,rs2531995,T,?,0.0311,1e-11,PMID:28448500
+moderate-to-vigorous physical activity,rs144839021,C,?,-0.296,2e-11,PMID:36071172
+moderate-to-vigorous physical activity,rs1625595,C,?,0.021,2e-11,PMID:36071172
+moderate-to-vigorous physical activity,rs2764261,A,?,0.03922071315328133,2e-11,PMID:29899525
+moderate-to-vigorous physical activity,rs12062845,C,?,-0.028,2e-11,PMID:36071172
+moderate-to-vigorous physical activity,rs13191362,A,?,0.0371,2e-11,PMID:28448500
+moderate-to-vigorous physical activity,rs17451107,T,?,0.0281,2e-11,PMID:28448500
+moderate-to-vigorous physical activity,rs166840,G,?,0.02955880224154443,3e-11,PMID:29899525
+moderate-to-vigorous physical activity,rs3936510,T,?,0.0439,3e-11,PMID:28448500
+moderate-to-vigorous physical activity,rs197439,A,?,-0.026,3e-11,PMID:36071172
+moderate-to-vigorous physical activity,rs2138543,A,?,0.03,4e-11,PMID:35043453
+moderate-to-vigorous physical activity,rs12678836,C,?,-0.023,4.9999999999999995e-11,PMID:36071172
+moderate-to-vigorous physical activity,rs7946119,C,?,0.04,4.9999999999999995e-11,PMID:36071172
+moderate-to-vigorous physical activity,rs4923460,G,?,0.0411,4.9999999999999995e-11,PMID:28448500
+moderate-to-vigorous physical activity,rs4141278,C,?,0.0412,4.9999999999999995e-11,PMID:28448500
+moderate-to-vigorous physical activity,rs169504,C,?,0.018,4.9999999999999995e-11,PMID:29899525
+moderate-to-vigorous physical activity,rs12406019,G,?,0.0309,6e-11,PMID:28448500
+moderate-to-vigorous physical activity,rs68049022,C,?,-0.031,6e-11,PMID:36071172
+moderate-to-vigorous physical activity,rs12446632,G,?,0.0358,6e-11,PMID:28448500
+moderate-to-vigorous physical activity,rs10510554,C,?,0.0233,6e-11,PMID:28448500
+moderate-to-vigorous physical activity,rs148544378,T,?,-0.088,6.999999999999999e-11,PMID:36071172
+moderate-to-vigorous physical activity,rs62398709,A,?,0.24,6.999999999999999e-11,PMID:29899525
+moderate-to-vigorous physical activity,rs2006810,C,?,-0.031,8e-11,PMID:35043453
+moderate-to-vigorous physical activity,rs2035935,G,?,0.0429,8e-11,PMID:28448500
+moderate-to-vigorous physical activity,rs4929923,C,?,0.0249,9e-11,PMID:28448500
+moderate-to-vigorous physical activity,rs7067170,G,?,-0.026,9e-11,PMID:36071172
+moderate-to-vigorous physical activity,rs1860337,T,?,-0.025,9e-11,PMID:36071172
+moderate-to-vigorous physical activity,rs13243553,G,?,0.03922071315328133,9e-11,PMID:29899525
+moderate-to-vigorous physical activity,rs11672660,C,?,0.0305,1e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs12962050,A,?,-0.023,1e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs200307517,C,?,-0.028,1e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs56151256,C,?,-0.029,1e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs4738141,G,?,0.028,1e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs4889530,A,?,-0.025,1e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs199551309,A,?,-0.038,1e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs1268539,A,?,0.03,1e-10,PMID:35043453
+moderate-to-vigorous physical activity,rs9469913,T,?,0.0428,2e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs58541850,G,?,-0.052,2e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs73581580,G,?,-0.037,2e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs7550711,T,?,0.0856,2e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs4130548,C,?,0.0308,2e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs13107325,T,?,0.0505,2e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs9867121,A,?,-0.032,2e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs8450,A,?,-0.032,2e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs13201721,T,?,0.026,2e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs2395607,T,?,0.0446,2e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs71658797,T,?,-0.037,2e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs1788761,A,?,-0.023,3e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs2964252,A,?,-0.024,3e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs1375561,C,?,-0.023,3e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs3781411,C,?,0.058268908123975824,3e-10,PMID:29899525
+moderate-to-vigorous physical activity,rs13235840,A,?,-0.031,3e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs114590429,C,?,-0.038,3e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs2854277,C,?,0.032,3e-10,PMID:29899525
+moderate-to-vigorous physical activity,rs2783992,T,?,-0.024,3e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs59131741,C,?,-0.028,4e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs7526762,A,?,0.0222,4e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs4518438,C,?,-0.026,4e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs76267866,A,?,-0.03,4e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs185350,T,?,0.0243,4e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs72834698,A,?,0.032,5e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs1144566,T,?,-0.086,5e-10,PMID:35043453
+moderate-to-vigorous physical activity,rs558134,T,?,-0.023,5e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs13404250,C,?,0.0347,5e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs36079846,T,?,-0.024,5e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs7903146,C,?,0.0243,5e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs6685030,A,?,-0.022,5e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs7791992,C,?,-0.014,6e-10,PMID:29899525
+moderate-to-vigorous physical activity,rs759250,A,?,0.0291,6e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs10772643,T,?,-0.039,6e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs7715806,C,?,0.023,6e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs12717867,G,?,-0.029,6e-10,PMID:35043453
+moderate-to-vigorous physical activity,rs78140587,G,?,-0.062,6e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs4576826,T,?,0.015,6e-10,PMID:29899525
+moderate-to-vigorous physical activity,rs4551799,A,?,-0.024,7.000000000000001e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs29943,C,?,0.0232,7.000000000000001e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs4911492,A,?,0.0361,7.000000000000001e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs200756759,G,?,-0.03,7.000000000000001e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs2777795,G,?,0.044,7.000000000000001e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs7531118,C,?,0.029,8e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs568546,T,?,0.022,9e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs2049045,G,?,0.0428,9e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs2909950,A,?,-0.028,9e-10,PMID:35043453
+moderate-to-vigorous physical activity,rs11074658,T,?,-0.024,9e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs150123913,T,?,-0.025,9e-10,PMID:36071172
+moderate-to-vigorous physical activity,rs181220614,C,?,-0.07,9e-10,PMID:29899525
+moderate-to-vigorous physical activity,rs4788102,A,?,0.0283,9e-10,PMID:28448500
+moderate-to-vigorous physical activity,rs3094622,A,?,0.02,1e-09,PMID:29899525
+moderate-to-vigorous physical activity,rs2179129,A,?,0.0316,1e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs841020,C,?,-0.027,1e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs62244886,G,?,-0.024,1e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs71604175,A,?,-0.025,1e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs4352559,T,?,0.018,1e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs4858697,G,?,0.037,1e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs743580,A,?,0.025,1e-09,PMID:29899525
+moderate-to-vigorous physical activity,rs58190421,A,?,-0.024,1e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs566017137,C,?,-0.066,1e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs7551507,C,?,0.0228,1e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs2529484,G,?,-0.022,1e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs7875078,A,?,0.021,1e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs564819152,G,?,-0.031,1e-09,PMID:35043453
+moderate-to-vigorous physical activity,rs1604558,A,?,-0.023,1e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs396321,T,?,-0.021,1e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs4416502,G,?,-0.029,1e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs3101340,G,?,0.03922071315328133,1e-09,PMID:29899525
+moderate-to-vigorous physical activity,rs12927162,G,?,0.032,1e-09,PMID:35043453
+moderate-to-vigorous physical activity,rs743699,A,?,-0.027,1e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs149943,G,?,0.019,2e-09,PMID:29899525
+moderate-to-vigorous physical activity,rs1391954,G,?,-0.025,2e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs17405819,T,?,0.0244,2e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs182484063,C,?,0.13,2e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs385301,C,?,0.028,2e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs12992995,A,?,-0.026,2e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs59499656,A,?,-0.028,2e-09,PMID:30531941
+moderate-to-vigorous physical activity,rs9852127,A,?,0.0297,2e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs9818758,A,?,-0.036,2e-09,PMID:35043453
+moderate-to-vigorous physical activity,rs455660,T,?,0.0275,2e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs1381660,A,?,0.0251,2e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs301799,C,?,0.027,2e-09,PMID:35043453
+moderate-to-vigorous physical activity,rs11913445,C,?,0.017,2e-09,PMID:29899525
+moderate-to-vigorous physical activity,rs9852859,C,?,0.0272,2e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs2590838,G,?,0.0235,2e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs11184939,T,?,0.022,3.0000000000000004e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs12463321,A,?,-0.032,3.0000000000000004e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs2303108,C,?,0.0246,3.0000000000000004e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs10673865,T,?,0.04,3.0000000000000004e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs10786152,A,?,0.0221,3.0000000000000004e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs2894254,T,?,0.0557,3.0000000000000004e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs2075171,G,?,0.026,3.0000000000000004e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs7598674,G,?,0.0254,3.0000000000000004e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs62131183,A,?,-0.054,3.0000000000000004e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs6804842,G,?,0.0333,3.0000000000000004e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs2112347,T,?,0.0229,3.0000000000000004e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs26579,G,?,0.028,3.0000000000000004e-09,PMID:30531941
+moderate-to-vigorous physical activity,rs25981,G,?,0.028,3.0000000000000004e-09,PMID:30531941
+moderate-to-vigorous physical activity,rs1858242,A,?,0.031,3.0000000000000004e-09,PMID:30531941
+moderate-to-vigorous physical activity,rs7430216,C,?,-0.025,3.0000000000000004e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs11989077,A,?,0.027,3.0000000000000004e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs17551090,T,?,0.34,3.0000000000000004e-09,PMID:29899525
+moderate-to-vigorous physical activity,rs7432837,T,?,-0.024,3.0000000000000004e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs4865656,G,?,0.02955880224154443,3.0000000000000004e-09,PMID:29899525
+moderate-to-vigorous physical activity,rs7821826,C,?,-0.021,3.0000000000000004e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs111901094,G,?,0.03922071315328133,3.0000000000000004e-09,PMID:29899525
+moderate-to-vigorous physical activity,rs10400776,A,?,-0.026,3.0000000000000004e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs73420302,C,?,-0.03,3.0000000000000004e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs11762545,T,?,0.028,3.0000000000000004e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs6010651,C,?,-0.024,3.0000000000000004e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs1043595,G,?,0.014,4e-09,PMID:29899525
+moderate-to-vigorous physical activity,rs2035562,A,?,-0.014,4e-09,PMID:29899525
+moderate-to-vigorous physical activity,rs2710323,T,?,0.0235,4e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs6063831,A,?,-0.022,4e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs1423056,G,?,0.0256,4e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs4596363,A,?,-0.034,4e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs17381664,C,?,0.0228,4e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs2173650,T,?,-0.032,4e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs12981974,G,?,-0.033,4e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs3129950,G,?,0.0593,4e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs9821299,G,?,-0.029,4e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs17025214,T,?,-0.022,4e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs1017550,A,?,0.02,4e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs6457816,T,?,-0.041,4e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs78394231,T,?,-0.038,4e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs2988004,T,?,-0.013,4e-09,PMID:29899525
+moderate-to-vigorous physical activity,rs9513416,G,?,-0.028,4e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs9903845,C,?,0.02,4e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs62151809,C,?,-0.023,4e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs12324720,A,?,-0.027,4e-09,PMID:36071172
+moderate-to-vigorous physical activity,rs34858520,A,?,0.028,4e-09,PMID:30531941
+moderate-to-vigorous physical activity,rs6689056,G,?,0.03922071315328133,5e-09,PMID:29899525
+moderate-to-vigorous physical activity,rs2820315,T,?,0.0237,5e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs6433478,T,?,-0.024,5e-09,PMID:29899525
+moderate-to-vigorous physical activity,rs185829646,A,?,-2.7,5e-09,PMID:29899525
+moderate-to-vigorous physical activity,rs167025,A,?,0.0427,6.000000000000001e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs7194,A,?,0.0221,6.000000000000001e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs7801581,T,?,0.026,6.000000000000001e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs3843262,A,?,0.027,6.000000000000001e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs1308362,A,?,0.0296,6.000000000000001e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs75986475,C,?,-0.436,7.000000000000001e-09,PMID:34753499
+moderate-to-vigorous physical activity,rs2430307,T,?,0.043,7.000000000000001e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs17033702,C,?,0.0336,8e-09,PMID:28448500
+moderate-to-vigorous physical activity,rs7164727,T,?,0.0215,1e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs12885454,C,?,0.0211,1e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs1928295,T,?,0.0202,1e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs6976930,G,?,0.0294,1e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs9641123,C,?,0.0243,1e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs754635,G,?,0.0356,1e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs40067,G,?,0.0346,1e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs943005,T,?,0.0389,1e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs34719019,A,?,0.242,1e-08,PMID:34753499
+moderate-to-vigorous physical activity,rs984877,A,?,0.0308,1e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs8066985,A,?,0.0209,1e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs1707322,G,?,0.0216,2e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs17522122,T,?,0.0208,2e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs1808192,A,?,0.0227,2e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs4715210,T,?,0.0411,2e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs7757419,T,?,0.0283,2e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs757318,C,?,0.0213,2e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs1569980,C,?,0.0335,2e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs6870096,C,?,-0.028,2e-08,PMID:30531941
+moderate-to-vigorous physical activity,rs7548269,T,?,-0.027,2e-08,PMID:30531941
+moderate-to-vigorous physical activity,rs10849145,T,?,0.035,2e-08,PMID:30531941
+moderate-to-vigorous physical activity,rs10101061,T,?,0.0295,2e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs11897119,C,?,0.0233,2e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs2925979,T,?,0.0317,2e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs4650943,A,?,0.0267,2e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs4911180,A,?,0.0224,2e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs7087063,G,?,0.027,3.0000000000000004e-08,PMID:33075057
+moderate-to-vigorous physical activity,rs10132280,C,?,0.0221,3.0000000000000004e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs173269,A,?,0.0308,3.0000000000000004e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs3800229,T,?,0.0213,3.0000000000000004e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs2650492,A,?,0.0238,3.0000000000000004e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs7801766,G,?,-0.029138,3.0000000000000004e-08,PMID:37106081
+moderate-to-vigorous physical activity,rs1720825,A,?,0.026,3.0000000000000004e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs6870983,C,?,0.0248,3.0000000000000004e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs6864049,G,?,0.021,3.0000000000000004e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs943466,G,?,0.0242,3.0000000000000004e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs13329850,C,?,-0.308,3.0000000000000004e-08,PMID:34753499
+moderate-to-vigorous physical activity,rs974471,A,?,0.035,3.0000000000000004e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs2145272,G,?,0.0231,3.0000000000000004e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs6895232,T,?,0.027,3.0000000000000004e-08,PMID:30531941
+moderate-to-vigorous physical activity,rs4498364,C,?,0.0242,3.0000000000000004e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs10067451,G,?,0.333,3.0000000000000004e-08,PMID:34753499
+moderate-to-vigorous physical activity,rs889512,C,?,0.0506,3.0000000000000004e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs8042543,C,?,0.028,3.0000000000000004e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs7943191,G,?,0.0266,3.0000000000000004e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs199533,G,?,-0.25,4e-08,PMID:34753499
+moderate-to-vigorous physical activity,rs6124901,T,?,0.0243,4e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs9378213,G,?,0.0227,4e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs17819328,G,?,0.0283,4e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs935111,G,?,0.0514,4e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs6775319,A,?,0.027428398,4e-08,PMID:30531941
+moderate-to-vigorous physical activity,rs1998710,T,?,0.0282,4e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs12429545,A,?,0.031,4e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs1167827,G,?,0.0207,5e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs78661713,G,?,-0.7,5e-08,PMID:34753499
+moderate-to-vigorous physical activity,rs3094013,G,?,0.0494,5e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs7949030,G,?,0.0324,5e-08,PMID:28448500
+moderate-to-vigorous physical activity,rs61776614,C,?,0.05,5e-08,PMID:30531941
+moderate-to-vigorous physical activity,rs2790732,C,?,-0.031915,5e-08,PMID:37106081
+moderate-to-vigorous physical activity,rs6667222,C,?,-0.033029,5e-08,PMID:37106081
+moderate-to-vigorous physical activity,rs34517439,C,?,0.316,5e-08,PMID:34753499
