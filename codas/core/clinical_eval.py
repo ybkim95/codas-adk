@@ -364,7 +364,8 @@ def _single_effect(frame: pd.DataFrame, x: np.ndarray, y: np.ndarray, t: np.ndar
                 "ci95": [round(float(lo), 4), round(float(hi), 4)], "p": float(f"{fit.p[0]:.3g}"),
                 "n": int(ok.sum()), "events": int(y[ok].sum())}
     if cov_filled is not None:
-        r, p = analyses._partial_spearman_complete(xz, y[ok], cov_filled[ok])
+        from codas.core.statistics import partial_spearman
+        r, p, _ = partial_spearman(xz, y[ok], cov_filled[ok])
     else:
         r, p, _ = safe_spearman(xz, y[ok])
     if not math.isfinite(r):
@@ -491,8 +492,12 @@ def discovery_trajectory(frame: pd.DataFrame, months: pd.DataFrame, feature: str
     from codas.core import trajectory
 
     avail_cols = [c for c in months.columns if c not in ("row", "block", "days")]
-    stem = feature[: -len("_mean")] if feature.endswith("_mean") else feature
-    col = stem if stem in avail_cols else (feature if feature in avail_cols else None)
+    col = feature if feature in avail_cols else None
+    if col is None:
+        for suf in ("_mean", "_sd", "_median", "_min", "_max", "_p10", "_p90", "_iqr"):
+            if feature.endswith(suf) and feature[: -len(suf)] in avail_cols:
+                col = feature[: -len(suf)]
+                break
     if col is None:
         return {"error": f"No monthly trajectory column maps to {feature!r}; available block columns: {avail_cols[:12]}"}
     if time_col not in frame.columns:

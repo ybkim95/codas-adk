@@ -174,3 +174,36 @@ def check_llm_backend() -> None:
     if problems:
         raise AouBackendError("CODAS_AOU_MODE is on but the model backend is not workspace-local: "
                               + "; ".join(problems) + ".")
+
+
+_ROW_DUMP_RE = re.compile(r"(?:^|\n)(?:[-+]?\d+(?:\.\d+)?(?:,\s*[-+]?\d+(?:\.\d+)?){3,}\s*\n){20,}")
+_PERSON_ID_RE = re.compile(r"\b(person_id|participant_id|subject_id)\s*([:=])\s*\d{5,}\b", re.IGNORECASE)
+
+
+def egress_sanitize_text(text: str) -> tuple[str, list[str]]:
+    """Single-chokepoint EgressGuard for outbound LLM prompts in AoU mode.
+
+    Masks participant identifiers, small counts (1-20), and blocks accidental raw multi-row
+    numeric CSV dumps before any payload leaves the workspace to a model endpoint.
+    Returns ``(sanitized_text, triggered_rules)``.
+    """
+    if not text:
+        return text, []
+    triggered: list[str] = []
+    out = text
+    if _ROW_DUMP_RE.search(out):
+        out = _ROW_DUMP_RE.sub("\n[REDACTED_RAW_ROW_BLOCK]\n", out)
+        triggered.append("raw_row_dump_redacted")
+    if _PERSON_ID_RE.search(out):
+        out = _PERSON_ID_RE.sub(r"\1\2[REDACTED_ID]", out)
+        triggered.append("person_id_redacted")
+    out2 = mask_identifiers(out)
+    if out2 != out:
+        triggered.append("identifier_masked")
+        out = out2
+    out3 = mask_small_counts_in_text(out)
+    if out3 != out:
+        triggered.append("small_count_masked")
+        out = out3
+    return out, triggered
+

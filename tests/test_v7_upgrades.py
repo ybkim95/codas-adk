@@ -747,5 +747,17 @@ def test_lord_reference_fallback_and_discovery_null_gating(tmp_path):
     assert res["ledger"]["novel_tested"] == 1
     assert res["ledger"]["reference_tested"] == 1
 
+    # 3) Continuous-outcome (`time_col=None`) regression check for evolution_fitness & sensitivity_battery
+    from codas.core import clinical_eval, feature_sandbox
+
+    df_cont = pd.DataFrame({"y": y, "age": age, "x_strong": x_strong, "x_ref": x_ref})
+    evo = feature_sandbox.evolution_fitness(
+        df_cont["x_strong"], df_cont, "y", ["age"], ["x_ref"], time_col=None, reliability_icc=0.9
+    )
+    assert evo["fitness"] > 0 and evo["residual_effect"] > 0.2 and evo["residual_p"] < 1e-6
+    sb = clinical_eval.sensitivity_battery(df_cont, "x_strong", "y", ["age"], time=None)
+    assert sb["primary"]["measure"] == "partial_rho" and sb["primary"]["effect"] > 0.2
+
+
 
 

@@ -176,6 +176,8 @@ def forensic_audit(out_dir: Path, outcome_names: list[str]) -> list[dict[str, An
             "model_errors": model_errors,
             "tool_calls": tool_calls,
             "tool_errors": tool_errors,
+            "tool_error_telemetry": st.get("tool_error_telemetry"),
+            "codeact_runs": len(st.get("codeact_ledger") or []),
             "thought_events": thought_events,
             "tokens_in_out_think": [total_in, total_out, total_think],
             "est_llm_usd": round(est_usd, 3),
@@ -228,21 +230,36 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mode", choices=("daily", "intraday"), default="daily")
     parser.add_argument("--spec", default="scripts/aou/hba1c_fitbit.example.json")
     parser.add_argument("--catalog", default="scripts/aou/outcomes_catalog.json")
-    parser.add_argument("--outcomes", required=True, help="Comma-separated catalog outcome names")
+    parser.add_argument("--outcomes", default="", help="Comma-separated catalog outcome names")
     parser.add_argument("--cdr", default=None)
     parser.add_argument("--out", default=".codas_runs/c2025q4r6_v7")
     parser.add_argument("--scan-json", default=".codas_runs/preflight_c2025q4r6/phenome_scan.json")
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--audit", action="store_true", help="Run offline masked forensic audit only")
+    parser.add_argument("--synthesize", action="store_true", help="Ingest all states into World Model & run cross-outcome synthesis")
     args = parser.parse_args(argv)
 
     out_dir = Path(args.out).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     names = [n.strip() for n in args.outcomes.split(",") if n.strip()]
 
+    if args.synthesize:
+        from codas.core import cross_outcome, world_model
+
+        for p in sorted(out_dir.glob("v7_*_state.json")):
+            stem = p.name[: -len("_state.json")]
+            world_model.ingest_outcome(out_dir, stem, mask_small_counts(json.loads(p.read_text(encoding="utf-8"))))
+        rep = cross_outcome.synthesize_directory(out_dir, prefix="v7_")
+        print(cross_outcome.synthesis_markdown(rep))
+        return 0
+
     if args.audit:
         forensic_audit(out_dir, names)
         return 0
+
+    if not names:
+        print("ERROR: --outcomes is required unless --synthesize is passed.", file=sys.stderr)
+        return 2
 
     if not aou_mode():
         print("ERROR: Set CODAS_AOU_MODE=1 before running AoU discovery.", file=sys.stderr)
@@ -306,6 +323,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"[ERROR] outcome {o.name} failed: {type(exc).__name__}: {exc}", flush=True)
 
     forensic_audit(out_dir, names)
+    try:
+        from codas.core import cross_outcome
+
+        cross_outcome.synthesize_directory(out_dir, prefix="v7_")
+    except Exception:  # noqa: BLE001
+        pass
     return 0
 
 

@@ -406,10 +406,10 @@ def test_agents_run_on_the_current_model_tiers_with_a_thinking_level():
     from codas.core import model_tiers
 
     frontier = {"hypotheses_agent", "hypothesis_reviewer", "critic_agent", "candidate_critic", "candidate_judge",
-                "report_reviewer"}
+                "report_reviewer", "methodological_specialist"}
     lite = {"scout_agent", "lessons_agent"}
     fast = {"ml_interpreter"}
-    medium_override = {"critic_agent", "report_reviewer", "ml_interpreter"}
+    medium_override = {"critic_agent", "report_reviewer", "ml_interpreter", "methodological_specialist"}
     superseded = set(model_tiers.SUPERSEDED)
     for a in _llm_agents(agent.root_agent):
         tier = ("frontier" if a.name in frontier

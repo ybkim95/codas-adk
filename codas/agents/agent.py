@@ -84,6 +84,7 @@ from codas.agents.tools import (
     run_competing_risk_analysis,
     run_discovery,
     run_discovery_round,
+    run_discovery_stability_audit,
     run_dose_response,
     run_equity_audit,
     run_incumbent_benchmark,
@@ -113,6 +114,7 @@ from codas.agents.runners import (
     ArtifactRunner,
     CandidateDebate,
     DeepResearchGate,
+    EvolutionGate,
     GapCheckRunner,
     GroundingGuardedReviser,
     HypothesisGate,
@@ -321,6 +323,7 @@ _ASYNC_MISSINGNESS_AUDIT = _off_the_loop(run_missingness_audit)
 _ASYNC_EQUITY_AUDIT = _off_the_loop(run_equity_audit)
 _ASYNC_COMPETING_RISK = _off_the_loop(run_competing_risk_analysis)
 _ASYNC_CODEACT_ANALYSIS = _off_the_loop(run_codeact_analysis)
+_ASYNC_STABILITY_AUDIT = _off_the_loop(run_discovery_stability_audit)
 _ASYNC_CONSULT_ADVISOR = _off_the_loop(consult_advisor)
 _ASYNC_RUN_METHOD = _off_the_loop(run_method)
 _ASYNC_ANALYSIS_TOOLS = [
@@ -463,7 +466,7 @@ statistical_interpreter = _agent(
     tools=[_ASYNC_PROPOSE_FEATURE, _ASYNC_DEFINE_PHENOTYPE, _ASYNC_SYNTHESIZE_PHENOTYPE,
            _ASYNC_SURVIVAL_SCREEN, _ASYNC_SUBGROUP, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED,
            _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS, _ASYNC_COMPETING_RISK, _ASYNC_CODEACT_ANALYSIS,
-           _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, _ASYNC_CONSULT_ADVISOR,
+           _ASYNC_STABILITY_AUDIT, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, _ASYNC_CONSULT_ADVISOR,
            update_working_hypothesis, post_agent_message],
     output_key="statistical_interpretation",
 )
@@ -493,7 +496,7 @@ critic_agent = _agent(
     tools=[declare_confounders, exclude_features, _ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE,
            _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS,
            _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_COMPETING_RISK, _ASYNC_CODEACT_ANALYSIS,
-           _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, open_conflict, post_agent_message],
+           _ASYNC_STABILITY_AUDIT, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, open_conflict, post_agent_message],
     output_key="critique",
 )
 defender_agent = _agent(
@@ -548,12 +551,37 @@ gapcheck_agent = GapCheckRunner(
     name="gapcheck_agent",
     description="Deterministic GapChecker: compares rounds and escalates to end the loop once search saturates.",
 )
+phenotype_evolver = _agent(
+    "phenotype_evolver",
+    "Dedicated Gen-1/Gen-2 phenotype evolution specialist inventing dynamical resilience, decoupling, and drift biomarkers.",
+    "You are the Autonomous Phenotype Evolver dispatched by EvolutionGate.\n"
+    "Review the evolution brief ({evolution_brief?}), prior cross-outcome registry ({prior_cross_outcome_memory?}), "
+    "and surprise anomalies ({surprise_board?}).\n"
+    "Your goal is to evolve 1 to 2 distinct Gen-1/Gen-2 descendant phenotypes via `synthesize_phenotype(..., parent_column=...)` "
+    "that directly overcome diagnosed failure modes (incumbent_collapse -> orthogonalize; missingness_bias/wear_rho -> wear-normalize; "
+    "weak fitness -> pivot to dynamical constructs using the pre-injected Temporal Resilience Grammar: "
+    "`event_recovery_rate`, `cross_modal_coupling`, `baseline_drift_slope`, `lagged_autocorr`, `state_transition_rate`, "
+    "`personal_zscore`, OR 48-bin `panel='hour'` circadian/autonomic dynamics).\n"
+    "After synthesizing each descendant, check its `evolution.fitness`, `reliability_icc`, and optionally run "
+    "`run_discovery_stability_audit` on the top descendant to confirm sign_consistency >= 0.85. "
+    "Avoid repeating constructs already explored in other outcomes unless explicitly testing generalization or a new temporal scale.",
+    tier="reasoning",
+    thinking="MEDIUM",
+    temperature=0.4,
+    tools=[_ASYNC_SYNTHESIZE_PHENOTYPE, _ASYNC_STABILITY_AUDIT, _ASYNC_INCUMBENT_BENCHMARK, post_agent_message],
+    output_key="evolution_summary",
+)
+evolution_gate = EvolutionGate(
+    name="evolution_gate",
+    description="Mandatory Gen-1/Gen-2 evolution gate: dispatches phenotype_evolver when Gen-0 constructs need evolution.",
+    sub_agents=[phenotype_evolver],
+)
 discovery_loop = LoopAgent(
     name="discovery_loop",
-    description="Phases B&C: iterate deepening parallel search, adversarial validation, supervisor monitoring, and specialist routing.",
+    description="Phases B&C: iterate deepening parallel search, adversarial validation, mandatory phenotype evolution, supervisor monitoring, and specialist routing.",
     max_iterations=MAX_DISCOVERY_ROUNDS,
     sub_agents=[search_agent, method_runner, dual_track, critic_agent, defender_agent,
-                gap_finder, supervisor_monitor, specialist_router, gapcheck_agent],
+                evolution_gate, gap_finder, supervisor_monitor, specialist_router, gapcheck_agent],
 )
 
 # --- Phase D/E/F: Parallel Debate + Deep Research + Strategy + Artifacts + Verified Report ------

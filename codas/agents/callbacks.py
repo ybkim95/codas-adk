@@ -13,6 +13,7 @@ from codas.agents import verifiers
 from codas.agents.numeric_audit import verify_and_correct
 from codas.aou.privacy import (
     aou_mode,
+    egress_sanitize_text,
     mask_small_counts_in_text,
     sanitize_shared_state,
     sanitize_tool_response,
@@ -44,6 +45,57 @@ _TURN_CAP_EXEMPT = frozenset({
     "record_gap_analysis", "record_debate", "record_lessons",
     "update_working_hypothesis", "post_agent_message", "open_conflict", "resolve_conflict",
 })
+
+
+class ToolFailureType:
+    """Deterministic taxonomy of tool errors for reliability auditing and self-healing telemetry."""
+
+    INVALID_ARGUMENT = "INVALID_ARGUMENT"
+    MISSING_COLUMN = "MISSING_COLUMN"
+    INSUFFICIENT_DATA = "INSUFFICIENT_DATA"
+    STATISTICAL_ASSUMPTION = "STATISTICAL_ASSUMPTION"
+    NUMERICAL_FAILURE = "NUMERICAL_FAILURE"
+    SANDBOX_REJECTION = "SANDBOX_REJECTION"
+    TIMEOUT = "TIMEOUT"
+    EXTERNAL_API_ERROR = "EXTERNAL_API_ERROR"
+    BUDGET_EXCEEDED = "BUDGET_EXCEEDED"
+    EXPECTED_REJECTION = "EXPECTED_REJECTION"
+    IMPLEMENTATION_ERROR = "IMPLEMENTATION_ERROR"
+
+
+_PREVENTABLE_FAILURES = frozenset({
+    ToolFailureType.INVALID_ARGUMENT,
+    ToolFailureType.MISSING_COLUMN,
+    ToolFailureType.SANDBOX_REJECTION,
+    ToolFailureType.BUDGET_EXCEEDED,
+    ToolFailureType.IMPLEMENTATION_ERROR,
+})
+
+
+def classify_tool_error(tool_name: str, error_msg: str) -> str:
+    """Classify a tool error message into a deterministic ToolFailureType."""
+    msg = str(error_msg or "").lower()
+    if "tool call budget" in msg or "budget" in msg and "exhausted" in msg:
+        return ToolFailureType.BUDGET_EXCEEDED
+    if "timeout" in msg or "timed out" in msg or "exceeded" in msg and "s timeout" in msg:
+        return ToolFailureType.TIMEOUT
+    if "disallowed" in msg or "sandbox" in msg and ("rejected" in msg or "syntax" in msg or "must return" in msg):
+        return ToolFailureType.SANDBOX_REJECTION
+    if "not a column" in msg or "unknown feature" in msg or "no monthly trajectory column" in msg or "not in" in msg and "column" in msg:
+        return ToolFailureType.MISSING_COLUMN
+    if "too few" in msg or "insufficient" in msg or "no observations" in msg or "fewer than" in msg or "zero variance" in msg:
+        return ToolFailureType.INSUFFICIENT_DATA
+    if "converge" in msg or "singular" in msg or "not estimable" in msg or "non-finite" in msg:
+        return ToolFailureType.NUMERICAL_FAILURE
+    if "connection" in msg or "http" in msg or "429" in msg or "temporarily unavailable" in msg or "network" in msg:
+        return ToolFailureType.EXTERNAL_API_ERROR
+    if "registration" in msg or "premature" in msg or "already registered" in msg or "at most" in msg or "outcome-blind" in msg:
+        return ToolFailureType.EXPECTED_REJECTION
+    if "requires a time-to-event" in msg or "no competing-event" in msg or "no discovery-share" in msg:
+        return ToolFailureType.STATISTICAL_ASSUMPTION
+    if "attributeerror" in msg or "nameerror" in msg or "typeerror" in msg or "keyerror" in msg or "valueerror" in msg:
+        return ToolFailureType.IMPLEMENTATION_ERROR
+    return ToolFailureType.INVALID_ARGUMENT
 
 
 def _max_tools_per_turn() -> int:
@@ -99,15 +151,46 @@ def before_tool_guardrail(tool: Any, args: dict[str, Any], tool_context: Any) ->
 def after_tool_logger(
     tool: Any, args: dict[str, Any], tool_context: Any, tool_response: dict[str, Any]
 ) -> dict[str, Any] | None:
-    """Log deterministic tool completion. Outside AoU mode the response passes through unchanged; in
-    AoU mode the model gets a copy with row-level payloads dropped and counts of 1-20 masked, and the
-    memory keys the prompts interpolate are masked the same way."""
-    status = "error" if isinstance(tool_response, dict) and "error" in tool_response else "ok"
-    LOGGER.info("Tool end: %s status=%s", getattr(tool, "name", tool), status)
+    """Log deterministic tool completion, classify tool errors into ``tool_error_telemetry``,
+    warn agents when turn tool budget is nearly exhausted, and enforce AoU small-cell masking."""
+    tool_name = str(getattr(tool, "name", tool) or "")
+    is_err = isinstance(tool_response, dict) and bool(tool_response.get("error"))
+    status = "error" if is_err else "ok"
+    LOGGER.info("Tool end: %s status=%s", tool_name, status)
+
+    st = getattr(tool_context, "state", None)
+    enriched: dict[str, Any] | None = None
+    if isinstance(st, dict):
+        if is_err:
+            err_kind = classify_tool_error(tool_name, str(tool_response.get("error") or ""))
+            tel = dict(st.get("tool_error_telemetry") or {})
+            by_type = dict(tel.get("by_type") or {})
+            by_tool = dict(tel.get("by_tool") or {})
+            by_type[err_kind] = int(by_type.get(err_kind, 0)) + 1
+            by_tool[tool_name] = int(by_tool.get(tool_name, 0)) + 1
+            tel["total"] = int(tel.get("total", 0)) + 1
+            tel["preventable"] = int(tel.get("preventable", 0)) + (1 if err_kind in _PREVENTABLE_FAILURES else 0)
+            tel["by_type"] = by_type
+            tel["by_tool"] = by_tool
+            st["tool_error_telemetry"] = tel
+            enriched = {**tool_response, "error_type": err_kind}
+        # Surface remaining turn budget warning when <= 5 exploration calls remain so agents synthesize cleanly.
+        cap = _max_tools_per_turn()
+        if cap > 0 and tool_name not in _TURN_CAP_EXEMPT and isinstance(tool_response, dict):
+            inv = str(getattr(tool_context, "invocation_id", "") or "")
+            agent_name = str(getattr(tool_context, "agent_name", "") or "")
+            branch = str(getattr(tool_context, "branch", "") or "")
+            round_no = len(st.get("rounds") or [])
+            used = _TURN_TOOL_COUNTS.get((inv, agent_name, branch, round_no), 0)
+            rem = max(0, cap - used)
+            if 0 < rem <= 5:
+                enriched = {**(enriched or tool_response),
+                            "_budget_notice": f"{rem} exploration tool call(s) remaining in this turn; synthesize findings soon."}
+
     if not aou_mode():
-        return None
-    sanitize_shared_state(getattr(tool_context, "state", None))
-    return sanitize_tool_response(tool_response)
+        return enriched
+    sanitize_shared_state(st)
+    return sanitize_tool_response(enriched if enriched is not None else tool_response)
 
 
 def remember_goal(callback_context: Any) -> None:
@@ -124,8 +207,32 @@ def remember_goal(callback_context: Any) -> None:
 
 
 def before_model_logger(callback_context: Any, llm_request: Any) -> None:
-    """Log model calls and leave policy enforcement to deterministic tools."""
+    """Log model calls and enforce the single-chokepoint AoU EgressGuard on every outbound LLM payload."""
     LOGGER.info("Model call: agent=%s", getattr(callback_context, "agent_name", "unknown"))
+    if not aou_mode() or llm_request is None:
+        return None
+    sanitized_parts = 0
+    rules_hit: list[str] = []
+    for content in getattr(llm_request, "contents", None) or []:
+        for part in getattr(content, "parts", None) or []:
+            txt = getattr(part, "text", None)
+            if isinstance(txt, str) and txt:
+                clean, rules = egress_sanitize_text(txt)
+                if rules:
+                    part.text = clean
+                    sanitized_parts += 1
+                    rules_hit.extend(rules)
+    st = getattr(callback_context, "state", None)
+    if isinstance(st, dict):
+        aud = dict(st.get("egress_guard_audits") or {"inspected": 0, "sanitized": 0, "rules": {}})
+        aud["inspected"] = int(aud.get("inspected", 0)) + 1
+        if sanitized_parts:
+            aud["sanitized"] = int(aud.get("sanitized", 0)) + sanitized_parts
+            rmap = dict(aud.get("rules") or {})
+            for r in rules_hit:
+                rmap[r] = int(rmap.get(r, 0)) + 1
+            aud["rules"] = rmap
+        st["egress_guard_audits"] = aud
     return None
 
 

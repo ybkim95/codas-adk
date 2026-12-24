@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, AsyncGenerator
 
@@ -39,6 +40,7 @@ from codas.agents.callbacks import report_grounding_audit
 from codas.agents.tools import (
     analyses_counts,
     analyses_digest,
+    backscore_synthesized_phenotypes,
     check_convergence,
     debate_candidates,
     run_discovery_round,
@@ -72,6 +74,28 @@ class SearchRunner(BaseAgent):
         working = dict(before)
         tctx = SimpleNamespace(state=working, actions=SimpleNamespace(escalate=False))
         summary = await asyncio.to_thread(run_discovery_round, tctx)
+        await asyncio.to_thread(backscore_synthesized_phenotypes, working)
+        # Surprise-driven discovery scan (strictly discovery split, aggregate-only, once on Round 1)
+        if not working.get("surprise_scanned") and working.get("csv_path") and working.get("target_column"):
+            def _run_surprise() -> dict[str, Any]:
+                from codas.core import surprise as surprise_mod
+                from codas.core.data import read_csv_dataset
+
+                df = read_csv_dataset(Path(str(working["csv_path"])))
+                excl = set(working.get("excluded_columns") or []) | set(working.get("context_columns") or []) | set(working.get("availability_columns") or [])
+                excl |= {str(working.get("target_column") or ""), str(working.get("survival_time_column") or ""), str(working.get("competing_event_column") or "")}
+                feats = [c for c in df.columns if c not in excl]
+                strata = [c for c in (working.get("confounder_columns") or []) if c in df.columns]
+                return surprise_mod.scan_surprises(df, feats, str(working["target_column"]), strata)
+
+            try:
+                surp = await asyncio.to_thread(_run_surprise)
+                working["surprise_scanned"] = True
+                working["surprise_findings"] = {k: v for k, v in surp.items() if k != "summary"}
+                s_txt = str(surp.get("summary") or "")
+                working["surprise_board"] = mask_small_counts_in_text(s_txt) if aou_mode() else s_txt
+            except Exception:  # noqa: BLE001
+                working["surprise_scanned"] = True
         delta = _state_diff(before, working)
         if aou_mode():
             sanitize_shared_state(delta)
@@ -333,6 +357,81 @@ class SpecialistRouter(BaseAgent):
             content=types.Content(role="model", parts=[types.Part(
                 text=f"Specialist router: dispatching methodological_specialist for high-severity conflict(s): {reasons}."
             )]),
+        )
+        for agent in self.sub_agents:
+            async for event in agent.run_async(ctx):
+                yield event
+
+
+class EvolutionGate(BaseAgent):
+    """Mandatory Phenotype Evolution Gate inside ``discovery_loop``: after Round 1 discovery evidence
+    and fitness backscoring, dispatches ``phenotype_evolver`` when Gen-0 phenotypes have not yet been
+    evolved into Gen-1/Gen-2 descendants (targeting Physiological Resilience, Cross-Modal Decoupling,
+    Baseline Drift, incumbent orthogonalization, or wear-bias removal)."""
+
+    conditional_children: bool = True
+
+    async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+        from codas.agents.tools import _SYNTHESIS_BUDGET
+
+        state = dict(ctx.session.state)
+        round_no = len(state.get("rounds") or [])
+        syn = list(state.get("synthesized_phenotypes") or [])
+        has_panels = bool(state.get("days_csv_path") or state.get("hours_csv_path"))
+        gen_ge1 = sum(1 for s in syn if int(s.get("generation") or 0) >= 1)
+        evo_runs = int(state.get("evolution_gate_runs") or 0)
+        fast_fail = bool(state.get("fast_fail_null"))
+
+        should_run = bool(
+            self.sub_agents
+            and has_panels
+            and not fast_fail
+            and round_no >= 1
+            and evo_runs < 2
+            and gen_ge1 < 2
+            and len(syn) < _SYNTHESIS_BUDGET
+        )
+        if not should_run:
+            yield Event(
+                author=self.name,
+                invocation_id=ctx.invocation_id,
+                branch=ctx.branch,
+                content=types.Content(role="model", parts=[types.Part(
+                    text=f"EvolutionGate: skipped (round={round_no}, gen>=1={gen_ge1}, total_syn={len(syn)}/{_SYNTHESIS_BUDGET})."
+                )]),
+            )
+            return
+
+        # Build concise failure-informed evolution brief for phenotype_evolver
+        lines = [
+            f"Mandatory Phenotype Evolution Pass #{evo_runs + 1} (after round {round_no}, budget {len(syn)}/{_SYNTHESIS_BUDGET}):",
+            "Current synthesized phenotypes & fitness diagnostics:",
+        ]
+        for s in syn:
+            ev = s.get("evolution") or {}
+            lines.append(
+                f"- `{s.get('column')}` (panel={s.get('panel', 'day')}, gen={s.get('generation', 0)}, "
+                f"ICC={s.get('reliability_icc')}, wear_rho={s.get('max_wear_rho')}, "
+                f"inc_rho={s.get('max_incumbent_rho')}, fitness={ev.get('fitness')}, "
+                f"resid_p={ev.get('residual_p')}, half_ok={ev.get('half_split_consistent')}, "
+                f"reason={s.get('fitness_reason')})"
+            )
+        flags = list(state.get("consistency_flags") or [])
+        if flags:
+            lines.append("Active failure modes / consistency flags to mutate around:")
+            for fl in flags[:6]:
+                lines.append(f"  * {fl.get('feature')}: {fl.get('kind')} — {str(fl.get('detail') or '')[:140]}")
+        brief = "\n".join(lines)
+        if aou_mode():
+            brief = mask_small_counts_in_text(brief)
+        yield Event(
+            author=self.name,
+            invocation_id=ctx.invocation_id,
+            branch=ctx.branch,
+            content=types.Content(role="model", parts=[types.Part(
+                text=f"EvolutionGate: dispatching phenotype_evolver (gen>=1={gen_ge1}, total={len(syn)}/{_SYNTHESIS_BUDGET})."
+            )]),
+            actions=EventActions(state_delta={"evolution_brief": brief, "evolution_gate_runs": evo_runs + 1}),
         )
         for agent in self.sub_agents:
             async for event in agent.run_async(ctx):

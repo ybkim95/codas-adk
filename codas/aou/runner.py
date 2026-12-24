@@ -164,6 +164,54 @@ def _describe(covariate: Any) -> str:
 OUTCOME_TIMEOUT_MIN = float(os.getenv("CODAS_OUTCOME_TIMEOUT_MIN", "120"))
 
 
+def unwrap_exception_group(exc: BaseException) -> list[dict[str, str]]:
+    """Recursively unwrap Python 3.11+ BaseExceptionGroup / ExceptionGroup into concrete leaf errors."""
+    import traceback as _tb
+
+    leaves: list[dict[str, str]] = []
+    if hasattr(exc, "exceptions") and isinstance(getattr(exc, "exceptions"), tuple):
+        for sub in exc.exceptions:
+            leaves.extend(unwrap_exception_group(sub))
+    else:
+        tb_lines = _tb.format_exception(type(exc), exc, exc.__traceback__)
+        leaves.append({
+            "type": type(exc).__name__,
+            "message": str(exc)[:400],
+            "traceback_tail": "".join(tb_lines[-6:])[:1200],
+        })
+    return leaves
+
+
+def _write_checkpoint(csv: Path, state: dict[str, Any], *, last_agent: str, status: str = "in_progress",
+                      error_leaves: list[dict[str, str]] | None = None) -> None:
+    """Atomically write a strictly masked aggregate checkpoint so long runs never lose progress on failure."""
+    try:
+        ck_path = csv.with_name(f"{csv.stem}_checkpoint.json")
+        snap: dict[str, Any] = {
+            "status": status,
+            "last_agent": last_agent,
+            "rounds": len(state.get("rounds") or []),
+            "target_column": state.get("target_column"),
+            "confounder_columns": state.get("confounder_columns"),
+            "a_priori_hypotheses": state.get("a_priori_hypotheses"),
+            "working_hypotheses": state.get("working_hypotheses"),
+            "synthesized_phenotypes": state.get("synthesized_phenotypes"),
+            "analyses_counts": state.get("analyses_counts"),
+            "tool_error_telemetry": state.get("tool_error_telemetry"),
+            "codeact_ledger": state.get("codeact_ledger"),
+            "open_conflicts": state.get("open_conflicts"),
+            "consistency_flags": state.get("consistency_flags"),
+        }
+        if error_leaves:
+            snap["failure_context"] = error_leaves
+        safe = mask_small_counts(snap)
+        tmp = ck_path.with_name(ck_path.name + ".tmp")
+        tmp.write_text(json.dumps(safe, indent=2, default=str), encoding="utf-8")
+        tmp.replace(ck_path)
+    except Exception:  # noqa: BLE001 - checkpointing must never break execution
+        pass
+
+
 async def _run_agents_async(csv: Path, goal: str, on_tool_call: Any = None,
                             context_columns: list[str] | None = None,
                             recorder: TraceRecorder | None = None, on_agent: Any = None,
@@ -189,18 +237,36 @@ async def _run_agents_async(csv: Path, goal: str, on_tool_call: Any = None,
     runner = Runner(app=App(name="codas_aou", root_agent=root_agent, plugins=[plugin]), session_service=sessions)
     message = types.Content(role="user", parts=[types.Part(text=goal)])
     speaking = None
-    async for event in runner.run_async(user_id="aou", session_id=sid, new_message=message):
-        if recorder is not None:
-            recorder.record(event)
-        if on_agent and event.author != speaking:
-            speaking = event.author
-            on_agent(speaking)
-        for part in getattr(getattr(event, "content", None), "parts", None) or []:
-            call = getattr(part, "function_call", None)
-            if call and on_tool_call:
-                on_tool_call(event.author, call.name)
+    try:
+        async for event in runner.run_async(user_id="aou", session_id=sid, new_message=message):
+            if recorder is not None:
+                recorder.record(event)
+            if event.author != speaking:
+                if speaking is not None:
+                    cur = await sessions.get_session(app_name="codas_aou", user_id="aou", session_id=sid)
+                    if cur is not None:
+                        _write_checkpoint(csv, dict(cur.state), last_agent=str(speaking))
+                speaking = event.author
+                if on_agent:
+                    on_agent(speaking)
+            for part in getattr(getattr(event, "content", None), "parts", None) or []:
+                call = getattr(part, "function_call", None)
+                if call and on_tool_call:
+                    on_tool_call(event.author, call.name)
+    except BaseException as exc:
+        leaves = unwrap_exception_group(exc)
+        cur = await sessions.get_session(app_name="codas_aou", user_id="aou", session_id=sid)
+        if cur is not None:
+            _write_checkpoint(csv, dict(cur.state), last_agent=str(speaking or "unknown"),
+                              status="failed", error_leaves=leaves)
+        if hasattr(exc, "exceptions"):
+            summary = "; ".join(f"{l['type']}: {l['message']}" for l in leaves)
+            raise RuntimeError(f"Unwrapped TaskGroup failure at agent={speaking}: {summary}") from exc
+        raise
     session = await sessions.get_session(app_name="codas_aou", user_id="aou", session_id=sid)
-    return dict(session.state)
+    final_state = dict(session.state)
+    _write_checkpoint(csv, final_state, last_agent=str(speaking or "done"), status="completed")
+    return final_state
 
 
 def run_agents(csv: str | Path, goal: str, on_tool_call: Any = None,
@@ -269,6 +335,8 @@ STATE_KEYS = ("target_column", "confounder_columns", "excluded_columns", "contex
               "withdrawn_hypotheses", "gap_analysis", "methods_explored", "constraints", "candidate_debates",
               "lessons", "report_review", "grounding_issues", "verification_audit", "evidence_ledger",
               "consistency_flags", "preflight", "working_hypotheses", "agent_board", "open_conflicts",
+              "tool_error_telemetry", "codeact_ledger", "advisor_consultations", "surprise_board",
+              "stability_audits", "power_assessments", "world_model_summary", "evolution_history",
               "supervisor_log", "handoff_firewall_warnings", "fast_fail_null", "advisor_consultations",
               "routing_hints", "eda", "signal_map", "quality_rules", "extraction_qc",
               "literature_evidence", "literature_status", "literature_store", "construct_of", "citations",
@@ -961,14 +1029,24 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
                 month_cols_str = f" — raw columns ONLY (NEVER pass syn_* synthesized features): {', '.join(mcols[:12])}"
             except Exception:
                 month_cols_str = " — raw daily columns ONLY (NEVER pass syn_* synthesized features)"
+        from codas.aou import capabilities as cap_mod
+
         opt_note = (
             "Optional longitudinal tables in this run: "
             f"repeated-measures panel = {'available (may call run_mixed_model)' if has_panel else 'UNAVAILABLE (do NOT call run_mixed_model)'}; "
             f"monthly trajectory store = {'available (may call run_trajectory_analysis' + month_cols_str + ')' if has_months else 'UNAVAILABLE (do NOT call run_trajectory_analysis)'}; "
             f"competing-risk death column = {'available (may call run_competing_risk_analysis)' if has_competing else 'UNAVAILABLE (do NOT call run_competing_risk_analysis)'}; "
-            f"intraday 48-bin hour-profile store = {'available (may call synthesize_phenotype(..., panel=\"hour\") with columns: ' + hour_st['hour_signals'] + ')' if has_hours else 'UNAVAILABLE'}."
+            f"intraday 48-bin hour-profile store = {'available (may call synthesize_phenotype(..., panel=\"hour\") with columns: ' + hour_st['hour_signals'] + ')' if has_hours else 'UNAVAILABLE'}. "
+            + cap_mod.capability_prompt_note(cdr)
         )
-        cross_mem = memory.summarize_for_prompt(out, exclude_stem=spec.name)
+        from codas.core import world_model
+
+        cross_mem = "\n\n".join(
+            part for part in (
+                memory.summarize_for_prompt(out, exclude_stem=spec.name),
+                world_model.summarize_for_prompt(out, exclude_stem=spec.name),
+            ) if part
+        )
         state = run_agents(csv, goal, on_tool_call, context, recorder=recorder,
                            on_agent=on_agent,
                            state={"covariate_imputations": COVARIATE_IMPUTATIONS,
@@ -978,6 +1056,8 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
                                   "competing_event_column": COMPETING_EVENT_COLUMN if has_competing else "",
                                   "prior_lessons": list(lessons or []),
                                   "prior_cross_outcome_memory": cross_mem,
+                                  "world_model_dir": str(out),
+                                  "outcome_stem": spec.name,
                                   "optional_tables_note": opt_note,
                                   # for the report; the goal states the rules without the sealed controls'
                                   "quality_rules": cohort.quality_rules(spec, negative_controls=True),
@@ -1001,10 +1081,17 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
         state["report"] = ("_The sealed holdout was left unopened in this run: nothing was registered or tested on "
                            f"it, so nothing here is confirmed._\n\n{state.get('report') or ''}")
     if tested:
+        next_alpha = ledger_book.summary(out, holdout_key(spec, cdr)).get("next_level")
+        # Apply discovery-split stability/power gating on powered cohorts (n >= 200);
+        # small synthetic E2E fixtures (<200 rows) test full holdout replay of every registered phenotype.
+        n_disc = int((state.get("fact_sheet") or {}).get("rows") or 0)
+        gate_flag = os.getenv("CODAS_GATE_DISCOVERY_NULL", "auto").strip().lower()
+        use_gate = (n_disc >= 200) if gate_flag == "auto" else (gate_flag not in ("0", "false", "no", "off"))
         prereg = preregister(state, out, spec.name, survival_time=FOLLOWUP_COLUMN if is_survival(spec) else None,
                              max_exploratory=MAX_EXPLORATORY_HYPOTHESES,
                              exclude_conceded=EXCLUDE_CONCEDED,
-                             gate_discovery_null=True,
+                             gate_discovery_null=use_gate,
+                             allocated_alpha=next_alpha,
                              negative_controls=[c.name for c in spec.negative_controls],
                              positive_controls=list(spec.positive_controls),
                              availability=cohort.availability_columns(spec),
@@ -1057,7 +1144,10 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
     _with_references(state)
     summary = {**save_outputs(state, spec.name, out_dir, recorder), "holdout_tested": tested}
     try:
+        from codas.core import world_model
+
         memory.record_outcome(out, spec.name, label or spec.outcome.name, state, state.get("confirmation"))
+        world_model.ingest_outcome(out, spec.name, mask_small_counts(state))
     except Exception:  # noqa: BLE001 - cross-outcome memory persistence must never abort a finished run
         pass
     if tested:  # what an independent cohort needs to test the same hypotheses the same way

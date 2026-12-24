@@ -1116,10 +1116,15 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
     ``panel='hour'`` for the 48-bin intraday hour-of-day x weekday/weekend profile store
     (``row, half, is_weekend, hour, <signals>``; ideal for circadian phase, morning surge, nocturnal
     dipping, and weekday-vs-weekend shift without scanning terabytes of minute-level data).
-    Only ``np`` (numpy), ``pd`` (pandas), ``math``, and ``scipy_stats`` are available (no imports, no
-    file/network access). The code is AST-validated, run in an isolated subprocess with determinism &
-    temporal split-half ICC reliability checks, hashed (SHA-256) for exact sealed-holdout replay, and
-    added as a ``syn_<name>_<hash>`` column."""
+    Pre-injected helpers: ``np``, ``pd``, ``math``, ``scipy_stats``, PLUS structured Temporal Resilience
+    Grammar primitives for ``panel='day'``:
+    - ``event_recovery_rate(days, col, z_thresh=1.0, direction='drop'|'spike', min_events=3)`` (Physiological Resilience)
+    - ``cross_modal_coupling(days, col_x, col_y, lag=0|1)`` (Cross-Modal Decoupling)
+    - ``baseline_drift_slope(days, col)`` (Longitudinal within-person drift in SD/30d)
+    - ``lagged_autocorr(days, col, lag=1)`` (Critical slowing down / physiological inertia)
+    - ``state_transition_rate(days, col)`` (Dynamic regime switching frequency)
+    - ``personal_zscore(days, col)`` (Within-person MAD excursion burden)
+    No imports or file/network access allowed. Pass ``parent_column`` when evolving a Gen-1/Gen-2 descendant."""
     state = tool_context.state
     panel_kind = (panel or "day").strip().lower()
     if panel_kind not in ("day", "hour"):
@@ -1177,6 +1182,21 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
                 inc_rhos[inc] = round(float(r), 4)
         max_inc = max((abs(v) for v in inc_rhos.values()), default=0.0)
 
+        # Cross-outcome 3-level duplicate check (computational AST + semantic family + empirical)
+        dup_info: dict[str, Any] = {"is_duplicate": False}
+        wm_dir = str(state.get("world_model_dir") or "").strip()
+        if wm_dir:
+            try:
+                from codas.core import world_model
+
+                dup_info = world_model.check_duplicate_phenotype(
+                    Path(wm_dir), name, code, exclude_stem=str(state.get("outcome_stem") or ""),
+                )
+            except Exception:  # noqa: BLE001
+                dup_info = {"is_duplicate": False}
+        if max_inc >= 0.85:
+            dup_info["empirical_incumbent_duplicate"] = True
+
         parent = (parent_column or "").strip()
         parent_gen = next((int(s.get("generation", 0)) for s in existing if s.get("column") == parent), -1)
         record: dict[str, Any] = {
@@ -1187,6 +1207,7 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             "generation": parent_gen + 1 if parent else 0,
             "max_wear_rho": round(max_wear, 4),
             "max_incumbent_rho": round(max_inc, 4),
+            "cross_outcome_duplicate": dup_info if dup_info.get("is_duplicate") or dup_info.get("empirical_incumbent_duplicate") else None,
         }
 
         out: dict[str, Any] = {
@@ -1198,9 +1219,11 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             "distribution": summary,
             "max_wear_rho": record["max_wear_rho"],
             "incumbent_correlations": inc_rhos,
+            **({"cross_outcome_duplicate_warning": dup_info} if record["cross_outcome_duplicate"] else {}),
         }
         target = str(state.get("target_column") or "")
         if registration_open(state) or target not in table.columns:
+            record["fitness_reason"] = "outcome_blind_phase_a_pending_backscore"
             out["note"] = ("Synthesized and verified. Outcome association is withheld until registration closes "
                            "(outcome-blind). Register an a-priori hypothesis on this column name or screen it in discovery.")
         else:
@@ -1208,12 +1231,17 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             if time_col and time_col not in table.columns:
                 time_col = None
             confs = [c for c in state.get("confounder_columns") or [] if c in table.columns and c != time_col]
-            evo = feature_sandbox.evolution_fitness(
-                table[col], table, target, confs, incumbents,
-                time_col=time_col, availability=avail, reliability_icc=meta["reliability_icc"],
-            )
-            record["evolution"] = evo
-            out["evolution"] = evo
+            try:
+                evo = feature_sandbox.evolution_fitness(
+                    table[col], table, target, confs, incumbents,
+                    time_col=time_col, availability=avail, reliability_icc=meta["reliability_icc"],
+                )
+                record["evolution"] = evo
+                record["fitness_reason"] = "scored"
+                out["evolution"] = evo
+            except Exception as exc:  # noqa: BLE001 - never crash discovery on fitness scoring edge case
+                record["fitness_reason"] = f"scoring_error:{type(exc).__name__}:{str(exc)[:100]}"
+                out["fitness_reason"] = record["fitness_reason"]
             state["unscreened_features"] = int(state.get("unscreened_features") or 0) + 1
             out["note"] = ("Synthesized and scored against confounders and standard incumbents. It will be screened "
                            "in the next discovery round; evolve further via parent_column if fitness or ICC can improve.")
@@ -1236,6 +1264,63 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             state["eda"] = mask_small_counts(dossier) if aou_mode() else dossier
         _refresh_evidence_ledger(state)
     return _json_safe(out)
+
+
+def backscore_synthesized_phenotypes(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Deterministically score ``evolution_fitness`` for every Phase A synthesized phenotype once
+    registration closes, ensuring 100% fitness accounting (zero unexplained ``fitness=null``)."""
+    if registration_open(state):
+        return []
+    syn = [dict(s) for s in (state.get("synthesized_phenotypes") or [])]
+    if not syn:
+        return []
+    path = _resolve_csv_path(state.get("csv_path"), "")
+    target = str(state.get("target_column") or "")
+    if path is None or not path.exists() or not target:
+        return []
+    table = _read_csv_cached(path)
+    if target not in table.columns:
+        return []
+    time_col = str(state.get("survival_time_column") or "").strip() or None
+    if time_col and time_col not in table.columns:
+        time_col = None
+    confs = [c for c in state.get("confounder_columns") or [] if c in table.columns and c != time_col]
+    avail = [c for c in state.get("availability_columns") or [] if c in table.columns]
+
+    updated = False
+    scored_rows: list[dict[str, Any]] = []
+    for rec in syn:
+        if rec.get("evolution") and rec["evolution"].get("fitness") is not None:
+            rec.setdefault("fitness_reason", "scored")
+            continue
+        col = str(rec.get("column") or "")
+        if not col or col not in table.columns:
+            rec["fitness_reason"] = "column_not_in_discovery_table"
+            updated = True
+            continue
+        incumbents = _select_incumbents(table, state, exclude_feature=col)
+        try:
+            evo = feature_sandbox.evolution_fitness(
+                table[col], table, target, confs, incumbents,
+                time_col=time_col, availability=avail, reliability_icc=rec.get("reliability_icc"),
+            )
+            rec["evolution"] = evo
+            rec["fitness_reason"] = "scored" if evo.get("residual_effect") is not None else "insufficient_data_or_zero_variance"
+            scored_rows.append({"column": col, "fitness": evo.get("fitness"), "residual_p": evo.get("residual_p")})
+        except Exception as exc:  # noqa: BLE001
+            rec["fitness_reason"] = f"scoring_error:{type(exc).__name__}:{str(exc)[:100]}"
+        updated = True
+
+    if updated:
+        state["synthesized_phenotypes"] = syn
+        state["feature_evolution"] = [
+            {"column": s.get("column"), "name": s.get("name"), "parent": s.get("parent_column"),
+             "generation": s.get("generation", 0), "icc": s.get("reliability_icc"),
+             "fitness": (s.get("evolution") or {}).get("fitness"),
+             "fitness_reason": s.get("fitness_reason")}
+            for s in syn
+        ]
+    return scored_rows
 
 
 def record_data_memo(memo_json: str, tool_context: ToolContext) -> dict[str, Any]:
@@ -1555,8 +1640,9 @@ def run_sensitivity_battery(feature: str, tool_context: ToolContext) -> dict[str
 
 def run_trajectory_analysis(feature: str, tool_context: ToolContext) -> dict[str, Any]:
     """Longitudinal pre-diagnostic trajectory and 6-month lagged time-varying Cox analysis on the discovery
-    share's monthly block store (when available). Separates early/persistent risk factors (diverging years before
-    diagnosis) from late prodromal reverse-causation signals (diverging only immediately prior to diagnosis)."""
+    share's monthly block store (when available). Accepts either a cohort baseline column (e.g. ``act_steps_mean``)
+    or a raw monthly block column (e.g. ``act_steps``). Separates early/persistent risk factors (diverging years
+    before diagnosis) from late prodromal reverse-causation signals (diverging only immediately prior to diagnosis)."""
     def body(frame, design):
         mpath = str(tool_context.state.get("months_csv_path") or "").strip()
         if not mpath or not Path(mpath).exists():
@@ -1564,10 +1650,18 @@ def run_trajectory_analysis(feature: str, tool_context: ToolContext) -> dict[str
         if not design["time"]:
             raise _Refused("Trajectory analysis requires a time-to-event outcome with a follow-up time column.")
         months = read_csv_dataset(Path(mpath))
+        avail_mcols = [c for c in months.columns if c not in ("row", "block", "days")]
         name = feature.strip()
-        data = _with_features(frame, design, [name])
+        if name in avail_mcols:
+            # Raw monthly block column passed directly — scale using corresponding baseline *_mean if present.
+            baseline_col = f"{name}_mean" if f"{name}_mean" in frame.columns else None
+            data = frame
+            feat_arg = baseline_col or name
+        else:
+            data = _with_features(frame, design, [name])
+            feat_arg = name
         return clinical_eval.discovery_trajectory(
-            data, months, name, design["target"], design["time"],
+            data, months, feat_arg, design["target"], design["time"],
             block_days=int(tool_context.state.get("month_block_days") or 30),
             lag_days=int(tool_context.state.get("cohort_lag_days") or 90),
             min_cases=SMALL_CELL_MAX if aou_mode() else 5,
@@ -1640,28 +1734,72 @@ def run_competing_risk_analysis(feature: str, tool_context: ToolContext,
                          {"feature": feature.strip(), "competing_column": competing_column.strip()}, body)
 
 
+def run_discovery_stability_audit(feature: str, tool_context: ToolContext) -> dict[str, Any]:
+    """Discovery-split participant subsampling stability audit (24 resamples, zero holdout access).
+
+    Measures sign consistency across 80% participant subsamples, subsample 95% interval, and optimism
+    shrinkage ratio to catch fragile/outlier-driven associations that flip sign on independent holdout."""
+    from codas.core import stability as stability_mod
+
+    def body(frame, design):
+        name = feature.strip()
+        data = _with_features(frame, design, [name])
+        res = stability_mod.assess_stability(
+            data, name, design["target"], design["confounders"],
+            time_col=design["time"], n_resamples=24,
+        )
+        with _LOCK:
+            audits = dict(tool_context.state.get("stability_audits") or {})
+            audits[name] = res
+            tool_context.state["stability_audits"] = audits
+        return res
+    return _run_analysis(tool_context, "stability_audit", {"feature": feature.strip()}, body)
+
+
 def run_codeact_analysis(name: str, rationale: str, code: str, tool_context: ToolContext) -> dict[str, Any]:
     """CodeAct analytical sandbox (Code Mode): execute custom vectorized Python ``def analyze(df):``
     on the discovery cohort table inside an isolated subprocess to test custom statistical hypotheses
     not covered by fixed tools (e.g. multiplicative interactions, mediation/Sobel decomposition,
     piecewise landmark hazards, propensity weighting, quantile shifts, or custom contrast tests).
 
-    Pre-injected helpers: ``np``, ``pd``, ``math``, ``scipy_stats``, ``cox_ph``, ``safe_spearman``.
-    Privacy & safety invariant: must return a compact dict of aggregate scalars ONLY (no DataFrames,
-    Series, or row-level dumps; counts 1-20 are masked automatically in AoU mode)."""
+    Exact helper signatures (use pd.to_numeric(..., errors='coerce') on columns; NEVER use `type()`):
+    - ``safe_spearman(x, y) -> (rho, p, n)``  (3-tuple! Unpack as ``r, p, n = safe_spearman(x, y)``)
+    - ``partial_spearman(x, y, cov_2d) -> (rho, p, n)``  (3-tuple!)
+    - ``cox_ph(time, event, X_2d) -> CoxResult`` with ``.coef``, ``.se``, ``.p``, ``.hr``, ``.n``,
+      ``.events``, ``.hazard_ratio(j) -> (hr, lo, hi)``.
+    - Standard libraries: ``np``, ``pd``, ``math``, ``scipy_stats``.
+    Privacy & safety invariant: return a compact dict of aggregate scalars ONLY (no DataFrames/Series;
+    counts 1-20 are masked automatically in AoU mode). Every invocation is logged in ``codeact_ledger``."""
+    clean_name = str(name or "custom_analysis").strip()[:80]
+    sha = feature_sandbox.code_sha256(code)[:12]
+    author = str(getattr(tool_context, "agent_name", "") or "agent")
+
+    def _log_codeact(status: str, summary_or_err: str) -> None:
+        with _LOCK:
+            ledger = list(tool_context.state.get("codeact_ledger") or [])
+            ledger.append({
+                "name": clean_name, "sha256": sha, "agent": author,
+                "round": len(tool_context.state.get("rounds") or []),
+                "status": status, "detail": str(summary_or_err)[:200],
+            })
+            tool_context.state["codeact_ledger"] = ledger[-200:]
+
     def body(frame, design):
         if registration_open(tool_context.state):
             raise _Refused("run_codeact_analysis inspects outcome associations and is only allowed after registration closes.")
-        res = feature_sandbox.execute_analysis_code(code, frame)
+        try:
+            res = feature_sandbox.execute_analysis_code(code, frame)
+        except Exception as exc:
+            _log_codeact("error", f"{type(exc).__name__}: {exc}")
+            raise
+        _log_codeact("ok", f"keys={list(res.keys())[:8]}")
         return {
-            "name": str(name or "custom_analysis").strip()[:80],
+            "name": clean_name,
             "rationale": str(rationale or "").strip()[:300],
-            "sha256": feature_sandbox.code_sha256(code)[:12],
+            "sha256": sha,
             "metrics": res,
         }
-    return _run_analysis(tool_context, "codeact_analysis",
-                         {"name": str(name or "").strip()[:80], "sha256": feature_sandbox.code_sha256(code)[:12]},
-                         body)
+    return _run_analysis(tool_context, "codeact_analysis", {"name": clean_name, "sha256": sha}, body)
 
 
 _MAX_ADVISOR_CALLS = int(os.getenv("CODAS_MAX_ADVISOR_CALLS", "3"))
@@ -1716,6 +1854,10 @@ def consult_advisor(question: str, tool_context: ToolContext, context_summary: s
         f"Hypothesis Board:\n{str(state.get('hypothesis_board') or '(none)')[:1200]}\n\n"
         f"Collaboration / Conflicts:\n{str(state.get('collaboration_board') or '(none)')[:1200]}\n"
     )
+    if aou_mode():
+        from codas.aou.privacy import egress_sanitize_text
+
+        prompt, _ = egress_sanitize_text(prompt)
     try:
         advice = _call_frontier_advisor(prompt)
     except Exception as exc:  # noqa: BLE001

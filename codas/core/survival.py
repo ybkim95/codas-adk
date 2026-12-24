@@ -41,6 +41,17 @@ class CoxResult:
         b, s = float(self.coef[j]), float(self.se[j])
         return math.exp(b), math.exp(b - z * s), math.exp(b + z * s)
 
+    @property
+    def hr(self) -> np.ndarray:
+        """Vector of hazard ratios ``exp(coef)`` for all columns."""
+        return np.exp(self.coef)
+
+    def __getitem__(self, key: str) -> Any:
+        """Allow dict-like access (e.g. ``fit['coef']``, ``fit['p']``, ``fit['hr']``) in CodeAct scripts."""
+        if key in ("coef", "se", "p", "n", "events", "converged", "dropped", "hr"):
+            return getattr(self, key)
+        raise KeyError(key)
+
 
 def _efron(beta: np.ndarray, time: np.ndarray, event: np.ndarray, x: np.ndarray):
     """Log partial likelihood, gradient and Hessian (Efron ties). Rows are sorted by descending time.

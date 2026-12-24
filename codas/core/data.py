@@ -43,8 +43,14 @@ def _detect_delimiter(path: Path) -> str:
     chars are ASCII, so this is robust to the file's text encoding. Handles European `;` exports,
     TSV, and pipe-delimited files without guessing per-row."""
     try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            line = fh.readline()
+        if path.suffix.lower() == ".gz":
+            import gzip
+
+            with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fh:
+                line = fh.readline()
+        else:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                line = fh.readline()
     except Exception:
         return ","
     counts = {d: line.count(d) for d in (",", ";", "\t", "|")}

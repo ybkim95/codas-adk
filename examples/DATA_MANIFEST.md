@@ -22,6 +22,7 @@ git ls-files | grep -Ei '\.(csv|tsv|parquet|json|xlsx|pkl|npy)$'
 | `scripts/aou/hba1c_fitbit.example.json` | config | Example All of Us cohort spec (outcome concept ids, Fitbit tables and columns) for `scripts/aou/run_codas_aou.py` | **None** |
 | `scripts/aou/feature_definitions.json` | config | Hash of each feature-column prefix's definition (settings and SQL), so a changed definition must take a new prefix | **None** |
 | `scripts/aou/literature_terms.json` | config | Versioned catalog of the constructs wearable features measure and the outcomes' names, with the synonyms the literature counts search | **None** |
+| `scripts/aou/gwas_instruments_wearables.csv` | 2,096 variants | Public NHGRI-EBI GWAS Catalog genome-wide significant wearable trait instruments enriched with GRCh38 `(chrom, pos)` coordinates for offline AoU Controlled Tier Mendelian Randomization | **None** |
 | `scripts/paper_cohorts.example.json` | config | Example cohort config with placeholder paths and the published reference effect sizes | **None** |
 | `paper_artifacts/dwb/validated_candidates.json` | 33 candidates | Candidates with verdicts, reasons and per-test results, Digital Wellbeing run | **None**, per-candidate |
 | `paper_artifacts/dwb/biomarker_proofs.json` | 33 candidates | Per-candidate evidence behind each verdict | **None**, per-candidate |

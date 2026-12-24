@@ -154,6 +154,7 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
                 max_hypotheses: int = 10, max_exploratory: int | None = None,
                 exclude_conceded: bool = True,
                 gate_discovery_null: bool = False,
+                allocated_alpha: float | None = None,
                 negative_controls: list[str] | tuple[str, ...] = (),
                 positive_controls: list[str] | tuple[str, ...] = (),
                 sensitivity_lag_days: int = DEFAULT_SENSITIVITY_LAG_DAYS,
@@ -376,30 +377,83 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
         hypotheses.append(row)
 
     # Order hypotheses within the outcome so strongest discovery signals test FIRST under LORD++
-    # (100% discovery-split ordering, zero holdout peeking; maximizes online-FDR wealth replenishment).
-    def _disc_strength(h: dict[str, Any]) -> tuple[int, float]:
-        if _is_established_ref(h):
-            return (0, 0.0)
-        hr = h.get("discovery_hr")
-        ci = h.get("discovery_hr_ci95")
-        if isinstance(hr, (int, float)) and hr > 0 and isinstance(ci, list) and len(ci) == 2:
-            lo, hi = ci
-            if isinstance(lo, (int, float)) and isinstance(hi, (int, float)) and lo > 0 and hi > 0:
-                se = max((float(np.log(hi)) - float(np.log(lo))) / 3.92, 1e-4)
-                return (1, -abs(float(np.log(hr))) / se)
-        adj_rho = h.get("discovery_adj_rho")
-        adj_ci = h.get("discovery_adj_rho_ci95")
-        if isinstance(adj_rho, (int, float)) and isinstance(adj_ci, list) and len(adj_ci) == 2:
-            lo, hi = adj_ci
-            if isinstance(lo, (int, float)) and isinstance(hi, (int, float)):
-                se = max((float(hi) - float(lo)) / 3.92, 1e-4)
-                return (1, -abs(float(adj_rho)) / se)
-        rho = h.get("discovery_rho")
-        if isinstance(rho, (int, float)):
-            return (2, -abs(float(rho)))
-        return (3, 0.0)
+    # (100% discovery-split ordering when discovery_csv is supplied, zero holdout peeking;
+    # maximizes online-FDR wealth replenishment while preserving a_priori/Cox-ranked order otherwise).
+    if frame is not None:
+        def _disc_strength(h: dict[str, Any]) -> tuple[int, float]:
+            if _is_established_ref(h):
+                return (0, 0.0)
+            hr = h.get("discovery_hr")
+            ci = h.get("discovery_hr_ci95")
+            if isinstance(hr, (int, float)) and hr > 0 and isinstance(ci, list) and len(ci) == 2:
+                lo, hi = ci
+                if isinstance(lo, (int, float)) and isinstance(hi, (int, float)) and lo > 0 and hi > 0:
+                    se = max((float(np.log(hi)) - float(np.log(lo))) / 3.92, 1e-4)
+                    return (1, -abs(float(np.log(hr))) / se)
+            adj_rho = h.get("discovery_adj_rho")
+            adj_ci = h.get("discovery_adj_rho_ci95")
+            if isinstance(adj_rho, (int, float)) and isinstance(adj_ci, list) and len(adj_ci) == 2:
+                lo, hi = adj_ci
+                if isinstance(lo, (int, float)) and isinstance(hi, (int, float)):
+                    se = max((float(hi) - float(lo)) / 3.92, 1e-4)
+                    return (1, -abs(float(adj_rho)) / se)
+            return (2, 0.0)
 
-    hypotheses.sort(key=_disc_strength)
+        hypotheses.sort(key=_disc_strength)
+
+    # CoDaS v8: 5-tier novelty classification, discovery resampling stability audit, and power-aware gate
+    # (100% discovery-split only; zero holdout peeking).
+    from codas.core import novelty as novelty_mod, power as power_mod, stability as stability_mod
+
+    eff_alpha = float(allocated_alpha) if (allocated_alpha is not None and allocated_alpha > 0) else 0.00125
+    deferred_underpowered: list[dict[str, Any]] = []
+    gated_hypotheses: list[dict[str, Any]] = []
+    for h in hypotheses:
+        is_est = _is_established_ref(h)
+        h["novelty_classification"] = novelty_mod.classify_novelty(h)
+        syn_meta = synthesized.get(h["feature"]) or {}
+        icc = syn_meta.get("reliability_icc")
+        if frame is not None and target in frame.columns:
+            x_ser = _feature(frame, h)
+            if x_ser is not None and x_ser.notna().sum() >= _MIN_ROWS:
+                work_df = frame if h["feature"] in frame.columns else frame.assign(**{h["feature"]: x_ser})
+                stab = stability_mod.assess_stability(
+                    work_df, h["feature"], target, adjust,
+                    time_col=survival_time, direction=h.get("direction"), n_resamples=24, seed=_SEED,
+                )
+                h["discovery_stability"] = stab
+                if survival_time:
+                    d_eff = float(np.log(h["discovery_hr"])) if (h.get("discovery_hr") and h["discovery_hr"] > 0) else stab.get("full_effect")
+                    pwr = power_mod.assess_power(
+                        kind="survival", allocated_alpha=0.05 if is_est else eff_alpha,
+                        anticipated_n=int(stab.get("n") or len(work_df)),
+                        anticipated_events=int(stab.get("events") or 0),
+                        discovery_effect=d_eff, n_covariates=len(adjust),
+                        measurement_reliability=icc, sign_consistency=stab.get("sign_consistency"),
+                    )
+                else:
+                    d_eff = h.get("discovery_adj_rho") if h.get("discovery_adj_rho") is not None else stab.get("full_effect")
+                    pwr = power_mod.assess_power(
+                        kind="continuous", allocated_alpha=0.05 if is_est else eff_alpha,
+                        anticipated_n=int(stab.get("n") or len(work_df)),
+                        discovery_effect=d_eff, n_covariates=len(adjust),
+                        measurement_reliability=icc, sign_consistency=stab.get("sign_consistency"),
+                    )
+                h["power_assessment"] = pwr
+                if gate_discovery_null and not is_est and not pwr.get("eligible", True):
+                    deferred_underpowered.append({
+                        "feature": h["feature"],
+                        "family": h.get("family"),
+                        "novelty_status": h["novelty_classification"]["status"],
+                        "sign_consistency": stab.get("sign_consistency"),
+                        "expected_power": pwr.get("expected_power"),
+                        "allocated_alpha": pwr.get("allocated_alpha"),
+                        "minimum_detectable_effect_80pct": pwr.get("minimum_detectable_effect_80pct"),
+                        "reason": pwr.get("eligibility_reason"),
+                    })
+                    continue
+        gated_hypotheses.append(h)
+    hypotheses = gated_hypotheses
     rounds = state.get("rounds") or []
     record = {
         "stem": stem, "target": state.get("target_column"), "survival_time": survival_time,
@@ -423,6 +477,7 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
         "discovery_variants_evaluated": sum(int(r.get("evaluated_count") or 0) for r in rounds),
         **({"debated_out": debated_out} if debated_out else {}),
         **({"falsified_in_discovery": falsified_in_discovery} if falsified_in_discovery else {}),
+        **({"deferred_underpowered": deferred_underpowered} if deferred_underpowered else {}),
         "discovery_features_proposed": len(proposed),
         # every phenotype defined on the day-by-day baseline: the holdout computes them by these definitions
         "defined_phenotypes": [d["definition"] for d in defined.values()],
@@ -725,7 +780,8 @@ def _test_hypothesis(frame: pd.DataFrame, h: dict[str, Any], prereg: dict[str, A
                      with_adherence: pd.DataFrame | None = None) -> dict[str, Any]:
     row: dict[str, Any] = {"feature": h["feature"], "direction": h["direction"], "discovery_rho": h["discovery_rho"],
                            "family": h.get("family", "exploratory")}
-    for key in ("knownness", "declared_knownness", "construct", "citation", "discovery_hr", "discovery_hr_ci95",
+    for key in ("knownness", "declared_knownness", "novelty_classification", "discovery_stability",
+                "power_assessment", "construct", "citation", "discovery_hr", "discovery_hr_ci95",
                 "direction_from", "direction_note", "transform_text"):
         if h.get(key) is not None:
             row[key] = h[key]

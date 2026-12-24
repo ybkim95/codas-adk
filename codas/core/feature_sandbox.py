@@ -131,12 +131,15 @@ def validate_code(code: str) -> list[str]:
 
 
 def _exec_in_namespace(code: str, days: pd.DataFrame) -> pd.Series:
+    from codas.core.temporal_grammar import SANDBOX_PRIMITIVES
+
     env: dict[str, Any] = {
         "__builtins__": dict(_SAFE_BUILTINS),
         "np": np,
         "pd": pd,
         "math": math,
         "scipy_stats": stats,
+        **SANDBOX_PRIMITIVES,
     }
     compiled = compile(normalize_code(code), "<synthesized_phenotype>", "exec")
     exec(compiled, env, env)  # noqa: S102 - gated by validate_code + isolated subprocess + safe builtins
@@ -377,7 +380,8 @@ def evolution_fitness(series: pd.Series, frame: pd.DataFrame, target: str, confo
             fit = cox_ph(ti[ok], yi[ok], design)
             return (float(fit.coef[0]), float(fit.p[0])) if np.isfinite(fit.coef[0]) else (math.nan, math.nan)
         if cov_filled is not None:
-            r, p = analyses._partial_spearman_complete(xz, yi[ok], cov_filled[ok])
+            from codas.core.statistics import partial_spearman
+            r, p, _ = partial_spearman(xz, yi[ok], cov_filled[ok])
             return float(r), float(p)
         r, p, _ = safe_spearman(xz, yi[ok])
         return float(r), float(p)
@@ -498,6 +502,7 @@ def _sanitize_aggregate_output(obj: Any, *, _depth: int = 0, _budget: list[int] 
 
 
 def _exec_analysis_in_namespace(code: str, df: pd.DataFrame) -> dict[str, Any]:
+    from codas.core.statistics import partial_spearman
     from codas.core.survival import cox_ph
 
     env: dict[str, Any] = {
@@ -508,6 +513,7 @@ def _exec_analysis_in_namespace(code: str, df: pd.DataFrame) -> dict[str, Any]:
         "scipy_stats": stats,
         "cox_ph": cox_ph,
         "safe_spearman": safe_spearman,
+        "partial_spearman": partial_spearman,
     }
     compiled = compile(normalize_code(code), "<codeact_analysis>", "exec")
     exec(compiled, env, env)  # noqa: S102 - gated by validate_analysis_code + isolated subprocess + safe builtins
