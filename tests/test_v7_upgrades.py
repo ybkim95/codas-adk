@@ -698,3 +698,54 @@ def test_frontier_harnessing_codeact_advisor_and_dynamic_specialist_router(tmp_p
     assert len(evs_hot) == 1 and len(dispatched) == 1
 
 
+def test_lord_reference_fallback_and_discovery_null_gating(tmp_path):
+    """Verify two real-world AoU Option-3 findings:
+    1) Agent-declared `established` benchmarks stay in REFERENCE family (0 LORD++ alpha spent) even when
+       literature API is unreachable (`knownness == 'not assessed'`).
+    2) `preregister(..., gate_discovery_null=True)` moves discovery-null novel `a_priori` hypotheses to
+       `falsified_in_discovery` while retaining established reference benchmarks and strong novel signals.
+    """
+    from codas.aou import confirm, ledger
+
+    rng = np.random.default_rng(123)
+    n = 800
+    age = rng.normal(55, 10, n)
+    x_strong = rng.normal(0, 1, n)
+    x_null = rng.normal(0, 1, n)
+    x_ref = rng.normal(0, 1, n)
+    # Continuous outcome strongly driven by x_strong (+0.45), null for x_null, modest for x_ref
+    y = 0.45 * x_strong + 0.01 * x_null - 0.15 * x_ref + 0.2 * age + rng.normal(0, 1, n)
+    disc_csv = tmp_path / "disc.csv"
+    hold_csv = tmp_path / "hold.csv"
+    pd.DataFrame({"y": y, "age": age, "x_strong": x_strong, "x_null": x_null, "x_ref": x_ref}).to_csv(disc_csv, index=False)
+    pd.DataFrame({"y": y, "age": age, "x_strong": x_strong, "x_null": x_null, "x_ref": x_ref}).to_csv(hold_csv, index=False)
+
+    st = {
+        "target_column": "y",
+        "confounder_columns": ["age"],
+        "excluded_columns": [],
+        "latest_report": {"candidates": []},
+        "a_priori_hypotheses": [
+            {"feature": "x_ref", "direction": -1, "knownness": "not assessed", "declared_knownness": "established"},
+            {"feature": "x_null", "direction": 1, "knownness": "not assessed", "declared_knownness": "emerging"},
+            {"feature": "x_strong", "direction": 1, "knownness": "not assessed", "declared_knownness": "unexplored"},
+        ],
+    }
+    pr = confirm.preregister(st, tmp_path, "gate_test", discovery_csv=disc_csv, gate_discovery_null=True)
+    kept = [h["feature"] for h in pr["hypotheses"]]
+    assert "x_ref" in kept and "x_strong" in kept
+    assert "x_null" not in kept
+    assert any(f["feature"] == "x_null" for f in pr.get("falsified_in_discovery") or [])
+
+    res = confirm.confirm(pr, hold_csv, tmp_path, ledger_key="test_holdout_key")
+    by_f = {r["feature"]: r for r in res["hypotheses"]}
+    assert by_f["x_ref"]["role"] == ledger.REFERENCE
+    assert by_f["x_ref"]["reproduced"] is True
+    assert by_f["x_strong"]["role"] == ledger.NOVEL
+    assert by_f["x_strong"]["replicated"] is True
+    # Only x_strong consumed a novel LORD++ slot (x_ref was REFERENCE, x_null was gated in discovery)
+    assert res["ledger"]["novel_tested"] == 1
+    assert res["ledger"]["reference_tested"] == 1
+
+
+

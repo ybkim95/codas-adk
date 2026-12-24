@@ -119,9 +119,9 @@ def forensic_audit(out_dir: Path, outcome_names: list[str]) -> list[dict[str, An
         flags = st.get("consistency_flags") or []
         debates = st.get("candidate_debates") or []
 
-        # Parse trace telemetry (calls, errors, tokens, thoughts, cost) from trace.jsonl + summary.json
-        summary_p = out_dir / f"{stem}_summary.json"
-        summ = json.loads(summary_p.read_text(encoding="utf-8")) if summary_p.exists() else {}
+        # Parse trace telemetry (calls, errors, tokens, thoughts, cost) from trace.jsonl + execution.json
+        exec_p = out_dir / f"{stem}_execution.json"
+        exec_doc = json.loads(exec_p.read_text(encoding="utf-8")) if exec_p.exists() else {}
         thought_events = tool_calls = tool_errors = 0
         if trace_p.exists():
             for line in trace_p.read_text(encoding="utf-8").splitlines():
@@ -141,14 +141,13 @@ def forensic_audit(out_dir: Path, outcome_names: list[str]) -> list[dict[str, An
                     if isinstance(resp, dict) and resp.get("error"):
                         tool_errors += 1
 
-        trace_sum = summ.get("trace") or summ
-        usage = trace_sum.get("usage") or {}
-        model_calls = int(trace_sum.get("model_calls") or usage.get("calls") or 0)
-        model_errors = int(trace_sum.get("model_errors") or usage.get("errors") or 0)
-        total_in = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
-        total_out = int(usage.get("output_tokens") or usage.get("candidates_tokens") or 0)
-        total_think = int(usage.get("thought_tokens") or usage.get("thoughts_tokens") or 0)
-        est_usd = float(trace_sum.get("cost_usd") or usage.get("cost_usd") or 0.0)
+        calls_list = exec_doc.get("model_calls") or []
+        model_calls = len(calls_list)
+        model_errors = sum(1 for c in calls_list if isinstance(c, dict) and c.get("error"))
+        total_in = sum(int(c.get("prompt") or 0) for c in calls_list if isinstance(c, dict))
+        total_out = sum(int(c.get("output") or 0) for c in calls_list if isinstance(c, dict))
+        total_think = sum(int(c.get("thoughts") or 0) for c in calls_list if isinstance(c, dict))
+        est_usd = sum(float(c.get("cost_usd") or 0.0) for c in calls_list if isinstance(c, dict))
 
         replicated_list = [
             {

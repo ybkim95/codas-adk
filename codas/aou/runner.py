@@ -1004,6 +1004,7 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
         prereg = preregister(state, out, spec.name, survival_time=FOLLOWUP_COLUMN if is_survival(spec) else None,
                              max_exploratory=MAX_EXPLORATORY_HYPOTHESES,
                              exclude_conceded=EXCLUDE_CONCEDED,
+                             gate_discovery_null=True,
                              negative_controls=[c.name for c in spec.negative_controls],
                              positive_controls=list(spec.positive_controls),
                              availability=cohort.availability_columns(spec),

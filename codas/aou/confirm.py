@@ -127,6 +127,20 @@ def _discovery_cox(frame: pd.DataFrame, h: dict[str, Any], target: str, time_col
     return res if _finite(res) and res["sign"] != 0 else {}
 
 
+def _discovery_rank(frame: pd.DataFrame, h: dict[str, Any], target: str, confounders: list[str],
+                    m: int = 0) -> dict[str, Any]:
+    """The feature's adjusted partial Spearman correlation on discovery rows (for continuous outcomes)."""
+    x = _feature(frame, h)
+    if x is None or x.notna().sum() < _MIN_ROWS:
+        return {}
+    cov = frame[confounders].apply(pd.to_numeric, errors="coerce") if confounders else None
+    try:
+        res = _rank(x, _num(frame, target), cov, m=m)
+    except Exception:  # noqa: BLE001 - falls back gracefully
+        return {}
+    return res if _finite(res) and res.get("sign", 0) != 0 else {}
+
+
 def _horizon(frame: pd.DataFrame | None, survival_time: str | None) -> int | None:
     """Days at which the absolute risk by quarter is read: ABSOLUTE_RISK_YEARS, or the discovery share's 75th
     percentile of follow-up when that is shorter."""
@@ -139,6 +153,7 @@ def _horizon(frame: pd.DataFrame | None, survival_time: str | None) -> int | Non
 def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_time: str | None = None,
                 max_hypotheses: int = 10, max_exploratory: int | None = None,
                 exclude_conceded: bool = True,
+                gate_discovery_null: bool = False,
                 negative_controls: list[str] | tuple[str, ...] = (),
                 positive_controls: list[str] | tuple[str, ...] = (),
                 sensitivity_lag_days: int = DEFAULT_SENSITIVITY_LAG_DAYS,
@@ -263,6 +278,10 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
         res = _discovery_cox(frame, h, target, survival_time, adjust, int(covariate_imputations))
         return {"discovery_hr": res["hr_per_sd"], "discovery_hr_ci95": res["ci95"], "sign": res["sign"]} if res else {}
 
+    def _is_established_ref(h_obj: dict[str, Any]) -> bool:
+        k = h_obj.get("knownness")
+        return k == "established" or (k in (None, "", "not assessed") and h_obj.get("declared_knownness") == "established")
+
     # Hypotheses empirically FALSIFIED during discovery (after deeper checks) should not waste sealed-holdout
     # LORD++ online-FDR alpha budget. Filtering relies strictly on discovery-split evidence (zero holdout peeking).
     working_status = {
@@ -274,7 +293,8 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
     falsified_in_discovery = []
     for h in (state.get("a_priori_hypotheses") or [])[:max_hypotheses]:
         feat_name = h["feature"]
-        if working_status.get(feat_name) == "FALSIFIED" and h.get("knownness") != "established":
+        is_est = _is_established_ref(h)
+        if working_status.get(feat_name) == "FALSIFIED" and not is_est:
             falsified_in_discovery.append({"feature": feat_name, "knownness": h.get("knownness"),
                                            "reason": "falsified in discovery working_hypotheses"})
             continue
@@ -286,7 +306,45 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
                **{k: h[k] for k in _TEMPLATE_FIELDS if h.get(k)}}
         row.update(frozen(row))
         row.update(prediction(row))
-        row.update({k: v for k, v in hazard(row).items() if k != "sign"})
+        cox_disc = hazard(row)
+        row.update({k: v for k, v in cox_disc.items() if k != "sign"})
+        rank_disc = ({} if (survival_time or frame is None or target not in frame.columns)
+                     else _discovery_rank(frame, row, target, adjust, m=0))
+        if rank_disc:
+            row["discovery_adj_rho"] = rank_disc.get("rho")
+            row["discovery_adj_rho_ci95"] = rank_disc.get("ci95")
+            row["discovery_adj_p"] = rank_disc.get("p")
+        if gate_discovery_null and not is_est:
+            if cox_disc:
+                ci = cox_disc.get("discovery_hr_ci95") or []
+                sign_ok = int(cox_disc.get("sign", 0)) == row["direction"]
+                ci_excludes_null = (
+                    len(ci) == 2 and isinstance(ci[0], (int, float)) and isinstance(ci[1], (int, float))
+                    and ((row["direction"] > 0 and ci[0] > 1.0) or (row["direction"] < 0 and ci[1] < 1.0))
+                )
+                if not (sign_ok and ci_excludes_null):
+                    falsified_in_discovery.append({
+                        "feature": feat_name, "knownness": h.get("knownness"),
+                        "discovery_hr": cox_disc.get("discovery_hr"),
+                        "discovery_hr_ci95": ci,
+                        "reason": "discovery adjusted Cox did not confirm registered direction/significance (95% CI spans 1.0 or opposite sign)",
+                    })
+                    continue
+            elif rank_disc:
+                ci = rank_disc.get("ci95") or []
+                sign_ok = int(rank_disc.get("sign", 0)) == row["direction"]
+                ci_excludes_null = (
+                    len(ci) == 2 and isinstance(ci[0], (int, float)) and isinstance(ci[1], (int, float))
+                    and ((row["direction"] > 0 and ci[0] > 0.0) or (row["direction"] < 0 and ci[1] < 0.0))
+                )
+                if not (sign_ok and ci_excludes_null):
+                    falsified_in_discovery.append({
+                        "feature": feat_name, "knownness": h.get("knownness"),
+                        "discovery_adj_rho": rank_disc.get("rho"),
+                        "discovery_adj_rho_ci95": ci,
+                        "reason": "discovery adjusted partial Spearman did not confirm registered direction/significance",
+                    })
+                    continue
         hypotheses.append(row)
     registered = {h["feature"] for h in hypotheses} | {f["feature"] for f in falsified_in_discovery}
     exploratory_cap = max_hypotheses if max_exploratory is None else int(max_exploratory)
@@ -307,12 +365,20 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
             row["direction"] = sign
         elif frame is not None and survival_time:
             row["direction_from"] = "discovery screen (the discovery Cox model could not be fitted)"
+        elif frame is not None and not survival_time and target in frame.columns:
+            rank_disc = _discovery_rank(frame, row, target, adjust, m=0)
+            if rank_disc:
+                row["discovery_adj_rho"] = rank_disc.get("rho")
+                row["discovery_adj_rho_ci95"] = rank_disc.get("ci95")
+                row["discovery_adj_p"] = rank_disc.get("p")
+                sign = 1 if rank_disc["sign"] > 0 else -1
+                row["direction"] = sign
         hypotheses.append(row)
 
     # Order hypotheses within the outcome so strongest discovery signals test FIRST under LORD++
     # (100% discovery-split ordering, zero holdout peeking; maximizes online-FDR wealth replenishment).
     def _disc_strength(h: dict[str, Any]) -> tuple[int, float]:
-        if h.get("knownness") == "established":
+        if _is_established_ref(h):
             return (0, 0.0)
         hr = h.get("discovery_hr")
         ci = h.get("discovery_hr_ci95")
@@ -321,6 +387,13 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
             if isinstance(lo, (int, float)) and isinstance(hi, (int, float)) and lo > 0 and hi > 0:
                 se = max((float(np.log(hi)) - float(np.log(lo))) / 3.92, 1e-4)
                 return (1, -abs(float(np.log(hr))) / se)
+        adj_rho = h.get("discovery_adj_rho")
+        adj_ci = h.get("discovery_adj_rho_ci95")
+        if isinstance(adj_rho, (int, float)) and isinstance(adj_ci, list) and len(adj_ci) == 2:
+            lo, hi = adj_ci
+            if isinstance(lo, (int, float)) and isinstance(hi, (int, float)):
+                se = max((float(hi) - float(lo)) / 3.92, 1e-4)
+                return (1, -abs(float(adj_rho)) / se)
         rho = h.get("discovery_rho")
         if isinstance(rho, (int, float)):
             return (2, -abs(float(rho)))
@@ -652,8 +725,8 @@ def _test_hypothesis(frame: pd.DataFrame, h: dict[str, Any], prereg: dict[str, A
                      with_adherence: pd.DataFrame | None = None) -> dict[str, Any]:
     row: dict[str, Any] = {"feature": h["feature"], "direction": h["direction"], "discovery_rho": h["discovery_rho"],
                            "family": h.get("family", "exploratory")}
-    for key in ("knownness", "construct", "citation", "discovery_hr", "discovery_hr_ci95", "direction_from",
-                "direction_note", "transform_text"):
+    for key in ("knownness", "declared_knownness", "construct", "citation", "discovery_hr", "discovery_hr_ci95",
+                "direction_from", "direction_note", "transform_text"):
         if h.get(key) is not None:
             row[key] = h[key]
     raw = _feature(frame, h)

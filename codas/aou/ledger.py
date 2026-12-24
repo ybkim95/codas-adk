@@ -163,7 +163,10 @@ def decide(prior: list[dict[str, Any]], prereg: dict[str, Any], rows: list[dict[
             entry.update(role=NON_CONFIRMATORY, reason=_REPEAT, tested=False, rejected=False)
         elif stem in opened or okey in opened:
             entry.update(role=NON_CONFIRMATORY, reason=_OPENED, tested=False, rejected=False)
-        elif row.get("family") == "a_priori" and row.get("knownness") == "established":
+        elif row.get("family") == "a_priori" and (
+            row.get("knownness") == "established"
+            or (row.get("knownness") in (None, "", "not assessed") and row.get("declared_knownness") == "established")
+        ):
             testable = math.isfinite(p_one)
             entry.update(role=REFERENCE, level=ALPHA, tested=testable,
                          rejected=bool(testable and p_one <= ALPHA))
