@@ -308,6 +308,25 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
         elif frame is not None and survival_time:
             row["direction_from"] = "discovery screen (the discovery Cox model could not be fitted)"
         hypotheses.append(row)
+
+    # Order hypotheses within the outcome so strongest discovery signals test FIRST under LORD++
+    # (100% discovery-split ordering, zero holdout peeking; maximizes online-FDR wealth replenishment).
+    def _disc_strength(h: dict[str, Any]) -> tuple[int, float]:
+        if h.get("knownness") == "established":
+            return (0, 0.0)
+        hr = h.get("discovery_hr")
+        ci = h.get("discovery_hr_ci95")
+        if isinstance(hr, (int, float)) and hr > 0 and isinstance(ci, list) and len(ci) == 2:
+            lo, hi = ci
+            if isinstance(lo, (int, float)) and isinstance(hi, (int, float)) and lo > 0 and hi > 0:
+                se = max((float(np.log(hi)) - float(np.log(lo))) / 3.92, 1e-4)
+                return (1, -abs(float(np.log(hr))) / se)
+        rho = h.get("discovery_rho")
+        if isinstance(rho, (int, float)):
+            return (2, -abs(float(rho)))
+        return (3, 0.0)
+
+    hypotheses.sort(key=_disc_strength)
     rounds = state.get("rounds") or []
     record = {
         "stem": stem, "target": state.get("target_column"), "survival_time": survival_time,

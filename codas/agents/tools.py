@@ -923,7 +923,7 @@ def _rank_with(frame: Any, feature: str, other: str, candidates: set[str]) -> fl
 
 
 _PHENOTYPE_BUDGET = int(os.getenv("CODAS_PHENOTYPE_BUDGET", "8"))  # phenotypes an outcome's agents may define
-_SYNTHESIS_BUDGET = int(os.getenv("CODAS_SYNTHESIS_BUDGET", "6"))  # custom Python temporal features per outcome
+_SYNTHESIS_BUDGET = int(os.getenv("CODAS_SYNTHESIS_BUDGET", "10"))  # custom Python temporal features per outcome
 _DAYS: dict[str, pd.DataFrame] = {}  # the day table, read once per process (keyed by path and modification time)
 
 
