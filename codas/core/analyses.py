@@ -539,4 +539,42 @@ def headline(tool: str, result: dict[str, Any]) -> str:
         ci = end.get("ci95") or [math.nan, math.nan]
         return (f"non-linearity p {_g(result.get('nonlinearity_p'))}; 90th vs 50th percentile: "
                 f"{_g(end.get('effect'))} ({_g(ci[0])} to {_g(ci[1])}) {result.get('measure', '')}")
+    if tool == "incumbent_benchmark":
+        disc = result.get("discrimination") or {}
+        ci = disc.get("delta_over_incumbents_ci95") or [math.nan, math.nan]
+        dca = result.get("decision_curve") or {}
+        recl = result.get("reclassification") or {}
+        cal = result.get("calibration") or {}
+        parts = [f"{result.get('feature')} {result.get('metric')}: M0={_g(disc.get('m0_clinical'))}, "
+                 f"M1(+inc)={_g(disc.get('m1_clinical_plus_incumbents'))}, M2(+cand)={_g(disc.get('m2_with_candidate'))} "
+                 f"(delta {_g(disc.get('delta_over_incumbents'))}, 95% CI {_g(ci[0])} to {_g(ci[1])})"]
+        if cal.get("delta_brier") is not None:
+            parts.append(f"delta Brier {_g(cal.get('delta_brier'))}")
+        if dca.get("max_delta_nb") is not None:
+            parts.append(f"DCA max delta NB {_g(dca.get('max_delta_nb'))}")
+        if recl.get("nri_total") is not None:
+            parts.append(f"NRI {_g(recl.get('nri_total'))}, IDI {_g(recl.get('idi'))}")
+        return "; ".join(parts)
+    if tool == "sensitivity_battery":
+        ev = result.get("e_value") or {}
+        wear = result.get("wear_adherence_stress") or {}
+        lags = result.get("landmark_lags") or []
+        lag365 = next((l for l in lags if l.get("lag_days") == 365 and "effect" in l), None)
+        parts = [f"{result.get('feature')}: E-value {_g(ev.get('point'))} (CI {_g(ev.get('ci_bound'))})"]
+        if wear.get("attenuation_fraction") is not None:
+            parts.append(f"wear attenuation {_g(wear.get('attenuation_fraction'))}")
+        if lag365 is not None:
+            parts.append(f"365d lag HR {_g(lag365.get('effect'))} (retained {_g(lag365.get('retained_fraction'))})")
+        if result.get("clinical_strata"):
+            ok_str = all(s.get("same_direction", True) for s in result["clinical_strata"])
+            parts.append(f"strata direction consistent={ok_str}")
+        return "; ".join(parts)
+    if tool == "trajectory_analysis":
+        mt = result.get("matched_trajectory") or {}
+        tv = result.get("time_varying_cox") or {}
+        parts = [f"{result.get('feature')}: onset={mt.get('onset', 'n/a')}"]
+        if tv.get("hr_per_sd") is not None:
+            ci = tv.get("ci95") or [math.nan, math.nan]
+            parts.append(f"6m-lagged TV Cox HR {_g(tv.get('hr_per_sd'))} ({_g(ci[0])} to {_g(ci[1])}), p {_g(tv.get('p'))}")
+        return "; ".join(parts)
     return ""

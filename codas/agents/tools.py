@@ -29,10 +29,11 @@ from typing import Any
 import pandas as pd
 from google.adk.tools import ToolContext
 
+from codas.agents import evidence_ledger
 from codas.aou import daystore
 from codas.aou.privacy import (MASK, SMALL_CELL_MAX, aou_mode, literature_search_enabled, mask_small_counts,
                                mask_small_counts_in_text)
-from codas.core import eda, gemini, hypotheses as design, literature, phenotype_dsl as dsl
+from codas.core import clinical_eval, eda, feature_sandbox, gemini, hypotheses as design, literature, phenotype_dsl as dsl
 from codas.core.data import InsufficientDataError, profile_dataframe, read_csv_dataset
 from codas.core.discovery import DiscoveryRequest, run_discovery_from_csv
 from codas.core.statistics import safe_spearman
@@ -753,11 +754,15 @@ def run_discovery_round(tool_context: ToolContext, csv_path: str = "", target_co
             f"multiply imputed ({imputations} draws, pooled)" if imputations > 0
             else "rows lacking a value are dropped from the adjusted tests")
     tool_context.state["rounds"] = rounds + [summary]
+    tool_context.state["unscreened_features"] = 0
     tool_context.state["fact_sheet"] = report.get("fact_sheet", {})
     tool_context.state["latest_report"] = report
     if not rounds:  # registration has just closed: what earlier outcomes taught may now be shown
         tool_context.state["cohort_lessons"] = list(tool_context.state.get("prior_lessons") or [])
+        if tool_context.state.get("prior_cross_outcome_memory"):
+            tool_context.state["cross_outcome_memory"] = str(tool_context.state["prior_cross_outcome_memory"])
         _record_signal_map(tool_context.state, path)
+    _refresh_evidence_ledger(tool_context.state)
     return summary
 
 
@@ -878,6 +883,7 @@ def register_hypotheses(hypotheses_json: str, tool_context: ToolContext) -> dict
         accepted.append(entry)
     state["a_priori_hypotheses"] = registered
     state["hypothesis_attempts"] = attempts
+    _refresh_evidence_ledger(state)
     return _json_safe({"registered": accepted, "rejected": rejected, "total_registered": len(registered),
                        "note": "Each registered hypothesis is tested once on the sealed holdout in the a-priori family; "
                                "its knownness is the one the literature evidence gives its construct."})
@@ -904,7 +910,23 @@ def _rank_with(frame: Any, feature: str, other: str, candidates: set[str]) -> fl
 
 
 _PHENOTYPE_BUDGET = int(os.getenv("CODAS_PHENOTYPE_BUDGET", "8"))  # phenotypes an outcome's agents may define
+_SYNTHESIS_BUDGET = int(os.getenv("CODAS_SYNTHESIS_BUDGET", "6"))  # custom Python temporal features per outcome
 _DAYS: dict[str, pd.DataFrame] = {}  # the day table, read once per process (keyed by path and modification time)
+
+
+def _refresh_evidence_ledger(state: Any) -> dict[str, Any]:
+    """Recompute the lossless per-candidate Evidence Ledger, consistency flags and Markdown board."""
+    if state is None:
+        return {}
+    ledger, flags, board = evidence_ledger.build_ledger(state)
+    if aou_mode():
+        ledger = mask_small_counts(ledger)
+        flags = mask_small_counts(flags)
+        board = mask_small_counts_in_text(board)
+    state["evidence_ledger"] = ledger
+    state["consistency_flags"] = flags
+    state["evidence_board"] = board
+    return {"evidence_ledger": ledger, "consistency_flags": flags, "evidence_board": board}
 
 
 def withdraw_hypothesis(feature: str, reason: str, tool_context: ToolContext) -> dict[str, Any]:
@@ -1008,6 +1030,163 @@ def define_phenotype(definition_json: str, rationale: str, tool_context: ToolCon
     else:
         rho, p, n = safe_spearman(table[column], pd.to_numeric(table[target], errors="coerce"))
         out["exploratory_association"] = {"spearman_rho": rho, "p": p, "n": n}
+        state["unscreened_features"] = int(state.get("unscreened_features") or 0) + 1
+    _refresh_evidence_ledger(state)
+    return _json_safe(out)
+
+
+def _select_incumbents(frame: pd.DataFrame, state: Any, exclude_feature: str = "") -> list[str]:
+    """Domain-neutral incumbent baseline selector: registered incumbents first, then standard summary columns."""
+    blocked = {str(state.get("target_column") or ""), str(state.get("survival_time_column") or ""),
+               str(state.get("participant_id_column") or ""), str(state.get("time_column") or ""),
+               *(state.get("excluded_columns") or []), *(state.get("confounder_columns") or []),
+               *(state.get("context_columns") or []), *(state.get("availability_columns") or []),
+               exclude_feature}
+    blocked.discard("")
+    incumbents: list[str] = []
+    for h in state.get("a_priori_hypotheses") or []:
+        inc = str(h.get("incumbent") or "").strip()
+        if inc and inc in frame.columns and inc not in blocked and inc not in incumbents:
+            incumbents.append(inc)
+    # Add non-synthesized base summary columns (preferring *_mean summaries if present).
+    numeric = [c for c in frame.columns
+               if c not in blocked and c not in incumbents and not c.startswith(("syn_", "phen_"))
+               and pd.api.types.is_numeric_dtype(frame[c])]
+    means = [c for c in numeric if c.endswith("_mean")]
+    pool = means if means else numeric
+    if exclude_feature and exclude_feature in frame.columns and pool:
+        scored = []
+        x = pd.to_numeric(frame[exclude_feature], errors="coerce")
+        for c in pool:
+            r, _, _ = safe_spearman(x, pd.to_numeric(frame[c], errors="coerce"))
+            scored.append((abs(r) if math.isfinite(r) else 0.0, c))
+        scored.sort(reverse=True)
+        for _r, c in scored:
+            if len(incumbents) >= 4:
+                break
+            incumbents.append(c)
+    else:
+        for c in pool[: max(0, 4 - len(incumbents))]:
+            incumbents.append(c)
+    return incumbents[:4]
+
+
+def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: ToolContext,
+                         parent_column: str = "") -> dict[str, Any]:
+    """Synthesize a custom temporal or dynamic phenotype from each participant's day-by-day baseline using a
+    sandboxed pure Python function ``def compute(days):`` returning a pandas Series indexed by ``row``.
+
+    Use this when a construct cannot be expressed by simple ratios or fixed DSL operators (for example circadian
+    cosinor/phase irregularity, multi-day recovery half-life after high-load or short-sleep days, conditional
+    reactivity curves, lag autocorrelation, bout fragmentation, or entropy). Only ``np`` (numpy), ``pd``
+    (pandas), ``math``, and ``scipy_stats`` are available (no imports, no file/network access). The code is
+    AST-validated, run in an isolated subprocess with determinism & odd/even-day split-half ICC reliability
+    checks, hashed (SHA-256) for exact sealed-holdout replay, and added as a ``syn_<name>_<hash>`` column.
+    Before registration closes, only distribution, split-half ICC, and wear/incumbent correlations are returned
+    (strictly outcome-blind). After registration closes, an AlphaEvolve-style incumbent-adjusted fitness score
+    is also returned so you can iteratively evolve stronger, higher-reliability variants via ``parent_column``."""
+    state = tool_context.state
+    days = _day_table(state)
+    if days is None:
+        return {"error": "This run has no day-by-day baseline (no day_store); use propose_feature instead."}
+    path = _resolve_csv_path(state.get("csv_path"), "")
+    if path is None or not path.exists():
+        return {"error": "No dataset in memory yet: call set_target first."}
+    try:
+        series, meta = feature_sandbox.verify_and_compute(name, code, days)
+    except feature_sandbox.SandboxError as exc:
+        return {"error": f"Synthesized phenotype rejected: {exc}",
+                "day_signals": dsl.signal_columns(days)}
+    col = meta["column"]
+    with _LOCK:
+        existing = list(state.get("synthesized_phenotypes") or [])
+        earlier = next((s for s in existing if s.get("column") == col), None)
+        if earlier is not None:
+            return _json_safe({"column": col, "sha256": earlier.get("sha256"),
+                               "reliability_icc": earlier.get("reliability_icc"), "note": "already synthesized"})
+        if len(existing) >= _SYNTHESIS_BUDGET:
+            return {"error": f"At most {_SYNTHESIS_BUDGET} synthesized phenotypes per outcome."}
+        frame = _read_csv_cached(path).copy()
+        frame[col] = series.reindex(range(len(frame))).to_numpy(dtype=float)
+        tmp = path.with_name(path.name + ".tmp")
+        frame.to_csv(tmp, index=False)
+        tmp.replace(path)
+        _invalidate_csv_cache(path)
+        table = _read_csv_cached(path)
+
+        # Outcome-blind diagnostics: distribution, wear correlation, nearest incumbent correlation.
+        summary = eda.describe(table[col], _dossier_tail())
+        avail = [c for c in state.get("availability_columns") or [] if c in table.columns]
+        wear_rhos = {}
+        for a in avail:
+            r, _, _ = safe_spearman(table[col], pd.to_numeric(table[a], errors="coerce"))
+            if math.isfinite(r):
+                wear_rhos[a] = round(float(r), 4)
+        max_wear = max((abs(v) for v in wear_rhos.values()), default=0.0)
+        incumbents = _select_incumbents(table, state, exclude_feature=col)
+        inc_rhos = {}
+        for inc in incumbents:
+            r, _, _ = safe_spearman(table[col], pd.to_numeric(table[inc], errors="coerce"))
+            if math.isfinite(r):
+                inc_rhos[inc] = round(float(r), 4)
+        max_inc = max((abs(v) for v in inc_rhos.values()), default=0.0)
+
+        parent = (parent_column or "").strip()
+        parent_gen = next((int(s.get("generation", 0)) for s in existing if s.get("column") == parent), -1)
+        record: dict[str, Any] = {
+            **meta,
+            "rationale": str(rationale or "")[:400],
+            "parent_column": parent or None,
+            "generation": parent_gen + 1 if parent else 0,
+            "max_wear_rho": round(max_wear, 4),
+            "max_incumbent_rho": round(max_inc, 4),
+        }
+
+        out: dict[str, Any] = {
+            "column": col,
+            "sha256": meta["sha256"],
+            "coverage": meta["coverage"],
+            "reliability_icc": meta["reliability_icc"],
+            "distribution": summary,
+            "max_wear_rho": record["max_wear_rho"],
+            "incumbent_correlations": inc_rhos,
+        }
+        target = str(state.get("target_column") or "")
+        if registration_open(state) or target not in table.columns:
+            out["note"] = ("Synthesized and verified. Outcome association is withheld until registration closes "
+                           "(outcome-blind). Register an a-priori hypothesis on this column name or screen it in discovery.")
+        else:
+            time_col = str(state.get("survival_time_column") or "").strip() or None
+            if time_col and time_col not in table.columns:
+                time_col = None
+            confs = [c for c in state.get("confounder_columns") or [] if c in table.columns and c != time_col]
+            evo = feature_sandbox.evolution_fitness(
+                table[col], table, target, confs, incumbents,
+                time_col=time_col, availability=avail, reliability_icc=meta["reliability_icc"],
+            )
+            record["evolution"] = evo
+            out["evolution"] = evo
+            state["unscreened_features"] = int(state.get("unscreened_features") or 0) + 1
+            out["note"] = ("Synthesized and scored against confounders and standard incumbents. It will be screened "
+                           "in the next discovery round; evolve further via parent_column if fitness or ICC can improve.")
+
+        state["synthesized_phenotypes"] = existing + [record]
+        evo_log = list(state.get("feature_evolution") or [])
+        evo_log.append({"column": col, "name": record["name"], "parent": record["parent_column"],
+                        "generation": record["generation"], "icc": record["reliability_icc"],
+                        "fitness": (record.get("evolution") or {}).get("fitness")})
+        state["feature_evolution"] = evo_log
+        cols = list(state.get("dataset_columns") or [])
+        if col not in cols:
+            state["dataset_columns"] = cols + [col]
+        dossier = state.get("eda")
+        if dossier:
+            dossier = dict(dossier)
+            feats = dict(dossier.get("features") or {})
+            feats[col] = summary
+            dossier["features"] = feats
+            state["eda"] = mask_small_counts(dossier) if aou_mode() else dossier
+        _refresh_evidence_ledger(state)
     return _json_safe(out)
 
 
@@ -1141,6 +1320,9 @@ def _record(tool_context: ToolContext, tool: str, args: dict[str, Any], result: 
             {"tool": tool, "args": args, "result": result,
              "confounders": list(tool_context.state.get("confounder_columns") or [])}]
         tool_context.state["analyses_counts"] = analyses_counts(tool_context.state["analyses"])
+        digest = analyses_digest(tool_context.state["analyses"])
+        tool_context.state["analyses_digest"] = mask_small_counts_in_text(digest) if aou_mode() else digest
+        _refresh_evidence_ledger(tool_context.state)
     return result
 
 
@@ -1274,8 +1456,76 @@ def run_mixed_model(feature: str, tool_context: ToolContext) -> dict[str, Any]:
     return _run_analysis(tool_context, "mixed_model", {"feature": feature}, body)
 
 
+def run_incumbent_benchmark(feature: str, tool_context: ToolContext, incumbents_csv: str = "") -> dict[str, Any]:
+    """TRIPOD+AI 3-tier clinical-utility benchmark on the discovery share: compares out-of-fold discrimination
+    (Harrell's C-index / AUROC / R^2 with bootstrap 95% CI), calibration (Brier, intercept, slope), Decision Curve
+    Analysis (DCA net benefit across risk thresholds), and category-free NRI/IDI across M0 (clinical covariates),
+    M1 (clinical + standard incumbent features), and M2 (M1 + candidate). Use this to verify whether a candidate
+    adds genuine incremental value over established baseline markers rather than redoing them."""
+    def body(frame, design):
+        name = feature.strip()
+        data = _with_features(frame, design, [name])
+        inc_req = _split_csv(incumbents_csv)
+        if inc_req:
+            inc = [c for c in inc_req if c in data.columns and c not in design["blocked_features"] and c != name]
+        else:
+            inc = _select_incumbents(data, tool_context.state, exclude_feature=name)
+        return clinical_eval.incumbent_benchmark(
+            data, name, design["target"],
+            clinical_covariates=design["confounders"],
+            incumbents=inc,
+            time=design["time"],
+        )
+    return _run_analysis(tool_context, "incumbent_benchmark", {"feature": feature.strip(), "incumbents": incumbents_csv}, body)
+
+
+def run_sensitivity_battery(feature: str, tool_context: ToolContext) -> dict[str, Any]:
+    """Epidemiological robustness battery on the discovery share: computes E-value (point + 95% CI bound for
+    unmeasured confounding), 180-day and 365-day survival landmark lag sensitivity (reverse-causation stress test),
+    wear-adherence adjustment attenuation, scale/outlier robustness (winsorized 1-99% + rank-inverse-normal),
+    and consistency across clinical/utilization strata (effects only, small-cell safe)."""
+    def body(frame, design):
+        name = feature.strip()
+        data = _with_features(frame, design, [name])
+        avail = [c for c in tool_context.state.get("availability_columns") or [] if c in data.columns]
+        strata = [c for c in dict.fromkeys([*(tool_context.state.get("context_columns") or []), *design["confounders"]])
+                  if c in data.columns and c not in avail and c not in (design["target"], design["time"], name)]
+        return clinical_eval.sensitivity_battery(
+            data, name, design["target"],
+            confounders=design["confounders"],
+            time=design["time"],
+            availability=avail,
+            strata_cols=strata[:6],
+        )
+    return _run_analysis(tool_context, "sensitivity_battery", {"feature": feature.strip()}, body)
+
+
+def run_trajectory_analysis(feature: str, tool_context: ToolContext) -> dict[str, Any]:
+    """Longitudinal pre-diagnostic trajectory and 6-month lagged time-varying Cox analysis on the discovery
+    share's monthly block store (when available). Separates early/persistent risk factors (diverging years before
+    diagnosis) from late prodromal reverse-causation signals (diverging only immediately prior to diagnosis)."""
+    def body(frame, design):
+        mpath = str(tool_context.state.get("months_csv_path") or "").strip()
+        if not mpath or not Path(mpath).exists():
+            raise _Refused("No discovery-share monthly trajectory table is available for this outcome.")
+        if not design["time"]:
+            raise _Refused("Trajectory analysis requires a time-to-event outcome with a follow-up time column.")
+        months = read_csv_dataset(Path(mpath))
+        name = feature.strip()
+        data = _with_features(frame, design, [name])
+        return clinical_eval.discovery_trajectory(
+            data, months, name, design["target"], design["time"],
+            block_days=int(tool_context.state.get("month_block_days") or 30),
+            lag_days=int(tool_context.state.get("cohort_lag_days") or 90),
+            min_cases=SMALL_CELL_MAX if aou_mode() else 5,
+            confounders=design["confounders"],
+        )
+    return _run_analysis(tool_context, "trajectory_analysis", {"feature": feature.strip()}, body)
+
+
 ANALYSIS_TOOLS = [run_survival_screen, run_subgroup_analysis, run_multivariable_model, run_nonlinear_model,
-                  run_dose_response, run_mixed_model]
+                  run_dose_response, run_mixed_model, run_incumbent_benchmark, run_sensitivity_battery,
+                  run_trajectory_analysis]
 
 
 # --- method pools: the deterministic runner and the gap finder's requests ------------------------
@@ -1368,6 +1618,7 @@ def run_method(method: str, tool_context: ToolContext, features_csv: str = "", b
         digest = analyses_digest(state["analyses"])
         state["analyses_digest"] = mask_small_counts_in_text(digest) if aou_mode() else digest
         state["analyses_counts"] = analyses_counts(state["analyses"])
+        _refresh_evidence_ledger(state)
     return record["result"]
 
 
@@ -1404,19 +1655,25 @@ def debate_candidates(state: dict[str, Any], cap: int = 5) -> list[dict[str, Any
 _DEBATE_VERDICTS = ("keep", "caveat", "concede")
 
 
-def record_debate(feature: str, verdict: str, reason: str, evidence: str, tool_context: ToolContext) -> dict[str, Any]:
+def record_debate(feature: str, verdict: str, reason: str, evidence: str, tool_context: ToolContext,
+                  confidence: str = "") -> dict[str, Any]:
     """Close the debate on the candidate under discussion: ``verdict`` is keep (the evidence holds),
     caveat (it holds with a stated limitation) or concede (it fails a named check); ``reason`` in one or
-    two sentences; ``evidence`` names the tool result relied on. Conceding an exploratory candidate excludes
-    it from spending sealed-holdout LORD++ alpha (logged under debated_out), so concede only when deterministic
-    evidence refutes the candidate."""
+    two sentences; ``evidence`` names the tool result relied on; optional ``confidence`` (high/medium/low).
+    Conceding an exploratory candidate excludes it from spending sealed-holdout LORD++ alpha (logged under
+    debated_out), so concede only when deterministic evidence refutes the candidate."""
     current = (tool_context.state.get("debate_candidate") or {}).get("feature")
     if feature.strip() != current:
         return {"error": f"The candidate under debate is {current!r}; record the verdict for it."}
     if verdict.strip().lower() not in _DEBATE_VERDICTS:
         return {"error": f"verdict must be one of {', '.join(_DEBATE_VERDICTS)}."}
+    conf = (confidence or "").strip().lower()
+    if conf and conf not in ("high", "medium", "low"):
+        conf = ""
     entry = {"feature": current, "verdict": verdict.strip().lower(), "reason": reason.strip()[:600],
-             "evidence": evidence.strip()[:300]}
+             "evidence": evidence.strip()[:300],
+             "confidence": conf or "medium",
+             "judge": str(getattr(tool_context, "agent_name", "") or "candidate_judge")}
     tool_context.state["debate_verdict"] = entry
     return {"recorded": entry}
 
@@ -1483,10 +1740,12 @@ def run_method_batch(state: dict[str, Any], per_pool: int = 1) -> dict[str, Any]
     if rounds:
         rounds[-1]["methods_run"] = ran
     digest = analyses_digest(analyses)
+    updated_state = {**state, "analyses": analyses, "rounds": rounds}
+    ledger_delta = _refresh_evidence_ledger(updated_state)
     return {"analyses": analyses, "methods_explored": explored + [m for m in ran if m not in explored],
             "next_methods": [], "rounds": rounds, "method_pool_active": True,
             "analyses_digest": mask_small_counts_in_text(digest) if aou_mode() else digest,
-            "analyses_counts": analyses_counts(analyses)}
+            "analyses_counts": analyses_counts(analyses), **ledger_delta}
 
 
 def record_gap_analysis(gaps_json: str, tool_context: ToolContext) -> dict[str, Any]:
@@ -1587,6 +1846,13 @@ def check_convergence(tool_context: ToolContext) -> dict[str, Any]:
             "reason": "The analysis design changed after the latest round (features excluded or "
                       "confounders added); run one more round on the revised design before judging "
                       "convergence.",
+            "rounds_completed": len(rounds),
+        }
+    if int(tool_context.state.get("unscreened_features") or 0) > 0:
+        return {
+            "converged": False,
+            "reason": f"{int(tool_context.state['unscreened_features'])} newly defined or synthesized phenotype(s) "
+                      "have not yet been screened in a discovery round; run one more round before judging convergence.",
             "rounds_completed": len(rounds),
         }
     # A clear null after the first round: nothing validated and the held-out model is not above its

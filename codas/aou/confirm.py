@@ -193,12 +193,16 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
     ]
     proposed = {p.get("name"): p for p in state.get("proposed_features") or []}
     defined = {d["column"]: d for d in state.get("defined_phenotypes") or []}
+    synthesized = {s["column"]: s for s in state.get("synthesized_phenotypes") or [] if s.get("column")}
 
     def definition(name: str) -> dict[str, Any]:
         if name in proposed:
             return {"op": proposed[name]["op"], "a": proposed[name]["a"], "b": proposed[name]["b"]}
         if name in defined:  # a phenotype defined on the day-by-day baseline (codas.core.phenotype_dsl)
             return {"phenotype": defined[name]["definition"]}
+        if name in synthesized:  # a custom Python phenotype synthesized in codas.core.feature_sandbox
+            s = synthesized[name]
+            return {"synthesized": {"name": s.get("name"), "sha256": s.get("sha256"), "code": s.get("code")}}
         return {"components": list((every.get(name) or {}).get("components") or [])}
 
     def seen(name: str) -> dict[str, Any]:
@@ -316,6 +320,10 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
         "discovery_features_proposed": len(proposed),
         # every phenotype defined on the day-by-day baseline: the holdout computes them by these definitions
         "defined_phenotypes": [d["definition"] for d in defined.values()],
+        "synthesized_phenotypes": [
+            {k: s.get(k) for k in ("name", "column", "sha256", "code", "rationale", "reliability_icc")}
+            for s in synthesized.values()
+        ],
         "registered_at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
     }
     record["sha256"] = _digest(record)

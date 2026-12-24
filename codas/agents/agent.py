@@ -79,11 +79,14 @@ from codas.agents.tools import (
     run_discovery,
     run_discovery_round,
     run_dose_response,
+    run_incumbent_benchmark,
     run_mixed_model,
     run_multivariable_model,
     run_nonlinear_model,
+    run_sensitivity_battery,
     run_subgroup_analysis,
     run_survival_screen,
+    run_trajectory_analysis,
     record_data_memo,
     record_debate,
     record_gap_analysis,
@@ -93,6 +96,7 @@ from codas.agents.tools import (
     search_literature,
     search_papers,
     set_target,
+    synthesize_phenotype,
     withdraw_hypothesis,
 )
 from codas.agents.runners import (
@@ -285,6 +289,7 @@ def _off_the_loop(fn):
 # Off-loop async twins for all potentially slow computation / I/O tools.
 _ASYNC_PROFILE = _off_the_loop(profile_dataset)
 _ASYNC_DEFINE_PHENOTYPE = _off_the_loop(define_phenotype)
+_ASYNC_SYNTHESIZE_PHENOTYPE = _off_the_loop(synthesize_phenotype)
 _ASYNC_PROPOSE_FEATURE = _off_the_loop(propose_feature)
 _ASYNC_REGISTER_HYPOTHESES = _off_the_loop(register_hypotheses)
 _ASYNC_SEARCH_PAPERS = _off_the_loop(search_papers)
@@ -295,10 +300,14 @@ _ASYNC_MULTIVARIABLE = _off_the_loop(run_multivariable_model)
 _ASYNC_NONLINEAR = _off_the_loop(run_nonlinear_model)
 _ASYNC_DOSE_RESPONSE = _off_the_loop(run_dose_response)
 _ASYNC_MIXED = _off_the_loop(run_mixed_model)
+_ASYNC_INCUMBENT_BENCHMARK = _off_the_loop(run_incumbent_benchmark)
+_ASYNC_SENSITIVITY_BATTERY = _off_the_loop(run_sensitivity_battery)
+_ASYNC_TRAJECTORY = _off_the_loop(run_trajectory_analysis)
 _ASYNC_RUN_METHOD = _off_the_loop(run_method)
 _ASYNC_ANALYSIS_TOOLS = [
     _ASYNC_SURVIVAL_SCREEN, _ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE,
     _ASYNC_NONLINEAR, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED,
+    _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_TRAJECTORY,
 ]
 
 
@@ -370,7 +379,7 @@ hypotheses_agent = _agent(
     tier="frontier",
     thinking="MEDIUM",  # frontier Carbon with MEDIUM thinking: deep reasoning without 8+ min HIGH stalls
     tools=[_ASYNC_SEARCH_LITERATURE, _ASYNC_SEARCH_PAPERS, data_detail, declare_confounders, exclude_features,
-           _ASYNC_PROPOSE_FEATURE, _ASYNC_DEFINE_PHENOTYPE, _ASYNC_REGISTER_HYPOTHESES],
+           _ASYNC_PROPOSE_FEATURE, _ASYNC_DEFINE_PHENOTYPE, _ASYNC_SYNTHESIZE_PHENOTYPE, _ASYNC_REGISTER_HYPOTHESES],
     output_key="hypotheses",
 )
 hypothesis_reviewer = _agent(
@@ -412,21 +421,22 @@ method_runner = MethodRunner(
 )
 statistical_interpreter = _agent(
     "statistical_interpreter",
-    "Interprets association evidence and proposes physiological feature transformations to evaluate.",
+    "Interprets association evidence and proposes or evolves physiological feature constructs to evaluate.",
     prompts.STATISTICAL_INTERPRETER,
-    tier="fast",
-    thinking="LOW",
-    tools=[_ASYNC_PROPOSE_FEATURE, _ASYNC_DEFINE_PHENOTYPE, _ASYNC_SURVIVAL_SCREEN, _ASYNC_SUBGROUP,
-           _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED, _ASYNC_RUN_METHOD],
+    tier="reasoning",
+    thinking="MEDIUM",
+    tools=[_ASYNC_PROPOSE_FEATURE, _ASYNC_DEFINE_PHENOTYPE, _ASYNC_SYNTHESIZE_PHENOTYPE,
+           _ASYNC_SURVIVAL_SCREEN, _ASYNC_SUBGROUP, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED,
+           _ASYNC_SENSITIVITY_BATTERY, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD],
     output_key="statistical_interpretation",
 )
 ml_interpreter = _agent(
     "ml_interpreter",
-    "Interprets the held-out predictive (cross-validated model vs null) evidence of the latest round.",
+    "Interprets held-out predictive evidence and benchmarks clinical utility (DCA, calibration, NRI) beyond incumbents.",
     prompts.ML_INTERPRETER,
     tier="fast",
-    thinking="LOW",
-    tools=[_ASYNC_MULTIVARIABLE, _ASYNC_NONLINEAR],
+    thinking="MEDIUM",
+    tools=[_ASYNC_MULTIVARIABLE, _ASYNC_NONLINEAR, _ASYNC_INCUMBENT_BENCHMARK],
     output_key="ml_interpretation",
 )
 dual_track = ParallelAgent(
@@ -436,12 +446,12 @@ dual_track = ParallelAgent(
 )
 critic_agent = _agent(
     "critic_agent",
-    "Adversarially attacks candidates for leakage, confounding, construct overlap, and overclaiming.",
+    "Adversarially attacks candidates for leakage, confounding, construct overlap, reverse causation, and overclaiming.",
     prompts.CRITIC,
     tier="frontier",
     thinking="MEDIUM",
     tools=[declare_confounders, exclude_features, _ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE, _ASYNC_DOSE_RESPONSE,
-           _ASYNC_MIXED, _ASYNC_RUN_METHOD],
+           _ASYNC_MIXED, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD],
     output_key="critique",
 )
 defender_agent = _agent(
@@ -488,17 +498,26 @@ candidate_critic = _agent(
 )
 candidate_defender = _agent(
     "candidate_defender",
-    "Answers the critique of one candidate from evidence and records keep / caveat / concede.",
+    "Answers the critique of one candidate from deterministic evidence for the neutral judge.",
     prompts.CANDIDATE_DEFENDER,
     tier="reasoning",
     thinking="MEDIUM",
-    tools=[*_ASYNC_ANALYSIS_TOOLS, _ASYNC_RUN_METHOD, record_debate],
+    tools=[*_ASYNC_ANALYSIS_TOOLS, _ASYNC_RUN_METHOD],
     output_key="candidate_defense",
+)
+candidate_judge = _agent(
+    "candidate_judge",
+    "Neutral adjudicator weighing Critic vs Defender evidence on one candidate to record keep / caveat / concede.",
+    prompts.CANDIDATE_JUDGE,
+    tier="frontier",
+    thinking="MEDIUM",
+    tools=[record_debate],
+    output_key="candidate_judgment",
 )
 candidate_debate = CandidateDebate(
     name="candidate_debate",
-    description="Phase D: parallel per-candidate critic-defender debate over the final validated/conditional candidates.",
-    sub_agents=[candidate_critic, candidate_defender],
+    description="Phase D: parallel per-candidate critic -> defender -> neutral judge debate over final candidates.",
+    sub_agents=[candidate_critic, candidate_defender, candidate_judge],
 )
 mechanism_agent = _agent(
     "mechanism_agent",
@@ -554,10 +573,11 @@ report_reviewer = _agent(
 )
 report_reviser_llm = _agent(
     "report_reviser_pass",
-    "Revises the report to fix reviewer and grounding issues, keeping every engine number and verdict.",
+    "Revises the report to fix reviewer and verification issues, able to run missing read-only verification checks.",
     prompts.REPORT_REVISER,
     tier="reasoning",
     thinking="MEDIUM",
+    tools=[_ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_SUBGROUP, _ASYNC_DOSE_RESPONSE],
     output_key="report",
 )
 report_reviser = GroundingGuardedReviser(
@@ -607,6 +627,10 @@ __all__ = [
     "exclude_features",
     "propose_feature",
     "define_phenotype",
+    "synthesize_phenotype",
+    "run_incumbent_benchmark",
+    "run_sensitivity_battery",
+    "run_trajectory_analysis",
     "register_hypotheses",
     "withdraw_hypothesis",
     "run_discovery_round",

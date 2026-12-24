@@ -117,6 +117,9 @@ class TraceRecorder:
                 "phase": self.phase_of.get(author, ""), "round": round_no}
         for part in getattr(getattr(event, "content", None), "parts", None) or []:
             if getattr(part, "thought", None):
+                thought_text = getattr(part, "text", None) or (part.thought if isinstance(part.thought, str) else "")
+                if thought_text:
+                    self.events.append({**base, "kind": "thought", "text": mask_small_counts_in_text(str(thought_text))})
                 continue
             call, response = getattr(part, "function_call", None), getattr(part, "function_response", None)
             if call is not None:
@@ -197,6 +200,13 @@ class TraceRecorder:
             execution_md.write_text(f"# Agent execution: {stem}\n\n" + execution_markdown(tables).split("\n", 2)[2],
                                     encoding="utf-8")
             files.update(execution_json=str(execution_json), execution_md=str(execution_md))
+        prompts = (self.execution_snapshot().get("prompts") or [])
+        if prompts:
+            prompts_jsonl = out_dir / f"{stem}_prompts.jsonl"
+            with prompts_jsonl.open("w", encoding="utf-8") as fh:
+                for rec in prompts:
+                    fh.write(json.dumps(rec, default=str) + "\n")
+            files["prompts_jsonl"] = str(prompts_jsonl)
         return files
 
     def markdown(self, stem: str) -> str:
@@ -210,6 +220,10 @@ class TraceRecorder:
                 lines += ["", f"## {e['phase'] or 'other'}" + (f", round {e['round']}" if e["round"] else ""), ""]
             if e["kind"] == "text":
                 lines += [f"**{e['author']}**", "", e["text"].strip(), ""]
+            elif e["kind"] == "thought":
+                body = e["text"].strip()
+                lines += [f"<details><summary>{e['author']} reasoning ({len(body)} chars)</summary>", "", body, "",
+                          "</details>", ""]
             elif e["kind"] == "tool_call":
                 lines.append(f"- `{e['author']}` → `{e['name']}({_short(e['args'])})`")
             else:

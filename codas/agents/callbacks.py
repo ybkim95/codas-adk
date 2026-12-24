@@ -9,9 +9,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from codas.agents.grounding import chance_claim_conflict, engine_numbers, ungrounded_claims
+from codas.agents import verifiers
 from codas.agents.numeric_audit import verify_and_correct
-from codas.core import literature
 from codas.aou.privacy import (
     aou_mode,
     mask_small_counts_in_text,
@@ -35,6 +34,15 @@ ALLOWED_DATA_ROOTS = [
 
 # The sealed replication shares, and caches that hold every participant, are never an agent's input.
 SEALED_DIR_NAME = "sealed"
+_TURN_TOOL_COUNTS: dict[tuple[str, str, str, int], int] = {}
+_MAX_TRACKED_TURNS = 2000
+
+
+def _max_tools_per_turn() -> int:
+    try:
+        return max(0, int(os.getenv("CODAS_MAX_TOOLS_PER_TURN", "14")))
+    except ValueError:
+        return 14
 
 
 def _is_allowed_path(value: str) -> bool:
@@ -48,7 +56,7 @@ def _is_allowed_path(value: str) -> bool:
 
 
 def before_tool_guardrail(tool: Any, args: dict[str, Any], tool_context: Any) -> dict[str, Any] | None:
-    """Prevent ADK tools from reading arbitrary local files."""
+    """Prevent ADK tools from reading arbitrary local files and cap runaway tool-call loops per turn."""
     csv_path = args.get("csv_path")
     if csv_path and not _is_allowed_path(str(csv_path)):
         LOGGER.warning("Blocked tool %s from accessing %s", getattr(tool, "name", tool), csv_path)
@@ -56,6 +64,25 @@ def before_tool_guardrail(tool: Any, args: dict[str, Any], tool_context: Any) ->
             "error": "Path is outside CoDaS allowed data roots.",
             "allowed_roots": [str(root) for root in ALLOWED_DATA_ROOTS],
         }
+    cap = _max_tools_per_turn()
+    if cap > 0 and tool_context is not None:
+        inv = str(getattr(tool_context, "invocation_id", "") or "")
+        agent_name = str(getattr(tool_context, "agent_name", "") or "")
+        branch = str(getattr(tool_context, "branch", "") or "")
+        st = getattr(tool_context, "state", None)
+        round_no = len(st.get("rounds") or []) if isinstance(st, dict) else 0
+        if inv and agent_name:
+            key = (inv, agent_name, branch, round_no)
+            n = _TURN_TOOL_COUNTS.get(key, 0) + 1
+            _TURN_TOOL_COUNTS[key] = n
+            if len(_TURN_TOOL_COUNTS) > _MAX_TRACKED_TURNS:
+                _TURN_TOOL_COUNTS.pop(next(iter(_TURN_TOOL_COUNTS)))
+            if n > cap:
+                LOGGER.warning("Tool turn cap (%d) reached for %s", cap, agent_name)
+                return {
+                    "error": f"Tool call budget for this agent turn ({cap}) reached; synthesize your findings "
+                             "from the results already returned instead of calling more tools.",
+                }
     LOGGER.info("Tool start: %s args=%s", getattr(tool, "name", tool), {k: v for k, v in args.items() if k != "csv_path"})
     return None
 
@@ -115,11 +142,10 @@ def _write_numeric_audit(payload: dict[str, Any], state: Any = None) -> None:
 
 
 def report_grounding_audit(callback_context: Any) -> None:
-    """Numeric & citation verification guardrail. After a report draft/revision is written:
-    (1) correct count near-misses toward the Fact Sheet ground truth; (2) verify remaining statistic-figures
-    trace to an engine value; (3) verify every [PMID:...]/[DOI:...] token was retrieved in this run;
-    (4) store structured ``state['grounding_issues']`` for the automated repair loop; (5) append a visible
-    warning footer only when not mid-repair (standalone call or final pass after retries)."""
+    """Comprehensive deterministic verification guardrail (numeric grounding, citations, cross-analysis
+    consistency disclosure, causal/deployment overclaims, TRIPOD+AI completeness, and AoU privacy).
+    Stores ``state['verification_audit']`` and backward-compatible ``state['grounding_issues']`` for
+    ``GroundingGuardedReviser``, and appends visible warning footers only on final non-repair passes."""
     try:
         state = callback_context.state
         report = str(state.get("report") or "")
@@ -133,33 +159,34 @@ def report_grounding_audit(callback_context: Any) -> None:
             report = corrected
             LOGGER.info("numeric verification corrected %d count(s): %s", len(corrections), corrections[:6])
 
-        engine_vals = engine_numbers(
-            fact_sheet,
-            (state.get("latest_report", {}) or {}).get("candidates"),
-            state.get("rounds"),
-            state.get("analyses"),
-        )
-        ungrounded, total = ungrounded_claims(report, engine_vals)
-        store = state.get("literature_store") or {}
-        cited = literature.tokens(report)
-        unverified_citations = [k for k in cited if k not in store]
-        conflict = chance_claim_conflict(report, fact_sheet)
+        audit = verifiers.verify_report(report, state)
+        state["verification_audit"] = audit
+        ungrounded = audit.get("ungrounded") or []
+        unverified_citations = audit.get("unverified_citations") or []
+        conflict = str(audit.get("chance_conflict") or "")
+        undisclosed = audit.get("undisclosed_flags") or []
+        overclaims = audit.get("overclaim_flags") or []
+        total = int(audit.get("numbers_checked") or 0)
 
         state["grounding_issues"] = {
-            "ungrounded": [{"keyword": k, "value": v} for k, v in ungrounded[:20]],
-            "unverified_citations": unverified_citations[:20],
-            "chance_conflict": conflict or "",
+            "ungrounded": ungrounded,
+            "unverified_citations": unverified_citations,
+            "chance_conflict": conflict,
+            "undisclosed_flags": undisclosed,
+            "overclaim_flags": overclaims,
+            "missing_tripod": audit.get("missing_tripod") or [],
+            "privacy_issues": audit.get("privacy_issues") or [],
         }
         mid_repair = bool(state.get("_grounding_repair_active"))
 
         if total:
-            LOGGER.info("grounding: %d/%d report statistic-figures verified against the Fact Sheet",
-                        total - len(ungrounded), total)
+            LOGGER.info("grounding: %d/%d report statistic-figures verified (audit score %.1f%%)",
+                        total - len(ungrounded), total, audit.get("score_pct", 0.0))
             if ungrounded:
                 LOGGER.warning("grounding: %d unverified figure(s) in the report (possible fabrication): %s",
                                len(ungrounded), ungrounded[:6])
                 if not mid_repair:
-                    flagged = ", ".join(f"{kw} {val:g}" for kw, val in ungrounded[:8])
+                    flagged = ", ".join(f"{x['keyword']} {x['value']:g}" for x in ungrounded[:8])
                     report = report + (
                         "\n\n---\n**Numeric verification.** These figures could not be traced to a value the "
                         f"deterministic engine or a recorded analysis produced and must be checked before use: "
@@ -183,12 +210,28 @@ def report_grounding_audit(callback_context: Any) -> None:
                 report = report + "\n\n---\n" + conflict
                 state["report"] = report
 
-        if corrections or total or unverified_citations:
+        if undisclosed and not mid_repair:
+            notes = "; ".join(f"{u['feature']} ({u['kind']}: {u['detail']})" for u in undisclosed[:5])
+            report = report + (
+                "\n\n---\n**Consistency audit.** Automated cross-checks flagged caveats not explicitly addressed "
+                f"above: {notes}."
+            )
+            state["report"] = report
+
+        if overclaims and not mid_repair:
+            report = report + (
+                "\n\n---\n**Framing audit.** Potential overclaim wording detected "
+                f"({', '.join(overclaims[:5])}); observational discovery findings are exploratory only."
+            )
+            state["report"] = report
+
+        if corrections or total or unverified_citations or undisclosed or overclaims:
             _write_numeric_audit({
                 "corrections": corrections,
                 "grounding": {"verified": total - len(ungrounded), "total": total,
-                              "ungrounded": [{"keyword": k, "value": v} for k, v in ungrounded[:20]],
-                              "unverified_citations": unverified_citations[:20]},
+                              "ungrounded": ungrounded,
+                              "unverified_citations": unverified_citations},
+                "verification_audit": audit,
             }, state)
     except Exception as exc:  # never break a run on the guardrail
         LOGGER.debug("grounding audit skipped: %s", exc)

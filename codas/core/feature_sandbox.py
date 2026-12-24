@@ -1,0 +1,362 @@
+"""Aggregate-only sandboxed Python feature synthesis and evolutionary fitness scoring.
+
+Enables agents to invent temporal, dynamic and signal-processing constructs beyond the fixed
+``phenotype_dsl`` operators (for example circadian phase/cosinor indices, multi-day recovery
+half-lives, conditional reactivity curves, autocorrelation, or entropy) by writing a pure
+vectorised ``def compute(days):`` function executed inside an isolated subprocess sandbox.
+
+Security & privacy invariants:
+* Static AST gate forbids all imports, dunder attribute access, file/network/OS builtins, and
+  oversized scripts; only pre-injected ``np`` (numpy), ``pd`` (pandas), ``math``, and
+  ``scipy_stats`` (scipy.stats) are available.
+* Execution runs inside a fresh ``spawn`` subprocess with a hard wall-clock timeout and minimal
+  safe builtins; raw participant rows are never returned to callers.
+* Every accepted feature is SHA-256 hashed from its canonical source code, checked for
+  determinism, coverage, non-degeneracy and odd/even-day split-half reliability (Spearman-Brown
+  ICC), and can be replayed deterministically on a sealed holdout or external replication cohort.
+
+Nothing here names a dataset, an outcome or a domain.
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import math
+import multiprocessing as mp
+import re
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+from scipy import stats
+
+from codas.core.statistics import safe_spearman
+
+MAX_CODE_CHARS = 4000
+MAX_AST_NODES = 300
+DEFAULT_TIMEOUT_S = 25.0
+_SLUG_RE = re.compile(r"[^a-z0-9_]+")
+
+_FORBIDDEN_NAMES = frozenset({
+    "__import__", "eval", "exec", "compile", "open", "input", "breakpoint", "getattr", "setattr",
+    "delattr", "vars", "globals", "locals", "dir", "type", "object", "super", "classmethod",
+    "staticmethod", "property", "memoryview", "bytearray", "help", "exit", "quit", "license",
+    "credits", "copyright", "os", "sys", "subprocess", "socket", "urllib", "requests", "pathlib",
+    "shutil", "pickle", "marshal", "ctypes", "importlib", "builtins",
+})
+_SAFE_BUILTINS: dict[str, Any] = {
+    "abs": abs, "all": all, "any": any, "bool": bool, "dict": dict, "enumerate": enumerate,
+    "float": float, "int": int, "isinstance": isinstance, "len": len, "list": list, "max": max,
+    "min": min, "pow": pow, "range": range, "round": round, "set": set, "sorted": sorted,
+    "str": str, "sum": sum, "tuple": tuple, "zip": zip, "True": True, "False": False, "None": None,
+}
+_DISALLOWED_NODES = (ast.Import, ast.ImportFrom, ast.Global, ast.Nonlocal, ast.ClassDef, ast.AsyncFunctionDef,
+                     ast.AsyncFor, ast.AsyncWith, ast.With, ast.Delete, ast.Await, ast.Yield, ast.YieldFrom)
+
+
+class SandboxError(ValueError):
+    """Raised when synthesized feature code fails AST validation, execution, or quality checks."""
+
+
+def normalize_code(code: str) -> str:
+    return "\n".join(line.rstrip() for line in str(code or "").strip().splitlines()).strip()
+
+
+def code_sha256(code: str) -> str:
+    return hashlib.sha256(normalize_code(code).encode("utf-8")).hexdigest()
+
+
+def column_name(name: str, code: str) -> str:
+    slug = _SLUG_RE.sub("_", str(name or "feature").strip().lower()).strip("_")[:36] or "feature"
+    return f"syn_{slug}_{code_sha256(code)[:8]}"
+
+
+def validate_code(code: str) -> list[str]:
+    """Static AST security and structure validation. Returns a list of problems (empty = valid)."""
+    text = normalize_code(code)
+    if not text:
+        return ["code is empty"]
+    if len(text) > MAX_CODE_CHARS:
+        return [f"code exceeds {MAX_CODE_CHARS} characters"]
+    try:
+        tree = ast.parse(text, mode="exec")
+    except SyntaxError as exc:
+        return [f"syntax error at line {exc.lineno}: {exc.msg}"]
+
+    problems: list[str] = []
+    nodes = list(ast.walk(tree))
+    if len(nodes) > MAX_AST_NODES:
+        problems.append(f"code has {len(nodes)} AST nodes (max {MAX_AST_NODES})")
+
+    has_compute = False
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "compute":
+            if len(node.args.args) != 1:
+                problems.append("compute(days) must accept exactly one positional argument")
+            has_compute = True
+    if not has_compute:
+        problems.append("code must define a top-level function `def compute(days):` returning a Series indexed by row")
+
+    for node in nodes:
+        if isinstance(node, _DISALLOWED_NODES):
+            problems.append(f"disallowed syntax: {type(node).__name__}")
+        elif isinstance(node, ast.Name) and (node.id in _FORBIDDEN_NAMES or node.id.startswith("__")):
+            problems.append(f"disallowed identifier: {node.id}")
+        elif isinstance(node, ast.Attribute) and (node.attr.startswith("__") or node.attr in _FORBIDDEN_NAMES):
+            problems.append(f"disallowed attribute access: .{node.attr}")
+    return list(dict.fromkeys(problems))
+
+
+def _exec_in_namespace(code: str, days: pd.DataFrame) -> pd.Series:
+    env: dict[str, Any] = {
+        "__builtins__": dict(_SAFE_BUILTINS),
+        "np": np,
+        "pd": pd,
+        "math": math,
+        "scipy_stats": stats,
+    }
+    compiled = compile(normalize_code(code), "<synthesized_phenotype>", "exec")
+    exec(compiled, env, env)  # noqa: S102 - gated by validate_code + isolated subprocess + safe builtins
+    fn = env.get("compute")
+    if not callable(fn):
+        raise SandboxError("compute is not callable")
+    raw = fn(days.copy())
+    if isinstance(raw, pd.DataFrame):
+        if raw.shape[1] != 1:
+            raise SandboxError("compute(days) must return a 1D Series indexed by row, not a multi-column DataFrame")
+        raw = raw.iloc[:, 0]
+    if not isinstance(raw, pd.Series):
+        raise SandboxError(f"compute(days) must return a pandas Series indexed by row, got {type(raw).__name__}")
+    rows = np.sort(days["row"].unique())
+    aligned = pd.to_numeric(raw, errors="coerce").reindex(rows)
+    arr = aligned.to_numpy(dtype=float)
+    arr = np.where(np.isfinite(arr), arr, np.nan)
+    return pd.Series(arr, index=pd.Index(rows, name="row"), dtype=float)
+
+
+def _worker(code: str, days: pd.DataFrame, queue: Any) -> None:
+    try:
+        try:
+            import resource
+
+            # Cap virtual memory / CPU seconds defensively when the OS supports it.
+            resource.setrlimit(resource.RLIMIT_CPU, (30, 30))
+        except Exception:  # noqa: BLE001
+            pass
+        series = _exec_in_namespace(code, days)
+        queue.put(("ok", series.index.to_numpy(), series.to_numpy(dtype=float)))
+    except Exception as exc:  # noqa: BLE001
+        queue.put(("err", f"{type(exc).__name__}: {str(exc)[:240]}", None))
+
+
+def execute(code: str, days: pd.DataFrame, *, timeout_s: float = DEFAULT_TIMEOUT_S,
+            use_subprocess: bool = True) -> pd.Series:
+    """Validate and execute ``code`` on ``days``, returning a float Series indexed by ``row``."""
+    problems = validate_code(code)
+    if problems:
+        raise SandboxError("; ".join(problems))
+    if "row" not in days.columns or "day" not in days.columns:
+        raise SandboxError("days table must contain 'row' and 'day' columns")
+    if not use_subprocess:
+        return _exec_in_namespace(code, days)
+    ctx = mp.get_context("spawn")
+    queue = ctx.Queue()
+    proc = ctx.Process(target=_worker, args=(code, days, queue))
+    proc.start()
+    try:
+        status, payload, values = queue.get(timeout=timeout_s)
+    except Exception as exc:
+        if proc.is_alive():
+            proc.terminate()
+            proc.join(timeout=2)
+            if proc.is_alive():
+                proc.kill()
+        raise SandboxError(f"synthesized code exceeded {timeout_s:g}s timeout or crashed") from exc
+    finally:
+        proc.join(timeout=2)
+    if status != "ok":
+        raise SandboxError(str(payload))
+    return pd.Series(values, index=pd.Index(payload, name="row"), dtype=float)
+
+
+def split_half_reliability(code: str, days: pd.DataFrame, *, timeout_s: float = DEFAULT_TIMEOUT_S,
+                           use_subprocess: bool = True) -> float | None:
+    """Outcome-blind odd/even-day split-half reliability (Spearman-Brown ICC) of a synthesized feature."""
+    if "day" not in days.columns or len(days) < 60:
+        return None
+    day_int = pd.to_numeric(days["day"], errors="coerce")
+    even = days.loc[(day_int % 2) == 0]
+    odd = days.loc[(day_int % 2) == 1]
+    if even.empty or odd.empty:
+        return None
+    try:
+        s_even = execute(code, even, timeout_s=timeout_s, use_subprocess=use_subprocess)
+        s_odd = execute(code, odd, timeout_s=timeout_s, use_subprocess=use_subprocess)
+    except SandboxError:
+        return None
+    both = pd.concat([s_even.rename("a"), s_odd.rename("b")], axis=1).dropna()
+    if len(both) < 25:
+        return None
+    r, _p, _n = safe_spearman(both["a"], both["b"])
+    if not math.isfinite(r):
+        return None
+    if r <= -0.99:
+        return 0.0
+    sb = (2.0 * r) / (1.0 + r) if r > 0 else r
+    return round(float(max(-1.0, min(1.0, sb))), 4)
+
+
+def verify_and_compute(name: str, code: str, days: pd.DataFrame, *, min_rows: int = 30,
+                       min_coverage: float = 0.20, timeout_s: float = DEFAULT_TIMEOUT_S,
+                       use_subprocess: bool = True) -> tuple[pd.Series, dict[str, Any]]:
+    """Validate, verify determinism and non-degeneracy, compute on ``days``, and measure split-half ICC."""
+    problems = validate_code(code)
+    if problems:
+        raise SandboxError("; ".join(problems))
+    # Determinism check on a small participant subset (fast).
+    sample_rows = np.sort(days["row"].unique())[: min(80, days["row"].nunique())]
+    sub = days.loc[days["row"].isin(sample_rows)]
+    r1 = execute(code, sub, timeout_s=timeout_s, use_subprocess=use_subprocess)
+    r2 = execute(code, sub, timeout_s=timeout_s, use_subprocess=use_subprocess)
+    if not np.allclose(r1.to_numpy(dtype=float), r2.to_numpy(dtype=float), equal_nan=True, rtol=1e-7, atol=1e-9):
+        raise SandboxError("compute(days) is non-deterministic (different outputs on repeated runs); remove randomness")
+
+    series = execute(code, days, timeout_s=timeout_s, use_subprocess=use_subprocess)
+    valid = series.dropna()
+    total = len(series)
+    cov = len(valid) / total if total else 0.0
+    if len(valid) < min(min_rows, max(10, total // 2)):
+        raise SandboxError(f"too few valid participants ({len(valid)} of {total}; coverage {cov:.1%})")
+    if cov < min_coverage:
+        raise SandboxError(f"coverage too low ({cov:.1%} < {min_coverage:.0%}); relax day-count filters")
+    if float(valid.std(ddof=0)) <= 1e-12 or valid.nunique() < 5:
+        raise SandboxError("synthesized feature is constant or near-constant (< 5 unique values)")
+
+    icc = split_half_reliability(code, days, timeout_s=timeout_s, use_subprocess=use_subprocess)
+    col = column_name(name, code)
+    meta = {
+        "name": str(name).strip(),
+        "column": col,
+        "sha256": code_sha256(code),
+        "code": normalize_code(code),
+        "n_valid": int(len(valid)),
+        "coverage": round(float(cov), 4),
+        "reliability_icc": icc,
+    }
+    return series, meta
+
+
+def add_columns(specs: list[dict[str, Any]], days: pd.DataFrame, csv_path: Path, *,
+                use_subprocess: bool = True) -> list[str]:
+    """Replay each synthesized feature spec onto ``days`` and merge its column into ``csv_path``."""
+    if not specs:
+        return []
+    frame = pd.read_csv(csv_path, float_precision="round_trip")
+    added: list[str] = []
+    for spec in specs:
+        code = str(spec.get("code") or "")
+        col = str(spec.get("column") or column_name(spec.get("name", "feature"), code))
+        series = execute(code, days, use_subprocess=use_subprocess)
+        frame[col] = series.reindex(range(len(frame))).to_numpy(dtype=float)
+        added.append(col)
+    tmp = csv_path.with_name(csv_path.name + ".tmp")
+    frame.to_csv(tmp, index=False)
+    tmp.replace(csv_path)
+    return added
+
+
+def evolution_fitness(series: pd.Series, frame: pd.DataFrame, target: str, confounders: list[str],
+                      incumbents: list[str], *, time_col: str | None = None,
+                      availability: list[str] | tuple[str, ...] = (),
+                      reliability_icc: float | None = None, seed: int = 17) -> dict[str, Any]:
+    """AlphaEvolve-style incumbent-adjusted fitness score on the discovery share (only after registration).
+
+    Rewards features with strong residual signal beyond confounders AND standard incumbents, stable sign
+    across random discovery halves, high temporal reliability (ICC), and low wear-adherence confounding."""
+    from codas.core import analyses
+    from codas.core.survival import cox_ph
+
+    x = pd.to_numeric(series, errors="coerce").reindex(range(len(frame))).to_numpy(dtype=float)
+    y = pd.to_numeric(frame[target], errors="coerce").to_numpy(dtype=float)
+    t = pd.to_numeric(frame[time_col], errors="coerce").to_numpy(dtype=float) if (time_col and time_col in frame.columns) else None
+
+    inc_cols = [c for c in incumbents if c in frame.columns and c != target]
+    avail_cols = [c for c in availability if c in frame.columns]
+    adj_cols = list(dict.fromkeys([c for c in [*confounders, *inc_cols] if c in frame.columns and c != target]))
+
+    max_inc_rho = 0.0
+    nearest_inc = None
+    for c in inc_cols:
+        r, _, _ = safe_spearman(x, pd.to_numeric(frame[c], errors="coerce").to_numpy(dtype=float))
+        if math.isfinite(r) and abs(r) > max_inc_rho:
+            max_inc_rho, nearest_inc = abs(r), c
+
+    max_wear_rho = 0.0
+    for c in avail_cols:
+        r, _, _ = safe_spearman(x, pd.to_numeric(frame[c], errors="coerce").to_numpy(dtype=float))
+        if math.isfinite(r) and abs(r) > max_wear_rho:
+            max_wear_rho = abs(r)
+
+    def _fit_effect(idx: np.ndarray) -> tuple[float, float]:
+        xi, yi = x[idx], y[idx]
+        ti = t[idx] if t is not None else None
+        cov_mat = np.column_stack([pd.to_numeric(frame[c], errors="coerce").to_numpy(dtype=float)[idx]
+                                   for c in adj_cols]) if adj_cols else None
+        ok = np.isfinite(xi) & np.isfinite(yi) & (np.isfinite(ti) & (ti > 0) if ti is not None else True)
+        if cov_mat is not None:
+            # Median-fill covariates for fast screening fitness (exact MI runs in multivariable/confirm).
+            cov_filled = cov_mat.copy()
+            for j in range(cov_filled.shape[1]):
+                col_v = cov_filled[:, j]
+                med = np.nanmedian(col_v[ok]) if np.isfinite(col_v[ok]).any() else 0.0
+                cov_filled[:, j] = np.where(np.isfinite(col_v), col_v, med)
+        else:
+            cov_filled = None
+        if ok.sum() < 40:
+            return math.nan, math.nan
+        xv = xi[ok]
+        sd = float(np.std(xv))
+        if sd <= 1e-12:
+            return math.nan, math.nan
+        xz = (xv - float(np.mean(xv))) / sd
+        if ti is not None:
+            design = xz[:, None] if cov_filled is None else np.column_stack([xz, cov_filled[ok]])
+            fit = cox_ph(ti[ok], yi[ok], design)
+            return (float(fit.coef[0]), float(fit.p[0])) if np.isfinite(fit.coef[0]) else (math.nan, math.nan)
+        if cov_filled is not None:
+            r, p = analyses._partial_spearman_complete(xz, yi[ok], cov_filled[ok])
+            return float(r), float(p)
+        r, p, _ = safe_spearman(xz, yi[ok])
+        return float(r), float(p)
+
+    all_idx = np.arange(len(frame))
+    eff, pval = _fit_effect(all_idx)
+    rng = np.random.default_rng(seed)
+    perm = rng.permutation(len(frame))
+    mid = len(frame) // 2
+    e1, _ = _fit_effect(perm[:mid])
+    e2, _ = _fit_effect(perm[mid:])
+    half_consistent = bool(math.isfinite(e1) and math.isfinite(e2) and np.sign(e1) == np.sign(e2) and e1 != 0)
+
+    icc_factor = 0.5 + 0.5 * max(0.0, float(reliability_icc)) if reliability_icc is not None else 0.75
+    novelty_factor = max(0.1, 1.0 - 0.6 * max_inc_rho)
+    wear_factor = 0.4 if max_wear_rho > 0.5 else 1.0
+    stab_factor = 1.0 if half_consistent else 0.35
+    raw_mag = abs(eff) if math.isfinite(eff) else 0.0
+    fitness = round(float(raw_mag * novelty_factor * icc_factor * wear_factor * stab_factor), 5)
+
+    return {
+        "measure": "log_hr_per_sd" if t is not None else "partial_rho",
+        "residual_effect": round(float(eff), 4) if math.isfinite(eff) else None,
+        "residual_hr_per_sd": round(float(math.exp(eff)), 4) if (t is not None and math.isfinite(eff)) else None,
+        "residual_p": float(f"{pval:.3g}") if math.isfinite(pval) else None,
+        "adjusted_for": adj_cols,
+        "half_split_consistent": half_consistent,
+        "max_incumbent_rho": round(float(max_inc_rho), 4),
+        "nearest_incumbent": nearest_inc,
+        "max_wear_rho": round(float(max_wear_rho), 4),
+        "reliability_icc": reliability_icc,
+        "fitness": fitness,
+    }

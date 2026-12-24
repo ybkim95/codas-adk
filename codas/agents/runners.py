@@ -34,6 +34,7 @@ from google.adk.agents import BaseAgent
 from google.adk.events import Event, EventActions
 from google.genai import types
 
+from codas.agents import evidence_ledger, verifiers
 from codas.agents.callbacks import report_grounding_audit
 from codas.agents.tools import (
     analyses_counts,
@@ -49,7 +50,8 @@ METHODS_PER_ROUND = int(os.getenv("CODAS_METHODS_PER_ROUND", "1"))
 DEBATE_CANDIDATES = int(os.getenv("CODAS_DEBATE_CANDIDATES", "5"))
 GROUNDING_REPAIR_ROUNDS = int(os.getenv("CODAS_GROUNDING_REPAIR_ROUNDS", "2"))
 _CRITICAL_REVIEW_KEYS = ("specificity", "falsifiability", "plausibility", "testability", "artefact_risk")
-_CHILD_TEMP_KEYS = {"debate_candidate", "candidate_critique", "candidate_defense", "debate_verdict"}
+_CHILD_TEMP_KEYS = {"debate_candidate", "candidate_critique", "candidate_defense", "debate_verdict",
+                    "candidate_judgment"}
 _DEBATE_TEXT_LIMIT = 4000
 
 
@@ -144,6 +146,14 @@ class ArtifactRunner(BaseAgent):
             failed = ", ".join(c.get("failed_checks") or []) or "-"
             lines.append(f"| {c.get('feature')} | {c.get('verdict')} | {c.get('rho')} | {c.get('q')} | "
                          f"{c.get('adjusted_rho')} | {failed} |")
+        syn = state.get("synthesized_phenotypes") or []
+        if syn:
+            lines += ["", f"#### Synthesized temporal phenotypes ({len(syn)})",
+                      *(f"- `{s.get('column')}` (ICC={s.get('reliability_icc')}, gen={s.get('generation', 0)}): "
+                        f"{s.get('rationale', '')}" for s in syn[:8])]
+        board = str(state.get("evidence_board") or "").strip()
+        if board and "No candidate evidence" not in board:
+            lines += ["", "#### Lossless Evidence Board", "", board]
         md = "\n".join(lines)
         if aou_mode():
             md = mask_small_counts_in_text(md)
@@ -220,7 +230,33 @@ class CandidateDebate(BaseAgent):
                         # Strip child-local keys from forwarded events so parent state is merged cleanly once.
                         cleaned = {k: v for k, v in event.actions.state_delta.items()
                                    if k not in _CHILD_TEMP_KEYS
-                                   and k not in ("analyses", "analyses_digest", "analyses_counts", "methods_explored")
+                                   and k not in ("analyses", "analyses_digest", "analyses_counts", "methods_explored",
+                                                 "evidence_ledger", "consistency_flags", "evidence_board")
+                                   and (k not in parent_state or parent_state[k] != v)}
+                        event = event.model_copy(update={
+                            "actions": event.actions.model_copy(update={"state_delta": cleaned})
+                        })
+                    collected.append(event)
+            # Self-healing contract guard: if the final adjudicator omitted record_debate, nudge it once.
+            if not child_session.state.get("debate_verdict") and self.sub_agents:
+                judge = self.sub_agents[-1]
+                nudge = Event(
+                    author=self.name,
+                    invocation_id=ctx.invocation_id,
+                    branch=branch,
+                    content=types.Content(role="user", parts=[types.Part(
+                        text=f"Reminder: you must call record_debate(feature={candidate['feature']!r}, verdict=..., "
+                             "reason=..., evidence=..., confidence=...) to record the final ruling now.")]),
+                )
+                child_session.events.append(nudge)
+                async for event in judge.run_async(sub_ctx):
+                    child_session.events.append(event)
+                    if event.actions and event.actions.state_delta:
+                        child_session.state.update(event.actions.state_delta)
+                        cleaned = {k: v for k, v in event.actions.state_delta.items()
+                                   if k not in _CHILD_TEMP_KEYS
+                                   and k not in ("analyses", "analyses_digest", "analyses_counts", "methods_explored",
+                                                 "evidence_ledger", "consistency_flags", "evidence_board")
                                    and (k not in parent_state or parent_state[k] != v)}
                         event = event.model_copy(update={
                             "actions": event.actions.model_copy(update={"state_delta": cleaned})
@@ -230,6 +266,8 @@ class CandidateDebate(BaseAgent):
             entry = {
                 "feature": candidate["feature"],
                 "verdict": verdict.get("verdict", "not recorded"),
+                "confidence": verdict.get("confidence", "medium"),
+                "judge": verdict.get("judge", "candidate_judge"),
                 "reason": verdict.get("reason", ""),
                 "evidence": verdict.get("evidence", ""),
                 "critique": str(child_session.state.get("candidate_critique") or "")[:_DEBATE_TEXT_LIMIT],
@@ -268,6 +306,13 @@ class CandidateDebate(BaseAgent):
                 analyses_digest=mask_small_counts_in_text(digest) if aou_mode() else digest,
                 analyses_counts=analyses_counts(merged_analyses),
             )
+        merged_state = {**parent_state, **delta}
+        ledger, flags, board = evidence_ledger.build_ledger(merged_state)
+        delta.update(
+            evidence_ledger=mask_small_counts(ledger) if aou_mode() else ledger,
+            consistency_flags=mask_small_counts(flags) if aou_mode() else flags,
+            evidence_board=mask_small_counts_in_text(board) if aou_mode() else board,
+        )
         yield self._event(ctx, f"Completed {len(candidates)} candidate debate(s).", delta)
 
     def _event(self, ctx: Any, text: str, delta: dict[str, Any]) -> Event:
@@ -277,27 +322,12 @@ class CandidateDebate(BaseAgent):
 
 
 def _format_grounding_feedback(issues: dict[str, Any] | None) -> str:
-    if not issues:
-        return ""
-    lines: list[str] = []
-    ungrounded = issues.get("ungrounded") or []
-    if ungrounded:
-        items = ", ".join(f"{x['keyword']} {x['value']:g}" for x in ungrounded[:10])
-        lines.append(f"- Ungrounded statistic figures (not in Fact Sheet / rounds / recorded analyses): {items}. "
-                     "Remove them or replace with exact engine values.")
-    unverified = issues.get("unverified_citations") or []
-    if unverified:
-        lines.append(f"- Unretrieved citation keys (never retrieved in this run): {', '.join(unverified[:10])}. "
-                     "Remove these keys or replace only with retrieved [PMID:...]/[DOI:...] keys.")
-    conflict = str(issues.get("chance_conflict") or "").strip()
-    if conflict:
-        lines.append(f"- Predictive claim conflict: {conflict}")
-    return "\n".join(lines)
+    return verifiers.format_repair_feedback(issues)
 
 
 class GroundingGuardedReviser(BaseAgent):
-    """Runs the report reviser and loops up to ``max_repairs`` times until numeric and citation grounding
-    checks pass; appends the visible audit footer only if an issue still persists after the final retry."""
+    """Runs the report reviser and loops up to ``max_repairs`` times until numeric, citation, consistency,
+    overclaim, and TRIPOD+AI verification checks pass; appends visible audit footers only if issues persist."""
 
     output_key: str = "report"
     max_repairs: int = GROUNDING_REPAIR_ROUNDS
@@ -309,7 +339,9 @@ class GroundingGuardedReviser(BaseAgent):
         attempts = max(1, int(self.max_repairs) + 1)
         for attempt in range(attempts):
             is_last = attempt == attempts - 1
-            feedback = _format_grounding_feedback(ctx.session.state.get("grounding_issues"))
+            feedback = _format_grounding_feedback(
+                ctx.session.state.get("verification_audit") or ctx.session.state.get("grounding_issues")
+            )
             if attempt > 0 and not feedback:
                 break
             delta: dict[str, Any] = {"_grounding_repair_active": not is_last,
@@ -323,18 +355,24 @@ class GroundingGuardedReviser(BaseAgent):
                 if event.actions and event.actions.state_delta:
                     ctx.session.state.update(event.actions.state_delta)
                 yield event
-            # Re-run deterministic grounding verification on the updated report.
+            # Re-run deterministic verification suite on the updated report.
             audit_ctx = SimpleNamespace(state=ctx.session.state)
             report_grounding_audit(audit_ctx)
+            audit = ctx.session.state.get("verification_audit") or {}
             issues = ctx.session.state.get("grounding_issues") or {}
-            clean = not (issues.get("ungrounded") or issues.get("unverified_citations") or issues.get("chance_conflict"))
+            clean = (bool(audit.get("passed")) if "passed" in audit else
+                     not (issues.get("ungrounded") or issues.get("unverified_citations")
+                          or issues.get("chance_conflict") or issues.get("undisclosed_flags")
+                          or issues.get("overclaim_flags") or issues.get("privacy_issues")))
             if clean or is_last:
-                if not clean and not is_last:  # unreachable, kept for clarity
-                    pass
                 break
         # Publish final audited report and clear internal repair flag.
-        final_delta = {"report": ctx.session.state.get("report", ""), "_grounding_repair_active": False,
-                       "grounding_issues": ctx.session.state.get("grounding_issues") or {}}
+        final_delta: dict[str, Any] = {
+            "report": ctx.session.state.get("report", ""),
+            "_grounding_repair_active": False,
+            "grounding_issues": ctx.session.state.get("grounding_issues") or {},
+            "verification_audit": ctx.session.state.get("verification_audit") or {},
+        }
         yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
-                    content=types.Content(role="model", parts=[types.Part(text="Report grounding verified.")]),
+                    content=types.Content(role="model", parts=[types.Part(text="Report verification completed.")]),
                     actions=EventActions(state_delta=final_delta))

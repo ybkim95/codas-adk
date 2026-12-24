@@ -29,11 +29,13 @@ from typing import Any
 
 from google.adk.plugins.base_plugin import BasePlugin
 
+from codas.aou.privacy import mask_small_counts_in_text
 from codas.core import model_tiers
 
 # Tools whose calls change the analysis design that later agents work on.
 DESIGN_TOOLS = ("set_target", "record_data_memo", "declare_confounders", "exclude_features", "propose_feature",
-                "define_phenotype", "register_hypotheses", "withdraw_hypothesis", "record_gap_analysis")
+                "define_phenotype", "synthesize_phenotype", "register_hypotheses", "withdraw_hypothesis",
+                "record_gap_analysis", "record_debate")
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\??\}")
 _TOKENS = ("prompt", "output", "thoughts", "cached", "tool_prompt", "total")
 LOGGER = logging.getLogger("codas.aou.execution")
@@ -67,6 +69,56 @@ def _error_text(error: Exception) -> str:
     return f"{type(error).__name__}: {str(error)[:120]}"
 
 
+_PROMPT_TEXT_LIMIT = int(os.getenv("CODAS_PROMPT_LOG_LIMIT", "12000"))
+
+
+def _summarize_request(ctx: Any, llm_request: Any, at_s: float) -> dict[str, Any]:
+    """Masked, auditable snapshot of what an agent turn actually sent to the model (no raw rows,
+    counts 1-20 masked). Saved to ``<stem>_prompts.jsonl`` so every agent decision is reproducible."""
+    cfg = getattr(llm_request, "config", None)
+    sys_raw = getattr(cfg, "system_instruction", None)
+    sys_text = ""
+    if isinstance(sys_raw, str):
+        sys_text = sys_raw
+    elif sys_raw is not None:
+        parts = getattr(sys_raw, "parts", None) or []
+        sys_text = "\n".join(str(getattr(p, "text", "") or "") for p in parts) or str(sys_raw)
+    contents = getattr(llm_request, "contents", None) or []
+    messages: list[dict[str, Any]] = []
+    for content in contents:
+        role = str(getattr(content, "role", "") or "")
+        part_summaries: list[str] = []
+        for p in getattr(content, "parts", None) or []:
+            if getattr(p, "text", None):
+                part_summaries.append(str(p.text))
+            elif getattr(p, "function_call", None):
+                part_summaries.append(f"[call:{p.function_call.name}]")
+            elif getattr(p, "function_response", None):
+                part_summaries.append(f"[resp:{p.function_response.name}]")
+        joined = mask_small_counts_in_text(" ".join(part_summaries))
+        messages.append({"role": role, "chars": len(joined),
+                         "text": joined[:2000] + (" …" if len(joined) > 2000 else "")})
+    tools_cfg = getattr(cfg, "tools", None) or []
+    tool_names = [d.name for t in tools_cfg for d in (getattr(t, "function_declarations", None) or [])
+                  if getattr(d, "name", None)]
+    tools_dict = getattr(llm_request, "tools_dict", None)
+    if isinstance(tools_dict, dict):
+        tool_names = list(dict.fromkeys([*tool_names, *(str(k) for k in tools_dict)]))
+    masked_sys = mask_small_counts_in_text(sys_text)
+    return {
+        "at_s": round(at_s, 2),
+        "agent": str(getattr(ctx, "agent_name", "") or ""),
+        "branch": getattr(ctx, "branch", None),
+        "model": str(getattr(llm_request, "model", "") or ""),
+        "system_chars": len(masked_sys),
+        "system_instruction": (masked_sys[:_PROMPT_TEXT_LIMIT]
+                               + (" …[truncated]" if len(masked_sys) > _PROMPT_TEXT_LIMIT else "")),
+        "message_count": len(messages),
+        "messages": messages[-12:],
+        "tools": tool_names,
+    }
+
+
 def _quietly(callback: Any) -> Any:
     """Bookkeeping must never stop a run: a callback that fails records nothing and lets the run go on.
     ``BudgetExceededError`` is an intentional spending guard, so it always propagates."""
@@ -96,6 +148,7 @@ class ExecutionPlugin(BasePlugin):
     def __init__(self, name: str = "codas_execution", max_cost_usd: float | None = None) -> None:
         super().__init__(name=name)
         self.calls: list[dict[str, Any]] = []
+        self.prompts: list[dict[str, Any]] = []
         self.reads: dict[str, list[str]] = {}
         self._open: dict[Any, float] = {}
         self.started = time.time()
@@ -131,7 +184,8 @@ class ExecutionPlugin(BasePlugin):
     # --- model calls ---------------------------------------------------------------------------
     @staticmethod
     def _model_key(ctx: Any) -> tuple:
-        return ("model", ctx.invocation_id, ctx.agent_name, ctx.branch)
+        return ("model", getattr(ctx, "invocation_id", None), getattr(ctx, "agent_name", None),
+                getattr(ctx, "branch", None))
 
     @_quietly
     async def before_model_callback(self, *, callback_context: Any, llm_request: Any) -> None:
@@ -139,7 +193,10 @@ class ExecutionPlugin(BasePlugin):
             raise BudgetExceededError(
                 f"LLM spending (${self.spent_usd:.2f}) reached the per-outcome cap (${self.max_cost_usd:.2f})."
             )
-        self._open[self._model_key(callback_context)] = time.time()
+        now = time.time()
+        self._open[self._model_key(callback_context)] = now
+        if llm_request is not None:
+            self.prompts.append(_summarize_request(callback_context, llm_request, now - self.started))
 
     @_quietly
     async def after_model_callback(self, *, callback_context: Any, llm_response: Any) -> None:
@@ -195,7 +252,8 @@ class ExecutionPlugin(BasePlugin):
 
     def snapshot(self) -> dict[str, Any]:
         # "calls", not "records": the privacy filter drops any key named "records" as row-level data.
-        return {"calls": list(self.calls), "reads": dict(self.reads), "started": self.started}
+        return {"calls": list(self.calls), "reads": dict(self.reads), "prompts": list(self.prompts),
+                "started": self.started}
 
 
 def _row(agents: dict[str, dict[str, Any]], name: str) -> dict[str, Any]:
@@ -292,9 +350,27 @@ def execution_tables(snapshot: dict[str, Any]) -> dict[str, Any]:
               "cost_usd": (None if any(a["cost_usd"] is None for a in rows)
                            else round(sum(a["cost_usd"] for a in rows), 2)),
               "wall_s": round(max(ends) - started, 1) if ends else 0.0}
+    model_calls_log = []
+    for idx, r in enumerate(sorted((r for r in records if r["kind"] == "model"), key=lambda r: r["start"]), start=1):
+        c = _call_cost(r, r.get("model"))
+        model_calls_log.append({
+            "idx": idx,
+            "agent": r["agent"],
+            "model": r.get("model"),
+            "start_s": round(r["start"] - started, 1),
+            "duration_s": round(max(0.0, r["end"] - r["start"]), 2),
+            "prompt": int(r.get("prompt") or 0),
+            "cached": int(r.get("cached") or 0),
+            "output": int(r.get("output") or 0),
+            "thoughts": int(r.get("thoughts") or 0),
+            "traffic_type": r.get("traffic_type") or "",
+            "cost_usd": round(c, 5) if c is not None else None,
+            "finish": r.get("finish") or "",
+            "error": r.get("error"),
+        })
     return {"agents": rows, "phases": phases,
             "flow": [{"writer": w, "key": k, "reader": r, "times": n} for (w, k, r), n in sorted(flow.items())],
-            "design_changes": changes, "timeline": timeline, "totals": totals}
+            "design_changes": changes, "timeline": timeline, "model_calls": model_calls_log, "totals": totals}
 
 
 def flow_by_writer(flow: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -354,6 +430,16 @@ def execution_markdown(tables: dict[str, Any]) -> str:
                   "| round | minute | agent | tool |", "|---|---|---|---|"]
         lines += [f"| {c['round']} | {c['at_s'] / 60:.1f} | {c['agent']} | {c['tool']}"
                   f"{' (error)' if c['error'] else ''} |" for c in tables["design_changes"]]
+    if tables.get("model_calls"):
+        slowest = sorted(tables["model_calls"], key=lambda m: -float(m.get("duration_s") or 0))[:8]
+        lines += ["", "**Per-call latency (top 8 slowest model calls)**:", "",
+                  "| # | agent | model | start (m) | dur (s) | prompt | cached | out | think | cost (USD) | error |",
+                  "|---|---|---|---|---|---|---|---|---|---|---|"]
+        for m in slowest:
+            cost = "" if m.get("cost_usd") is None else f"{m['cost_usd']:.4f}"
+            lines.append(f"| {m['idx']} | {m['agent']} | {m.get('model') or '-'} | {m['start_s'] / 60:.1f} | "
+                         f"{m['duration_s']:.1f} | {m['prompt']:,} | {m['cached']:,} | {m['output']:,} | "
+                         f"{m['thoughts']:,} | {cost} | {m.get('error') or '-'} |")
     if tables.get("flow"):
         lines += ["", "**Information flow** (a memory key one agent wrote, and the later agents whose instructions "
                   "read it, with how many of their turns did):", "", "| writer | key | read by (turns) |",

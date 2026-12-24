@@ -35,6 +35,9 @@ def _feature_text(feature: str, spec: cohort.CohortSpec, state: dict[str, Any]) 
     for d in state.get("defined_phenotypes") or []:
         if d.get("column") == feature:
             return f"defined on the day-by-day baseline: {d.get('description')}"
+    for s in state.get("synthesized_phenotypes") or []:
+        if s.get("column") == feature:
+            return f"synthesized Python temporal phenotype ({s.get('name')}, sha256={str(s.get('sha256') or '')[:12]}): {s.get('rationale')}"
     for p in state.get("proposed_features") or []:
         if p.get("name") == feature:
             return f"{p.get('op')} of {p.get('a')} and {p.get('b')}"
@@ -176,11 +179,32 @@ def write_package(out: Path, spec: cohort.CohortSpec, label: str, prereg: dict[s
         files[name] = (f"-- {spec.name}: replace {PLACEHOLDER_CDR} with your CDR; parameters below are bound, not inlined\n"
                        + text + "\n\n" + "\n".join(f"-- @{n} {t} = {json.dumps(v, default=str)}" for n, t, v in bound) + "\n")
     defined = {d["column"]: d.get("definition") for d in state.get("defined_phenotypes") or []}
+    synthesized = {s["column"]: s for s in state.get("synthesized_phenotypes") or [] if s.get("column")}
     proposed = {p["name"]: {k: p.get(k) for k in ("op", "a", "b")} for p in state.get("proposed_features") or []}
     features = {h["feature"]: {"definition": _feature_text(h["feature"], spec, state),
                                **({"phenotype": defined[h["feature"]]} if h["feature"] in defined else {}),
+                               **({"synthesized": {"name": synthesized[h["feature"]].get("name"),
+                                                   "sha256": synthesized[h["feature"]].get("sha256")}}
+                                  if h["feature"] in synthesized else {}),
                                **({"recipe": proposed[h["feature"]]} if h["feature"] in proposed else {})}
                 for h in prereg.get("hypotheses") or []}
+    syn_list = list(prereg.get("synthesized_phenotypes") or [])
+    if syn_list:
+        py_lines = [
+            '"""Standalone SHA-256 verified synthesized temporal phenotypes for independent cohort replication."""',
+            "import math",
+            "import numpy as np",
+            "import pandas as pd",
+            "from scipy import stats as scipy_stats",
+            "",
+        ]
+        for s in syn_list:
+            col = str(s.get("column") or "syn_feature")
+            sha = str(s.get("sha256") or "")
+            code = str(s.get("code") or "")
+            py_lines += [f"# Feature: {col} (sha256={sha})", f"# Rationale: {s.get('rationale', '')}",
+                         code.replace("def compute(", f"def compute_{col}(", 1), ""]
+        files["synthesized_features.py"] = "\n".join(py_lines)
     lock = cohort.ROOT / "scripts" / "aou" / "feature_definitions.json"
     record = {"cohort_spec.json": asdict(spec), "features.json": features,
               "pre_registration.json": mask_small_counts(prereg),

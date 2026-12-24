@@ -84,8 +84,9 @@ SCRIPTS: dict[str, list[types.Part]] = {
     "lessons_agent": [_call("record_lessons", lessons_json=json.dumps(
         [{"lesson": "act_days counts days with data: wear adherence, not physiology", "about": ["act_days"],
           "evidence": "critique and debates"}]))],
-    "candidate_defender": [_call("record_debate", feature="(the candidate)", verdict="caveat",
-                                 reason="holds with a smaller adjusted effect", evidence="robust_regression")],
+    "candidate_judge": [_call("record_debate", feature="(the candidate)", verdict="caveat",
+                              reason="holds with a smaller adjusted effect", evidence="robust_regression",
+                              confidence="high")],
     # The critic judges one input to be target leakage; the next round must run without it.
     "critic_agent": [_call("exclude_features", columns_csv="act_calories_out_mean,act_calories_out_sd",
                            reason="treated as derived from the outcome in this test")],

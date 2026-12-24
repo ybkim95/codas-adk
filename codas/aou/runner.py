@@ -37,7 +37,7 @@ from codas.aou import cohort  # noqa: E402
 from codas.aou import daystore  # noqa: E402
 from codas.aou import feasibility as feas
 from codas.aou import ledger as ledger_book
-from codas.aou import carryover, crossfit, data_atlas, monthstore, phenome, skills
+from codas.aou import carryover, crossfit, data_atlas, figures, memory, monthstore, phenome, skills
 from codas.aou.cohort import (DEFAULT_OUT_DIR, FOLLOWUP_COLUMN, CohortSpec, extract_cohort, holdout_path,
                               is_survival, resolve_cdr)
 from codas.aou.phenotypes import describe as describe_phenotypes
@@ -51,10 +51,15 @@ from codas.aou.execution import totals_text
 from codas.aou.trace import TraceRecorder
 
 GOAL_TEMPLATE = (
-    "Discover and validate wearable biomarkers of {label} in this All of Us cohort. The target column is "
-    "{name} ({kind}: {target_note}). age and female are confounders. The features summarise Fitbit data over "
-    "the {window}-day window before each participant's index date. {index_note}{covariates} Iterate and write a "
-    "short report."
+    "Discover and validate wearable biomarkers of {label} in this All of Us cohort to top-tier medical-journal "
+    "standards. The target column is {name} ({kind}: {target_note}). age and female are baseline confounders. "
+    "The features summarise Fitbit data over the {window}-day window before each participant's index date. "
+    "{index_note}{covariates} Distinguish established reference controls from genuinely novel, dynamic or "
+    "temporal constructs (using define_phenotype or synthesize_phenotype when day-level signals are available); "
+    "verify that top candidates retain independent signal and add incremental clinical utility (discrimination, "
+    "calibration, Decision Curve Analysis) beyond clinical covariates and standard incumbent summaries; "
+    "stress-test for reverse causation, wear adherence, and unmeasured confounding (E-value, landmark lags, "
+    "trajectories where available); iterate until converged and write a publication-grade report."
 )
 # How the extractor fixes the index date (codas/aou/cohort.py), so the analysis reads the design correctly.
 INDEX_NOTES = {
@@ -261,10 +266,11 @@ STATE_KEYS = ("target_column", "confounder_columns", "excluded_columns", "contex
               "defense", "mechanisms", "novelty", "strategy", "artifacts", "report", "rounds", "fact_sheet",
               "confirmation", "cohort_table", "analyses", "a_priori_hypotheses", "withdrawn_hypotheses",
               "gap_analysis", "methods_explored", "constraints", "candidate_debates", "lessons", "report_review",
-              "grounding_issues", "preflight", "eda", "signal_map", "quality_rules", "extraction_qc",
-              "literature_evidence", "literature_status", "literature_store", "construct_of", "citations",
-              "data_memo", "data_memo_audit", "hypothesis_attempts", "hypothesis_review", "hypothesis_quality",
-              "defined_phenotypes", "scorecard")
+              "grounding_issues", "verification_audit", "evidence_ledger", "consistency_flags", "preflight",
+              "eda", "signal_map", "quality_rules", "extraction_qc", "literature_evidence", "literature_status",
+              "literature_store", "construct_of", "citations", "data_memo", "data_memo_audit",
+              "hypothesis_attempts", "hypothesis_review", "hypothesis_quality", "defined_phenotypes",
+              "synthesized_phenotypes", "feature_evolution", "scorecard")
 
 
 def save_outputs(state: dict[str, Any], stem: str, out_dir: str | Path = DEFAULT_OUT_DIR,
@@ -284,6 +290,12 @@ def save_outputs(state: dict[str, Any], stem: str, out_dir: str | Path = DEFAULT
               for k, v in state.items() if k in STATE_KEYS}
     (out / f"{stem}_state.json").write_text(json.dumps(phases, indent=2, default=str), encoding="utf-8")
     files = {"state": str(out / f"{stem}_state.json")}
+    if state.get("verification_audit"):
+        va_path = out / f"{stem}_verification_audit.json"
+        va_path.write_text(json.dumps(mask_small_counts(state["verification_audit"]), indent=2, default=str),
+                           encoding="utf-8")
+        files["verification_audit"] = str(va_path)
+    files.update(figures.generate_figures(phases, out, stem))
     coverage_missing, execution = None, None
     if recorder is not None:
         files.update(recorder.write(out, stem))
@@ -404,7 +416,8 @@ def _code_version() -> str:
 # The code that decides what an outcome's results are. Changes elsewhere (the notebook, the background
 # job, report rendering, views) leave finished outcomes reusable; a change here reruns them.
 ANALYSIS_CODE = ("codas/core", "codas/agents", "codas/aou/cohort.py", "codas/aou/phenotypes.py",
-                 "codas/aou/daystore.py", "codas/aou/monthstore.py", "codas/aou/genomics.py", "codas/aou/feasibility.py", "codas/aou/confirm.py", "codas/aou/ledger.py",
+                 "codas/aou/daystore.py", "codas/aou/monthstore.py", "codas/aou/genomics.py", "codas/aou/feasibility.py",
+                 "codas/aou/confirm.py", "codas/aou/ledger.py", "codas/aou/memory.py", "codas/aou/skills.py",
                  "codas/aou/privacy.py", "codas/aou/table1.py")
 
 
@@ -916,6 +929,8 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
         evidence = literature_evidence(spec, label, out)  # counted from the literature, before any statistic
         context = ([c.name for c in spec.covariates] + cohort.availability_columns(spec)
                    + ([FOLLOWUP_COLUMN] if is_survival(spec) else []))
+        disc_months = monthstore.months_path(csv)
+        cross_mem = memory.summarize_for_prompt(out, exclude_stem=spec.name)
         state = run_agents(csv, goal, on_tool_call, context, recorder=recorder,
                            on_agent=on_agent,
                            state={"covariate_imputations": COVARIATE_IMPUTATIONS,
@@ -923,11 +938,15 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
                                   "availability_columns": cohort.availability_columns(spec),
                                   "survival_time_column": FOLLOWUP_COLUMN if is_survival(spec) else "",
                                   "prior_lessons": list(lessons or []),
+                                  "prior_cross_outcome_memory": cross_mem,
                                   # for the report; the goal states the rules without the sealed controls'
                                   "quality_rules": cohort.quality_rules(spec, negative_controls=True),
                                   "testable_predictions": testable_predictions(spec),
                                   "domain_skill": skills.aou_wearable_skill(spec, label),
                                   **_day_state(csv),
+                                  "months_csv_path": str(disc_months) if disc_months.exists() else "",
+                                  "month_block_days": monthstore.block_days(spec) if spec.month_store is not None else 30,
+                                  "cohort_lag_days": int(spec.lag_days),
                                   "extraction_qc": _extraction_qc(csv), **evidence,
                                   "panel_csv_path": (str(cohort.panel_path(csv)) if cohort.panel_path(csv).exists()
                                                      else ""), **(extra_state or {})})
@@ -953,13 +972,19 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
                              outcome=outcome_identity(spec), heterogeneity=cohort.heterogeneity_columns(spec),
                              followed=({"block_days": monthstore.block_days(spec), "origin_days": spec.lag_days}
                                        if spec.month_store is not None and spec.design == "incident" else None))
-        # The pre-registration is on disk before the holdout is read. Phenotypes defined on the discovery
-        # share's days are computed on the sealed share's days by their registered definitions.
+        # The pre-registration is on disk before the holdout is read. Phenotypes defined or synthesized on
+        # the discovery share's days are replayed deterministically on the sealed share's days.
         sealed_days = daystore.holdout_days_path(csv)
-        if prereg.get("defined_phenotypes") and daystore.has_days(sealed_days):
-            from codas.core import phenotype_dsl
+        if daystore.has_days(sealed_days) and (prereg.get("defined_phenotypes") or prereg.get("synthesized_phenotypes")):
+            sealed_days_df = daystore.read_days(sealed_days)
+            if prereg.get("defined_phenotypes"):
+                from codas.core import phenotype_dsl
 
-            phenotype_dsl.add_columns(prereg["defined_phenotypes"], daystore.read_days(sealed_days), sealed)
+                phenotype_dsl.add_columns(prereg["defined_phenotypes"], sealed_days_df, sealed)
+            if prereg.get("synthesized_phenotypes"):
+                from codas.core import feature_sandbox
+
+                feature_sandbox.add_columns(prereg["synthesized_phenotypes"], sealed_days_df, sealed)
         sealed_panel = holdout_path(cohort.panel_path(csv))
         sealed_months = monthstore.holdout_months_path(csv)
         result = confirm(prereg, sealed, out, ledger_key=holdout_key(spec, cdr),
@@ -983,6 +1008,10 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
     _with_scorecard(state, is_survival(spec))
     _with_references(state)
     summary = {**save_outputs(state, spec.name, out_dir, recorder), "holdout_tested": tested}
+    try:
+        memory.record_outcome(out, spec.name, label or spec.outcome.name, state, state.get("confirmation"))
+    except Exception:  # noqa: BLE001 - cross-outcome memory persistence must never abort a finished run
+        pass
     if tested:  # what an independent cohort needs to test the same hypotheses the same way
         from codas.aou import replication
 
