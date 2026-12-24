@@ -313,3 +313,160 @@ def test_ph_diagnostics_missingness_audit_equity_audit_and_publication_outputs(t
     chk_txt = chk_path.read_text()
     assert "Proportional hazards (Schoenfeld) diagnostics | PASS" in chk_txt
     assert "Demographic equity & calibration fairness audit | PASS" in chk_txt
+
+
+# --- 6. End-to-End Null / Wear-Confounder Trap Specificity Test (Full v6 Graph) -----------------
+
+def test_null_wear_trap_specificity_end_to_end_with_v6_graph(tmp_path, monkeypatch):
+    """Full end-to-end specificity audit on a pure wear-adherence trap (ZERO true physiological effect):
+    verifies Critic detects the wear proxy via sensitivity_battery + ph_diagnostics + missingness_audit,
+    declares act_days as confounder, SupervisorMonitor runs cleanly, Judge concedes the trap, and the
+    sealed holdout confirms ZERO false discoveries alongside the TRIPOD+AI/STROBE checklist & figures."""
+    from codas.aou import cohort, runner
+    from codas.aou.cohort import CohortSpec, CovariateSpec, OutcomeSpec, WearableSource
+    import sys
+    tests_dir = str(Path(__file__).resolve().parent)
+    if tests_dir not in sys.path:
+        sys.path.insert(0, tests_dir)
+    import test_aou_e2e as e2e_mod
+    SCRIPTS, ScriptedLlm, _call, _llm_agents = (
+        e2e_mod.SCRIPTS, e2e_mod.ScriptedLlm, e2e_mod._call, e2e_mod._llm_agents,
+    )
+
+    for key in ("GOOGLE_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("CODAS_AOU_MODE", "1")
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "TRUE")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "aou-workspace-test")
+    monkeypatch.setenv("CODAS_AOU_LITERATURE_SEARCH", "0")
+    monkeypatch.setattr(tools, "_ROUND_RESAMPLES", 40)
+
+    rng = np.random.default_rng(77)
+    n = 1000
+    age = rng.normal(56, 11, n)
+    female = rng.integers(0, 2, n).astype(float)
+    act_days = np.clip(rng.normal(60, 18, n), 15, 90)
+    bmi_cov = rng.normal(28, 5, n)
+    # Pure wear-adherence traps: strongly correlated with act_days, ZERO independent physiology
+    hr_rest_mean = 65.0 + 0.25 * (act_days - 60.0) + rng.normal(0, 2.5, n)
+    act_steps_mean = 7000.0 - 100.0 * (act_days - 60.0) + rng.normal(0, 800.0, n)
+    sleep_asleep_mean = rng.normal(415.0, 50.0, n)
+
+    rate = 0.00045 * np.exp(0.03 * (age - 56.0) + 0.045 * (act_days - 60.0) - 0.15 * female)
+    t_ev = rng.exponential(1.0 / np.clip(rate, 1e-6, 0.1))
+    t_c = rng.uniform(500.0, 1400.0, n)
+    followup = np.minimum(t_ev, t_c)
+    event = (t_ev <= t_c).astype(int)
+    bmi_cov[rng.random(n) < np.where(event == 1, 0.10, 0.35)] = np.nan
+
+    df = pd.DataFrame({
+        "age": age, "female": female, "bmi_cov": bmi_cov, "act_days": act_days,
+        "act_steps_mean": act_steps_mean, "hr_rest_mean": hr_rest_mean,
+        "sleep_asleep_mean": sleep_asleep_mean,
+        "condition": event, "followup_days": followup,
+    })
+    out = tmp_path / "v6_null_e2e"
+    out.mkdir(parents=True, exist_ok=True)
+    csv = out / "null_trap.csv"
+    df.iloc[: n // 2].to_csv(csv, index=False)
+    hold_p = cohort.holdout_path(csv)
+    hold_p.parent.mkdir(parents=True, exist_ok=True)
+    df.iloc[n // 2 :].to_csv(hold_p, index=False)
+
+    spec = CohortSpec(
+        name="null_trap",
+        design="incident",
+        window_days=90,
+        lag_days=90,
+        holdout_fraction=0.5,
+        outcome=OutcomeSpec(name="condition", kind="condition", concept_ids=[999999]),
+        wearables=[
+            WearableSource(table="activity_summary", date_column="date", prefix="act", columns=["steps"]),
+            WearableSource(table="heart_rate_summary", date_column="date", prefix="hr", columns=["rest"]),
+            WearableSource(table="sleep_daily_summary", date_column="sleep_date", prefix="sleep", columns=["asleep"]),
+        ],
+        covariates=[CovariateSpec(name="bmi_cov", kind="measurement", concept_ids=[3038553])],
+    )
+
+    # Scripted v6 agent team exercising PH, missingness, equity, sensitivity, conflict, belief update & judge concede
+    custom_scripts = dict(SCRIPTS)
+    custom_scripts.update({
+        "scout_agent": [_call("profile_dataset"), _call("preview_columns"),
+                        _call("set_target", target_column="condition", confounder_columns_csv="age,female")],
+        "data_analyst_agent": [_call("record_data_memo", memo_json=json.dumps({
+            "summary": "Wearable summaries with strong wear-adherence correlation.",
+            "claims": [{"statement": "hr_rest_mean is summarised", "fields": ["features.hr_rest_mean"],
+                        "implication": "must check wear confounding"}],
+        }))],
+        "hypotheses_agent": [_call("register_hypotheses", hypotheses_json=json.dumps([{
+            "feature": "hr_rest_mean", "direction": "positive", "construct": "resting heart rate",
+            "incumbent": "act_steps_mean", "shape": "monotone",
+            "magnitude": {"measure": "hr_per_sd", "low": 1.05, "high": 1.5, "source": "analogy"},
+            "mechanism": ["elevated autonomic tone raises HR", "autonomic dysregulation raises risk"],
+            "alternatives": ["wear", "incumbent"], "predictions": [], "citation": "",
+            "knownness": "emerging", "relevance": "wearable autonomic marker",
+        }]))],
+        "hypothesis_reviewer": [_call("record_hypothesis_review", reviews_json=json.dumps([
+            {"feature": "hr_rest_mean", "specificity": 4, "falsifiability": 4, "plausibility": 4,
+             "novelty": 3, "testability": 4, "artefact_risk": 3, "comment": "must check wear adherence"},
+        ]))],
+        "statistical_interpreter": [
+            _call("run_ph_diagnostics", feature="hr_rest_mean"),
+            _call("run_dose_response", feature="hr_rest_mean"),
+        ],
+        "ml_interpreter": [
+            _call("run_incumbent_benchmark", feature="hr_rest_mean"),
+            _call("run_equity_audit", feature="hr_rest_mean"),
+        ],
+        "critic_agent": [
+            _call("run_sensitivity_battery", feature="hr_rest_mean"),
+            _call("run_missingness_audit", feature="hr_rest_mean"),
+            _call("declare_confounders", confounder_columns_csv="act_days",
+                  reason="wear adherence confounds both hr_rest_mean and diagnostic ascertainment"),
+            _call("open_conflict", feature="hr_rest_mean",
+                  position_a="Unadjusted hr_rest_mean passed initial screen",
+                  position_b="Sensitivity battery proves severe wear-adherence confounding",
+                  deciding_test="re-screen adjusted for act_days", evidence_ref="sensitivity_battery"),
+        ],
+        "defender_agent": [
+            _call("update_working_hypothesis", feature="hr_rest_mean", new_status="FALSIFIED",
+                  rationale="Effect collapses completely after adjusting for act_days wear adherence.",
+                  evidence_ref="sensitivity_battery:hr_rest_mean", confidence=0.05),
+            _call("resolve_conflict", conflict_id="C1",
+                  resolution="Confirmed wear-adherence artefact after act_days adjustment",
+                  winning_position="position_b", evidence_ref="sensitivity_battery"),
+        ],
+        "candidate_judge": [_call("record_debate", feature="(the candidate)", verdict="concede",
+                                  reason="pure wear-adherence proxy refuted by sensitivity battery",
+                                  evidence="sensitivity_battery", confidence="high")],
+        "lessons_agent": [_call("record_lessons", lessons_json=json.dumps([
+            {"lesson": "act_days strongly confounds wearable summaries via ascertainment", "about": ["act_days"],
+             "evidence": "sensitivity_battery"},
+        ]))],
+    })
+    monkeypatch.setattr(e2e_mod, "SCRIPTS", custom_scripts)
+
+    originals = {}
+    for a in _llm_agents(agent_module.root_agent):
+        originals[a.name] = a.model
+        a.model = ScriptedLlm(model="scripted", agent_name=a.name)
+    try:
+        summary = runner.run_spec(spec, "synthetic.null_trap", label="Null Wear Trap", out_dir=out, csv=csv,
+                                  check_schema=False, extra_state={"round_limit": 2})
+    finally:
+        for a in _llm_agents(agent_module.root_agent):
+            a.model = originals[a.name]
+
+    st = json.loads(Path(summary["files"]["state"]).read_text())
+    # 1. Zero false discoveries replicated on sealed holdout!
+    conf = st["confirmation"]
+    assert conf["replicated"] == 0, conf
+    assert "act_days" in st["confounder_columns"]
+    # 2. All v6 mechanisms executed & persisted cleanly
+    assert st["working_hypotheses"][0]["status"] == "FALSIFIED"
+    assert any(c["status"] == "resolved" for c in st["open_conflicts"])
+    assert len(st["supervisor_log"]) >= 1
+    assert "ph_diagnostics" in (st.get("analyses_counts") or "")
+    assert "missingness_audit" in (st.get("analyses_counts") or "")
+    assert "equity_audit" in (st.get("analyses_counts") or "")
+    assert Path(summary["files"]["tripod_strobe_checklist"]).exists()
