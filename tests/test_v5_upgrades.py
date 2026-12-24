@@ -623,3 +623,75 @@ def test_harness_loop_graph_hardening_guards(monkeypatch):
 
     art_text = asyncio.run(_run_art())[0].content.parts[0].text
     assert "Lossless Evidence Board" in art_text and "syn_x_1234" in art_text
+
+
+# --- 9. Adversarial red-team stress tests (Jupyter <stdin>, deceptive disclosure, wear-proxy trap) ---
+
+def test_adversarial_red_team_checks(tmp_path):
+    import subprocess
+    import sys
+
+    # 9a. Jupyter / <stdin> subprocess safety: execute(..., use_subprocess=True) MUST work with no __main__.__file__
+    stdin_script = (
+        "import numpy as np, pandas as pd\n"
+        "from codas.core import feature_sandbox\n"
+        "days = pd.DataFrame({'row': np.repeat(np.arange(40), 10), 'day': np.tile(np.arange(10), 40), "
+        "'x': np.random.default_rng(0).normal(size=400)})\n"
+        "s = feature_sandbox.execute(\"def compute(days):\\n    return days.groupby('row')['x'].mean()\", days, use_subprocess=True)\n"
+        "assert len(s) == 40 and s.notna().all()\n"
+        "print('STDIN_SUBPROCESS_OK')\n"
+    )
+    proc = subprocess.run([sys.executable, "-"], input=stdin_script, capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0 and "STDIN_SUBPROCESS_OK" in proc.stdout, (proc.stdout, proc.stderr)
+
+    # 9b. Deceptive far-away disclosure trap: mentioning 'wear' 1,200 chars away MUST NOT excuse cand_x
+    state = {
+        "fact_sheet": {"rows": 500, "ml_metric_value": 0.65, "ml_above_chance": True},
+        "rounds": [{"round": 0, "passing_candidates": [{"feature": "cand_x", "rho": 0.28, "q": 0.001, "verdict": "validated"}]}],
+        "analyses": [{
+            "tool": "sensitivity_battery", "args": {},
+            "result": {"feature": "cand_x", "e_value": {"point": 2.5, "ci_bound": 2.0},
+                       "wear_adherence_stress": {"attenuation_fraction": 0.75, "same_direction": True},
+                       "landmark_lags": [], "clinical_strata": []},
+        }],
+        "literature_store": {},
+    }
+    deceptive = (
+        "Section 1 discusses wear adherence in general cohort design. " + ("Filler prose sentence. " * 60)
+        + "Section 4: cand_x showed strong prospective association (rho = 0.28) across multivariable benchmarks "
+        "with no caveats noted in this observational exploratory cohort."
+    )
+    audit_dec = verifiers.verify_report(deceptive, state)
+    assert audit_dec["passed"] is False
+    assert any(f["kind"] == "wear_proxy_risk" and f["feature"] == "cand_x" for f in audit_dec["undisclosed_flags"])
+
+    # 9c. Negative-control wear-proxy trap: a pure wear-adherence proxy MUST be exposed by sensitivity_battery
+    rng = np.random.default_rng(123)
+    n = 600
+    age = rng.normal(55, 10, n)
+    wear = rng.normal(60, 15, n)
+    steps = rng.normal(7000, 1500, n)
+    fake_marker = wear + rng.normal(0, 2.0, n)  # 99% pure wear proxy, zero independent physiology
+    rate = 0.0006 * np.exp(0.04 * (wear - 60) + 0.02 * (age - 55) - 0.0001 * (steps - 7000))
+    t_ev = rng.exponential(1.0 / np.clip(rate, 1e-6, 0.1))
+    t_c = rng.uniform(400, 1500, n)
+    df_trap = pd.DataFrame({
+        "age": age, "act_days": wear, "act_steps_mean": steps, "fake_marker": fake_marker,
+        "event": (t_ev <= t_c).astype(int), "followup": np.minimum(t_ev, t_c),
+    })
+    sens_trap = clinical_eval.sensitivity_battery(
+        df_trap, "fake_marker", "event", confounders=["age"], time="followup", availability=["act_days"],
+    )
+    assert sens_trap["wear_adherence_stress"]["attenuation_fraction"] > 0.65, sens_trap
+    ib_trap = clinical_eval.incumbent_benchmark(
+        df_trap, "fake_marker", "event", clinical_covariates=["age", "act_days"], incumbents=["act_steps_mean"],
+        time="followup", folds=4, resamples=40,
+    )
+    assert ib_trap["discrimination"]["delta_over_incumbents"] < 0.015, ib_trap
+
+    # 9d. Skills must not hardcode nonexistent covariate column names when a spec lacks them
+    wear_src = [WearableSource(table="activity_summary", date_column="date", prefix="act", columns=["steps"])]
+    bare_spec = CohortSpec(name="hba1c", outcome=OutcomeSpec(name="hba1c", kind="measurement", concept_ids=[1]),
+                           wearables=wear_src, covariates=[])
+    sk = skills.aou_wearable_skill(bare_spec, "HbA1c")
+    assert "bmi_cov" not in sk and "antidepressant_use" not in sk and "ehr_visits" not in sk

@@ -23,8 +23,11 @@ from __future__ import annotations
 import ast
 import hashlib
 import math
-import multiprocessing as mp
+import pickle
 import re
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -154,24 +157,33 @@ def _exec_in_namespace(code: str, days: pd.DataFrame) -> pd.Series:
     return pd.Series(arr, index=pd.Index(rows, name="row"), dtype=float)
 
 
-def _worker(code: str, days: pd.DataFrame, queue: Any) -> None:
-    try:
-        try:
-            import resource
-
-            # Cap virtual memory / CPU seconds defensively when the OS supports it.
-            resource.setrlimit(resource.RLIMIT_CPU, (30, 30))
-        except Exception:  # noqa: BLE001
-            pass
-        series = _exec_in_namespace(code, days)
-        queue.put(("ok", series.index.to_numpy(), series.to_numpy(dtype=float)))
-    except Exception as exc:  # noqa: BLE001
-        queue.put(("err", f"{type(exc).__name__}: {str(exc)[:240]}", None))
+_SUBPROCESS_DRIVER = """
+import pickle, sys
+try:
+    import resource
+    resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
+except Exception:
+    pass
+from codas.core.feature_sandbox import _exec_in_namespace
+with open(sys.argv[1], "rb") as fh:
+    code, days = pickle.load(fh)
+try:
+    series = _exec_in_namespace(code, days)
+    payload = ("ok", series.index.to_numpy(), series.to_numpy(dtype=float))
+except Exception as exc:
+    payload = ("err", f"{type(exc).__name__}: {str(exc)[:240]}", None)
+with open(sys.argv[2], "wb") as fh:
+    pickle.dump(payload, fh, protocol=pickle.HIGHEST_PROTOCOL)
+"""
 
 
 def execute(code: str, days: pd.DataFrame, *, timeout_s: float = DEFAULT_TIMEOUT_S,
             use_subprocess: bool = True) -> pd.Series:
-    """Validate and execute ``code`` on ``days``, returning a float Series indexed by ``row``."""
+    """Validate and execute ``code`` on ``days``, returning a float Series indexed by ``row``.
+
+    Uses an isolated ``subprocess.run([sys.executable, '-c', ...])`` with temp-file IPC rather than
+    ``multiprocessing.spawn`` so it works reliably from Jupyter notebooks, interactive shells, and scripts
+    alike with zero ``__main__`` re-import failures or OS pipe buffer deadlocks on multi-million-row tables."""
     problems = validate_code(code)
     if problems:
         raise SandboxError("; ".join(problems))
@@ -179,21 +191,23 @@ def execute(code: str, days: pd.DataFrame, *, timeout_s: float = DEFAULT_TIMEOUT
         raise SandboxError("days table must contain 'row' and 'day' columns")
     if not use_subprocess:
         return _exec_in_namespace(code, days)
-    ctx = mp.get_context("spawn")
-    queue = ctx.Queue()
-    proc = ctx.Process(target=_worker, args=(code, days, queue))
-    proc.start()
-    try:
-        status, payload, values = queue.get(timeout=timeout_s)
-    except Exception as exc:
-        if proc.is_alive():
-            proc.terminate()
-            proc.join(timeout=2)
-            if proc.is_alive():
-                proc.kill()
-        raise SandboxError(f"synthesized code exceeded {timeout_s:g}s timeout or crashed") from exc
-    finally:
-        proc.join(timeout=2)
+    with tempfile.TemporaryDirectory(prefix="codas_sandbox_") as tmpdir:
+        in_path = Path(tmpdir) / "in.pkl"
+        out_path = Path(tmpdir) / "out.pkl"
+        with in_path.open("wb") as fh:
+            pickle.dump((code, days), fh, protocol=pickle.HIGHEST_PROTOCOL)
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-c", _SUBPROCESS_DRIVER, str(in_path), str(out_path)],
+                capture_output=True, text=True, timeout=timeout_s, check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise SandboxError(f"synthesized code exceeded {timeout_s:g}s timeout") from exc
+        if not out_path.exists():
+            err_tail = (proc.stderr or "").strip().splitlines()[-1:] or [f"exit code {proc.returncode}"]
+            raise SandboxError(f"sandbox subprocess crashed: {err_tail[0][:200]}")
+        with out_path.open("rb") as fh:
+            status, payload, values = pickle.load(fh)
     if status != "ok":
         raise SandboxError(str(payload))
     return pd.Series(values, index=pd.Index(payload, name="row"), dtype=float)

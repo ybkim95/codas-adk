@@ -386,12 +386,13 @@ def sensitivity_battery(frame: pd.DataFrame, feature: str, target: str,
     if extra_avail:
         adj = _single_effect(frame, x, y, t, [*conf, *extra_avail])
         if "effect" in adj:
-            base_m = abs(primary.get("log_effect", primary["effect"]))
-            adj_m = abs(adj.get("log_effect", adj["effect"]))
-            atten = round(1.0 - (adj_m / base_m), 3) if base_m > 1e-6 else 0.0
+            base_s = float(primary.get("log_effect", primary["effect"]))
+            adj_s = float(adj.get("log_effect", adj["effect"]))
+            # Signed attenuation: 1 - (adj / base), so a sign flip yields > 1.0 (>100% attenuated / reversed)
+            # instead of falsely appearing unattenuated under abs().
+            atten = round(1.0 - (adj_s / base_s), 3) if abs(base_s) > 1e-6 else 0.0
             wear_check = {**adj, "added_columns": extra_avail, "attenuation_fraction": atten,
-                          "same_direction": bool(np.sign(primary.get("log_effect", primary["effect"]))
-                                                 == np.sign(adj.get("log_effect", adj["effect"])))}
+                          "same_direction": bool(np.sign(base_s) == np.sign(adj_s))}
         else:
             wear_check = adj
 
@@ -462,7 +463,8 @@ def sensitivity_battery(frame: pd.DataFrame, feature: str, target: str,
 def discovery_trajectory(frame: pd.DataFrame, months: pd.DataFrame, feature: str, target: str,
                          time_col: str, *, block_days: int = 30, lag_days: int = 90,
                          windows: list[tuple[int, int]] | None = None,
-                         min_cases: int = 21, confounders: list[str] = ()) -> dict[str, Any]:
+                         min_cases: int = 21, confounders: list[str] = (),
+                         match_cols: tuple[str, ...] | None = None) -> dict[str, Any]:
     """Pre-diagnostic matched trajectory & lagged time-varying Cox on the discovery share's month store."""
     from codas.core import trajectory
 
@@ -486,13 +488,17 @@ def discovery_trajectory(frame: pd.DataFrame, months: pd.DataFrame, feature: str
         "end": float(lag_days) + np.where(np.isfinite(t), t, np.nan),
         "event": np.where(np.isfinite(y), y, 0.0),
     })
-    for c in ("female", "age"):
+    # Pick matching covariates dynamically from confounders (fallback to standard demographic names if present).
+    chosen_match = list(match_cols) if match_cols is not None else [c for c in ("female", "age") if c in frame.columns]
+    if not chosen_match and confounders:
+        chosen_match = [c for c in confounders if c in frame.columns][:2]
+    for c in chosen_match:
         if c in frame.columns:
             people[c] = _num(frame, c)
 
     win = windows or [(-36, -24), (-24, -12), (-12, 0)]
     matched = trajectory.matched_trajectory(
-        people.dropna(subset=[c for c in ("female", "age") if c in people.columns]),
+        people.dropna(subset=[c for c in chosen_match if c in people.columns]),
         months[["row", "block", col]], col, block_days=block_days, windows=win,
         sd=sd, controls=4, age_caliper=3.0, min_cases=min_cases,
     )

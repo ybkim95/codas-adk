@@ -287,9 +287,11 @@ def audit_consistency(ledger: dict[str, dict[str, Any]]) -> list[dict[str, Any]]
             if sens.get("lag_365_same_direction") is False or (isinstance(sens.get("lag_365_retained"), (int, float)) and sens["lag_365_retained"] < 0.5):
                 flags.append({"feature": f, "kind": "reverse_causation_risk",
                               "detail": f"365d landmark lag retained {_g(sens.get('lag_365_retained'))} of log-HR (possible reverse causation)"})
-            if isinstance(sens.get("wear_attenuation"), (int, float)) and sens["wear_attenuation"] > 0.5:
-                flags.append({"feature": f, "kind": "wear_proxy_risk",
-                              "detail": f"wear-adherence adjustment attenuated effect by {sens['wear_attenuation']:.0%}"})
+            if sens.get("wear_same_direction") is False or (isinstance(sens.get("wear_attenuation"), (int, float)) and sens["wear_attenuation"] > 0.5):
+                detail_w = ("wear-adherence adjustment reversed the effect direction (severe wear proxy)"
+                            if sens.get("wear_same_direction") is False
+                            else f"wear-adherence adjustment attenuated effect by {sens['wear_attenuation']:.0%}")
+                flags.append({"feature": f, "kind": "wear_proxy_risk", "detail": detail_w})
             if isinstance(sens.get("e_value_ci"), (int, float)) and sens["e_value_ci"] < 1.25:
                 flags.append({"feature": f, "kind": "weak_e_value",
                               "detail": f"low E-value CI bound ({sens['e_value_ci']}) — vulnerable to modest unmeasured confounding"})

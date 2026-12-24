@@ -92,16 +92,26 @@ def verify_report(report: str, state: dict[str, Any]) -> dict[str, Any]:
     unverified_citations = [k for k in cited if k not in store]
     conflict = chance_claim_conflict(text, fact_sheet) or ""
 
-    # Cross-analysis consistency disclosure check
+    # Cross-analysis consistency disclosure check: require disclosure within a +/-600 char local window
+    # around at least one mention of the flagged feature (not merely anywhere in a 45k-char document).
     lower = text.lower()
     undisclosed: list[dict[str, str]] = []
     for fl in flags:
         feat = str(fl.get("feature") or "")
         kind = str(fl.get("kind") or "")
-        # Only require disclosure if the report mentions the feature at all.
-        if feat and feat.lower() in lower:
-            terms = _DISCLOSURE_TERMS.get(kind, ())
-            if terms and not any(t in lower for t in terms):
+        if not feat:
+            continue
+        f_low = feat.lower()
+        positions = [m.start() for m in re.finditer(re.escape(f_low), lower)]
+        if not positions:
+            continue
+        terms = _DISCLOSURE_TERMS.get(kind, ())
+        if terms:
+            disclosed = any(
+                any(t in lower[max(0, pos - 600): min(len(lower), pos + len(f_low) + 600)] for t in terms)
+                for pos in positions
+            )
+            if not disclosed:
                 undisclosed.append({"feature": feat, "kind": kind, "detail": str(fl.get("detail") or "")})
 
     # Causal / deployment overclaim check

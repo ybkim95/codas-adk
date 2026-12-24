@@ -25,31 +25,31 @@ _DOMAIN_RULES: dict[str, tuple[tuple[str, ...], str]] = {
     "metabolic": (
         ("hba1c", "t2d", "t1d", "diabetes", "prediabetes", "glucose", "ldl", "hdl", "triglycerides", "cholesterol",
          "bmi", "obesity", "nafld", "metabolic", "gout", "urate", "tsh", "thyroid", "pcos"),
-        "Metabolic & Endocrine Specialist Skill: Adiposity (BMI) strongly confounds calories_out, resting HR, and "
-        "sleep apnea / nocturnal HR; always adjust for bmi_cov, glucose_lowering_use and statin_use. Look beyond "
-        "total step volume toward circadian activity timing (evening/postprandial activity, sleep-activity phase "
-        "coupling), sedentary bout fragmentation, and day-to-day glycaemic/sleep regularity.",
+        "Metabolic & Endocrine Specialist Skill: Adiposity strongly confounds energy expenditure, resting HR, and "
+        "nocturnal HR; adjust for available adiposity and cardiometabolic medication covariates in this cohort. "
+        "Look beyond total step volume toward circadian activity timing (evening/postprandial activity, "
+        "sleep-activity phase coupling), sedentary bout fragmentation, and day-to-day sleep regularity.",
     ),
     "neuropsychiatric": (
         ("depression", "anxiety", "insomnia", "sleep_apnea", "dementia", "alzheimer", "parkinson", "bipolar",
          "schizophrenia", "adhd", "ptsd", "ocd", "panic", "eating_disorder", "alcohol", "nicotine", "migraine",
          "epilepsy", "seizure", "restless_legs", "narcolepsy", "multiple_sclerosis", "neuropathy"),
         "Neuropsychiatric & Sleep Specialist Skill: Reverse causation and prodromal behavioural shifts are "
-        "paramount — subclinical mood disturbance, neurodegeneration (Parkinson's/dementia), or psychotropic/sedative "
-        "initiation (antidepressant_use) alter sleep architecture and circadian rest-activity rhythm years before "
-        "formal EHR coding. Prioritise circadian regularity (IS/IV, social jetlag, weekend catch-up, sleep-stage "
-        "fragmentation, multi-day recovery kinetics) and rigorously stress-test with 365-day landmark lags, "
-        "pre-diagnostic trajectories, and antidepressant/visit-frequency stratification.",
+        "paramount — subclinical mood disturbance, neurodegeneration, or psychotropic/sedative initiation alter "
+        "sleep architecture and circadian rest-activity rhythm years before formal EHR coding. Prioritise "
+        "circadian regularity (IS/IV, social jetlag, weekend catch-up, sleep-stage fragmentation, multi-day "
+        "recovery kinetics) and stress-test with 365-day landmark lags, pre-diagnostic trajectories, and "
+        "available medication/healthcare-utilization stratification.",
     ),
     "renal_inflammatory": (
         ("ckd", "egfr", "creatinine", "urea", "aki", "acute_kidney", "esrd", "crp", "anemia", "hemoglobin",
          "ferritin", "platelets", "leukocytes", "albumin", "rheumatoid", "lupus", "psoriasis", "crohns",
          "colitis", "cirrhosis", "alt", "ast", "asthma", "copd", "sepsis", "pneumonia", "covid", "cancer"),
-        "Renal, Hepatic & Inflammatory Specialist Skill: Lab outcomes (eGFR, CRP, ferritin, liver enzymes) suffer "
-        "heavily from informative ascertainment (sicker patients get tested more often -> adjust for ehr_visits) "
-        "and frailty/volume confounding. Distinguish acute inflammatory/illness flares (transient HR spikes and "
-        "activity drops) from chronic autonomic or circadian baseline shifts using sensitivity lags, winsorised "
-        "scales, and within-person mixed models.",
+        "Renal, Hepatic & Inflammatory Specialist Skill: Lab outcomes suffer heavily from informative "
+        "ascertainment (sicker patients get tested more often -> adjust for available healthcare-utilization "
+        "covariates) and frailty/volume confounding. Distinguish acute inflammatory/illness flares (transient HR "
+        "spikes and activity drops) from chronic autonomic or circadian baseline shifts using sensitivity lags, "
+        "winsorised scales, and within-person mixed models.",
     ),
 }
 
@@ -95,6 +95,15 @@ def aou_wearable_skill(spec: Any, label: str | None = None) -> str:
     ]
     if domain in _DOMAIN_RULES:
         rules.append(f"5. {_DOMAIN_RULES[domain][1]}")
+    else:
+        rules.append(
+            "5. General Clinical Discovery Skill: Check for confounding by indication (medications and baseline "
+            "comorbidities), informative healthcare-utilization ascertainment, and subclinical prodromal decline "
+            "using the covariates actually present in this cohort."
+        )
+    cov_names = [c.name for c in getattr(spec, "covariates", None) or []]
+    if cov_names:
+        rules.append(f"   Available clinical covariates in this cohort spec (declare relevant common causes): {', '.join(cov_names)}.")
     if cohort.is_survival(spec):
         rules.append(
             "6. Prospective time-to-event & Target Trial Emulation rigor: follow-up length varies across "
@@ -107,9 +116,9 @@ def aou_wearable_skill(spec: Any, label: str | None = None) -> str:
     else:
         rules.append(
             "6. Quantitative lab-outcome rigor: watch for mixed measurement units, right-skewed lab scales, "
-            "ascertainment bias (frequent lab ordering in sicker patients -> adjust for ehr_visits), and confounding "
-            "by body size (BMI). Verify robustness via run_sensitivity_battery (E-value, winsorised/rank-normal scale, "
-            "medication strata) and run_incumbent_benchmark."
+            "ascertainment bias (frequent lab ordering in sicker patients -> adjust for available healthcare-utilization "
+            "covariates), and confounding by body size (BMI). Verify robustness via run_sensitivity_battery "
+            "(E-value, winsorised/rank-normal scale, medication strata) and run_incumbent_benchmark."
         )
     if cohort.has_panel(spec):
         rules.append(
