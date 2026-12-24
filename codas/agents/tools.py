@@ -953,6 +953,29 @@ def withdraw_hypothesis(feature: str, reason: str, tool_context: ToolContext) ->
             "note": "Removed before discovery opened; it will not spend sealed-holdout LORD++ alpha."}
 
 
+_HOURS: dict[str, pd.DataFrame] = {}
+
+
+def _hour_table(state: Any) -> pd.DataFrame | None:
+    """Discovery share's 48-bin hour-of-day x weekday/weekend profile store (``state['hours_path']``)."""
+    from codas.aou import hourstore
+
+    raw = str(state.get("hours_path") or "")
+    if not raw:
+        return None
+    path = Path(raw)
+    if not hourstore.has_hours(path):
+        return None
+    pq = daystore.parquet_path(path)
+    actual = pq if (daystore._has_parquet() and pq.exists()) else path
+    key = f"{actual}:{actual.stat().st_mtime_ns}"
+    with _LOCK:
+        if key not in _HOURS:
+            _HOURS.clear()
+            _HOURS[key] = hourstore.read_hours(path)
+        return _HOURS[key]
+
+
 def _day_table(state: Any) -> pd.DataFrame | None:
     """The discovery share's day-by-day baseline (``state['days_path']``), preferring Parquet when present."""
     raw = str(state.get("days_path") or "")
@@ -1074,31 +1097,41 @@ def _select_incumbents(frame: pd.DataFrame, state: Any, exclude_feature: str = "
 
 
 def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: ToolContext,
-                         parent_column: str = "") -> dict[str, Any]:
-    """Synthesize a custom temporal or dynamic phenotype from each participant's day-by-day baseline using a
+                         parent_column: str = "", panel: str = "day") -> dict[str, Any]:
+    """Synthesize a custom temporal or dynamic phenotype from each participant's baseline panel using a
     sandboxed pure Python function ``def compute(days):`` returning a pandas Series indexed by ``row``.
 
-    Use this when a construct cannot be expressed by simple ratios or fixed DSL operators (for example circadian
-    cosinor/phase irregularity, multi-day recovery half-life after high-load or short-sleep days, conditional
-    reactivity curves, lag autocorrelation, bout fragmentation, or entropy). Only ``np`` (numpy), ``pd``
-    (pandas), ``math``, and ``scipy_stats`` are available (no imports, no file/network access). The code is
-    AST-validated, run in an isolated subprocess with determinism & odd/even-day split-half ICC reliability
-    checks, hashed (SHA-256) for exact sealed-holdout replay, and added as a ``syn_<name>_<hash>`` column.
-    Before registration closes, only distribution, split-half ICC, and wear/incumbent correlations are returned
-    (strictly outcome-blind). After registration closes, an AlphaEvolve-style incumbent-adjusted fitness score
-    is also returned so you can iteratively evolve stronger, higher-reliability variants via ``parent_column``."""
+    Set ``panel='day'`` (default) for day-by-day baselines (``row, day, weekday, <signals>``) or
+    ``panel='hour'`` for the 48-bin intraday hour-of-day x weekday/weekend profile store
+    (``row, half, is_weekend, hour, <signals>``; ideal for circadian phase, morning surge, nocturnal
+    dipping, and weekday-vs-weekend shift without scanning terabytes of minute-level data).
+    Only ``np`` (numpy), ``pd`` (pandas), ``math``, and ``scipy_stats`` are available (no imports, no
+    file/network access). The code is AST-validated, run in an isolated subprocess with determinism &
+    temporal split-half ICC reliability checks, hashed (SHA-256) for exact sealed-holdout replay, and
+    added as a ``syn_<name>_<hash>`` column."""
     state = tool_context.state
-    days = _day_table(state)
-    if days is None:
-        return {"error": "This run has no day-by-day baseline (no day_store); use propose_feature instead."}
+    panel_kind = (panel or "day").strip().lower()
+    if panel_kind not in ("day", "hour"):
+        return {"error": f"panel must be 'day' or 'hour', got {panel!r}."}
+    if panel_kind == "hour":
+        panel_df = _hour_table(state)
+        if panel_df is None:
+            return {"error": "This run has no 48-bin hour-profile store (hour_store); use panel='day' or propose_feature."}
+        sig_cols = [c for c in panel_df.columns if c not in ("row", "half", "is_weekend", "hour")]
+    else:
+        panel_df = _day_table(state)
+        if panel_df is None:
+            return {"error": "This run has no day-by-day baseline (no day_store); use propose_feature instead."}
+        sig_cols = dsl.signal_columns(panel_df)
     path = _resolve_csv_path(state.get("csv_path"), "")
     if path is None or not path.exists():
         return {"error": "No dataset in memory yet: call set_target first."}
     try:
-        series, meta = feature_sandbox.verify_and_compute(name, code, days)
+        series, meta = feature_sandbox.verify_and_compute(name, code, panel_df)
     except feature_sandbox.SandboxError as exc:
         return {"error": f"Synthesized phenotype rejected: {exc}",
-                "day_signals": dsl.signal_columns(days)}
+                "panel": panel_kind,
+                "available_signals": sig_cols}
     col = meta["column"]
     with _LOCK:
         existing = list(state.get("synthesized_phenotypes") or [])
@@ -1137,6 +1170,7 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
         parent_gen = next((int(s.get("generation", 0)) for s in existing if s.get("column") == parent), -1)
         record: dict[str, Any] = {
             **meta,
+            "panel": panel_kind,
             "rationale": str(rationale or "")[:400],
             "parent_column": parent or None,
             "generation": parent_gen + 1 if parent else 0,
@@ -1146,6 +1180,7 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
 
         out: dict[str, Any] = {
             "column": col,
+            "panel": panel_kind,
             "sha256": meta["sha256"],
             "coverage": meta["coverage"],
             "reliability_icc": meta["reliability_icc"],
@@ -1275,13 +1310,18 @@ def _analysis_setup(tool_context: ToolContext) -> tuple[pd.DataFrame, dict[str, 
     time = str(state.get("survival_time_column") or "").strip() or None
     if time and time not in frame.columns:
         time = None
+    competing = str(state.get("competing_event_column") or "").strip() or None
+    if competing and competing not in frame.columns:
+        competing = None
     excluded = set(state.get("excluded_columns") or [])
     design = {
-        "target": target, "time": time, "imputations": int(state.get("covariate_imputations") or 0),
-        "confounders": [c for c in state.get("confounder_columns") or [] if c in frame.columns and c != time],
+        "target": target, "time": time, "competing": competing,
+        "imputations": int(state.get("covariate_imputations") or 0),
+        "confounders": [c for c in state.get("confounder_columns") or [] if c in frame.columns and c not in (time, competing)],
         "excluded": excluded,
         "blocked_features": {target, *excluded, *(state.get("context_columns") or []),
-                             *(state.get("confounder_columns") or []), *([time] if time else [])},
+                             *(state.get("confounder_columns") or []), *([time] if time else []),
+                             *([competing] if competing else [])},
         "definitions": {**{c.get("feature"): {"components": list(c.get("components") or [])}
                            for c in (state.get("latest_report") or {}).get("candidates") or []},
                         **{p.get("name"): {"op": p.get("op"), "a": p.get("a"), "b": p.get("b")}
@@ -1546,7 +1586,8 @@ def run_missingness_audit(feature: str, tool_context: ToolContext) -> dict[str, 
         data = _with_features(frame, design, [name])
         confs = list(dict.fromkeys([*design["confounders"], *(tool_context.state.get("context_columns") or [])]))
         avail = set(tool_context.state.get("availability_columns") or [])
-        confs = [c for c in confs if c in data.columns and c not in avail and c not in (design["target"], design["time"], name)]
+        confs = [c for c in confs if c in data.columns and c not in avail
+                 and c not in (design["target"], design["time"], design.get("competing"), name)]
         return clinical_eval.missingness_audit(data, name, design["target"], confs, time=design["time"])
     return _run_analysis(tool_context, "missingness_audit", {"feature": feature.strip()}, body)
 
@@ -1560,10 +1601,32 @@ def run_equity_audit(feature: str, tool_context: ToolContext) -> dict[str, Any]:
         data = _with_features(frame, design, [name])
         avail = set(tool_context.state.get("availability_columns") or [])
         strata = [c for c in dict.fromkeys([*design["confounders"], *(tool_context.state.get("context_columns") or [])])
-                  if c in data.columns and c not in avail and c not in (design["target"], design["time"], name)]
+                  if c in data.columns and c not in avail
+                  and c not in (design["target"], design["time"], design.get("competing"), name)]
         return clinical_eval.equity_audit(data, name, design["target"], design["confounders"], strata[:5],
                                           time=design["time"])
     return _run_analysis(tool_context, "equity_audit", {"feature": feature.strip()}, body)
+
+
+def run_competing_risk_analysis(feature: str, tool_context: ToolContext,
+                                competing_column: str = "") -> dict[str, Any]:
+    """Fine-Gray IPCW subdistribution hazard ratio (sHR) and Aalen-Johansen Cumulative Incidence Function
+    (CIF) compared directly against cause-specific Cox HR when a competing event (e.g., all-cause mortality)
+    is present. Flags competing-risk bias if Fine-Gray sHR diverges materially from cause-specific HR."""
+    def body(frame, design):
+        if not design["time"]:
+            raise _Refused("Competing-risk analysis requires a time-to-event outcome.")
+        comp_col = competing_column.strip() or design.get("competing") or ""
+        if not comp_col or comp_col not in frame.columns:
+            raise _Refused("No competing-event column (e.g., competing_death) is present in this dataset.")
+        name = feature.strip()
+        data = _with_features(frame, design, [name])
+        return clinical_eval.competing_risk_analysis(
+            data, name, design["target"], design["time"], competing_col=comp_col,
+            confounders=design["confounders"],
+        )
+    return _run_analysis(tool_context, "competing_risk",
+                         {"feature": feature.strip(), "competing_column": competing_column.strip()}, body)
 
 
 def update_working_hypothesis(
@@ -1668,7 +1731,8 @@ def resolve_conflict(
 
 ANALYSIS_TOOLS = [run_survival_screen, run_subgroup_analysis, run_multivariable_model, run_nonlinear_model,
                   run_dose_response, run_mixed_model, run_incumbent_benchmark, run_sensitivity_battery,
-                  run_trajectory_analysis, run_ph_diagnostics, run_missingness_audit, run_equity_audit]
+                  run_trajectory_analysis, run_ph_diagnostics, run_missingness_audit, run_equity_audit,
+                  run_competing_risk_analysis]
 
 
 # --- method pools: the deterministic runner and the gap finder's requests ------------------------
@@ -2006,6 +2070,13 @@ def check_convergence(tool_context: ToolContext) -> dict[str, Any]:
             "reason": f"{len(high_conflicts)} high-severity inter-agent conflict(s) remain unresolved on the "
                       f"blackboard ({', '.join(c['id'] for c in high_conflicts[:3])}); run one more round to settle "
                       "them empirically before stopping.",
+            "rounds_completed": len(rounds),
+        }
+    if tool_context.state.get("fast_fail_null"):
+        tool_context.actions.escalate = True
+        return {
+            "converged": True,
+            "reason": "Fast-fail early exit: zero surviving candidates after adjustment/falsification and zero open conflicts.",
             "rounds_completed": len(rounds),
         }
     # A clear null after the first round: nothing validated and the held-out model is not above its

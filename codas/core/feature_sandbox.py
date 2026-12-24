@@ -187,8 +187,8 @@ def execute(code: str, days: pd.DataFrame, *, timeout_s: float = DEFAULT_TIMEOUT
     problems = validate_code(code)
     if problems:
         raise SandboxError("; ".join(problems))
-    if "row" not in days.columns or "day" not in days.columns:
-        raise SandboxError("days table must contain 'row' and 'day' columns")
+    if "row" not in days.columns or ("day" not in days.columns and "hour" not in days.columns):
+        raise SandboxError("panel table must contain 'row' and either 'day' or 'hour' columns")
     if not use_subprocess:
         return _exec_in_namespace(code, days)
     with tempfile.TemporaryDirectory(prefix="codas_sandbox_") as tmpdir:
@@ -217,16 +217,25 @@ def split_half_reliability(code: str, days: pd.DataFrame, *, timeout_s: float = 
                            use_subprocess: bool = True) -> float | None:
     """Outcome-blind temporal split-half reliability (Spearman-Brown ICC) of a synthesized feature.
 
-    Splits each participant's baseline into contiguous first half vs second half (preserving consecutive-day
-    lags and autocorrelation), falling back to odd/even days if contiguous halves are underpowered."""
-    if "day" not in days.columns or len(days) < 60:
+    Uses exact baseline halves (``half == 1`` vs ``half == 2``) when present (e.g. 96-bin hour-profile store),
+    otherwise splits each participant's daily baseline into contiguous first vs second half (preserving
+    consecutive-day lags and autocorrelation), falling back to odd/even days if contiguous halves are underpowered."""
+    if len(days) < 60:
         return None
-    day_int = pd.to_numeric(days["day"], errors="coerce")
-    med_day = day_int.groupby(days["row"]).transform("median")
-    splits = [
-        (days.loc[day_int < med_day], days.loc[day_int >= med_day]),
-        (days.loc[(day_int % 2) == 0], days.loc[(day_int % 2) == 1]),
-    ]
+    splits: list[tuple[pd.DataFrame, pd.DataFrame]] = []
+    if "half" in days.columns:
+        half_num = pd.to_numeric(days["half"], errors="coerce")
+        splits.append((days.loc[half_num == 1], days.loc[half_num == 2]))
+    if "day" in days.columns:
+        day_int = pd.to_numeric(days["day"], errors="coerce")
+        med_day = day_int.groupby(days["row"]).transform("median")
+        splits.append((days.loc[day_int < med_day], days.loc[day_int >= med_day]))
+        splits.append((days.loc[(day_int % 2) == 0], days.loc[(day_int % 2) == 1]))
+    elif "is_weekend" in days.columns and not splits:
+        wk = pd.to_numeric(days["is_weekend"], errors="coerce")
+        splits.append((days.loc[wk == 0], days.loc[wk == 1]))
+    if not splits:
+        return None
     for half_a, half_b in splits:
         if half_a.empty or half_b.empty:
             continue
@@ -289,13 +298,15 @@ def verify_and_compute(name: str, code: str, days: pd.DataFrame, *, min_rows: in
 
 
 def add_columns(specs: list[dict[str, Any]], days: pd.DataFrame, csv_path: Path, *,
-                use_subprocess: bool = True) -> list[str]:
-    """Replay each synthesized feature spec onto ``days`` and merge its column into ``csv_path``."""
-    if not specs:
+                use_subprocess: bool = True, panel: str | None = None) -> list[str]:
+    """Replay each synthesized feature spec (optionally filtered by ``panel='day'|'hour'``) onto
+    ``days`` and merge its column into ``csv_path``."""
+    selected = [s for s in (specs or []) if panel is None or (s.get("panel") or "day") == panel]
+    if not selected:
         return []
     frame = pd.read_csv(csv_path, float_precision="round_trip")
     added: list[str] = []
-    for spec in specs:
+    for spec in selected:
         code = str(spec.get("code") or "")
         col = str(spec.get("column") or column_name(spec.get("name", "feature"), code))
         series = execute(code, days, use_subprocess=use_subprocess)

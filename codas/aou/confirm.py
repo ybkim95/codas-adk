@@ -321,7 +321,7 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
         # every phenotype defined on the day-by-day baseline: the holdout computes them by these definitions
         "defined_phenotypes": [d["definition"] for d in defined.values()],
         "synthesized_phenotypes": [
-            {k: s.get(k) for k in ("name", "column", "sha256", "code", "rationale", "reliability_icc")}
+            {k: s.get(k) for k in ("name", "column", "sha256", "code", "rationale", "reliability_icc", "panel")}
             for s in synthesized.values()
         ],
         "registered_at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),

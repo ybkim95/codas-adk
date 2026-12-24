@@ -590,4 +590,10 @@ def headline(tool: str, result: dict[str, Any]) -> str:
     if tool == "equity_audit":
         return (f"{result.get('feature')}: {result.get('metric')} max subgroup gap={_g(result.get('max_discrimination_gap'))}, "
                 f"disparity_flag={result.get('equity_disparity_flag')}")
+    if tool == "competing_risk":
+        fg = result.get("fine_gray_subdistribution") or {}
+        cs = result.get("cause_specific_cox") or {}
+        return (f"{result.get('feature')}: Fine-Gray sHR={_g(fg.get('shr_per_sd'))} (p={_g(fg.get('p'))}) vs "
+                f"cause-specific HR={_g(cs.get('hr_per_sd'))}, log-atten={_g(result.get('shr_log_attenuation'))}, "
+                f"bias_flag={result.get('competing_risk_bias_flag')}")
     return ""

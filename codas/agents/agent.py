@@ -79,6 +79,7 @@ from codas.agents.tools import (
     propose_feature,
     register_hypotheses,
     resolve_conflict,
+    run_competing_risk_analysis,
     run_discovery,
     run_discovery_round,
     run_dose_response,
@@ -109,6 +110,7 @@ from codas.agents.tools import (
 from codas.agents.runners import (
     ArtifactRunner,
     CandidateDebate,
+    DeepResearchGate,
     GapCheckRunner,
     GroundingGuardedReviser,
     HypothesisGate,
@@ -314,12 +316,13 @@ _ASYNC_TRAJECTORY = _off_the_loop(run_trajectory_analysis)
 _ASYNC_PH_DIAGNOSTICS = _off_the_loop(run_ph_diagnostics)
 _ASYNC_MISSINGNESS_AUDIT = _off_the_loop(run_missingness_audit)
 _ASYNC_EQUITY_AUDIT = _off_the_loop(run_equity_audit)
+_ASYNC_COMPETING_RISK = _off_the_loop(run_competing_risk_analysis)
 _ASYNC_RUN_METHOD = _off_the_loop(run_method)
 _ASYNC_ANALYSIS_TOOLS = [
     _ASYNC_SURVIVAL_SCREEN, _ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE,
     _ASYNC_NONLINEAR, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED,
     _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_TRAJECTORY,
-    _ASYNC_PH_DIAGNOSTICS, _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT,
+    _ASYNC_PH_DIAGNOSTICS, _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_COMPETING_RISK,
 ]
 
 
@@ -453,8 +456,8 @@ statistical_interpreter = _agent(
     temperature=0.45,  # constructive feature synthesis + disciplined statistical testing
     tools=[_ASYNC_PROPOSE_FEATURE, _ASYNC_DEFINE_PHENOTYPE, _ASYNC_SYNTHESIZE_PHENOTYPE,
            _ASYNC_SURVIVAL_SCREEN, _ASYNC_SUBGROUP, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED,
-           _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD,
-           update_working_hypothesis, post_agent_message],
+           _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS, _ASYNC_COMPETING_RISK, _ASYNC_TRAJECTORY,
+           _ASYNC_RUN_METHOD, update_working_hypothesis, post_agent_message],
     output_key="statistical_interpretation",
 )
 ml_interpreter = _agent(
@@ -482,8 +485,8 @@ critic_agent = _agent(
     temperature=0.2,
     tools=[declare_confounders, exclude_features, _ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE,
            _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS,
-           _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD,
-           open_conflict, post_agent_message],
+           _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_COMPETING_RISK, _ASYNC_TRAJECTORY,
+           _ASYNC_RUN_METHOD, open_conflict, post_agent_message],
     output_key="critique",
 )
 defender_agent = _agent(
@@ -535,8 +538,8 @@ candidate_critic = _agent(
     thinking="MEDIUM",
     temperature=0.2,
     tools=[_ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY,
-           _ASYNC_PH_DIAGNOSTICS, _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_TRAJECTORY,
-           _ASYNC_RUN_METHOD, open_conflict],
+           _ASYNC_PH_DIAGNOSTICS, _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_COMPETING_RISK,
+           _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, open_conflict],
     output_key="candidate_critique",
 )
 candidate_defender = _agent(
@@ -586,10 +589,15 @@ novelty_agent = _agent(
     tools=[_ASYNC_SEARCH_LITERATURE, _ASYNC_SEARCH_PAPERS],
     output_key="novelty",
 )
-deep_research = ParallelAgent(
+deep_research_parallel = ParallelAgent(
     name="deep_research",
     description="Phase D: parallel literature-grounded mechanism ∥ novelty analysis.",
     sub_agents=[mechanism_agent, novelty_agent],
+)
+deep_research_gate = DeepResearchGate(
+    name="deep_research_gate",
+    description="Cost-aware gate: runs mechanism ∥ novelty on positive runs; skips on fast-fail null outcomes.",
+    sub_agents=[deep_research_parallel],
 )
 strategy_agent = _agent(
     "strategy_agent",
@@ -651,7 +659,7 @@ lessons_agent = _agent(
 reporting = SequentialAgent(
     name="reporting",
     description="Phases D-F: parallel debate, parallel mechanism ∥ novelty, strategy, artifacts, and verified report.",
-    sub_agents=[candidate_debate, deep_research, strategy_agent, artifact_agent, report_agent,
+    sub_agents=[candidate_debate, deep_research_gate, strategy_agent, artifact_agent, report_agent,
                 report_reviewer, report_reviser, lessons_agent],
 )
 
@@ -689,6 +697,7 @@ __all__ = [
     "run_ph_diagnostics",
     "run_missingness_audit",
     "run_equity_audit",
+    "run_competing_risk_analysis",
     "update_working_hypothesis",
     "post_agent_message",
     "open_conflict",

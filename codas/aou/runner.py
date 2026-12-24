@@ -38,7 +38,8 @@ from codas.aou import daystore  # noqa: E402
 from codas.aou import feasibility as feas
 from codas.aou import ledger as ledger_book
 from codas.aou import carryover, crossfit, data_atlas, figures, memory, monthstore, phenome, skills
-from codas.aou.cohort import (DEFAULT_OUT_DIR, FOLLOWUP_COLUMN, CohortSpec, extract_cohort, holdout_path,
+from codas.aou.cohort import (COMPETING_EVENT_COLUMN, DEFAULT_OUT_DIR, FOLLOWUP_COLUMN, CohortSpec,
+                              extract_cohort, holdout_path,
                               is_survival, resolve_cdr)
 from codas.aou.phenotypes import describe as describe_phenotypes
 from codas.aou.confirm import (confirm, confirmation_markdown, ledger_summary, preregister,
@@ -268,7 +269,7 @@ STATE_KEYS = ("target_column", "confounder_columns", "excluded_columns", "contex
               "withdrawn_hypotheses", "gap_analysis", "methods_explored", "constraints", "candidate_debates",
               "lessons", "report_review", "grounding_issues", "verification_audit", "evidence_ledger",
               "consistency_flags", "preflight", "working_hypotheses", "agent_board", "open_conflicts",
-              "supervisor_log", "handoff_firewall_warnings", "eda", "signal_map", "quality_rules", "extraction_qc",
+              "supervisor_log", "handoff_firewall_warnings", "fast_fail_null", "eda", "signal_map", "quality_rules", "extraction_qc",
               "literature_evidence", "literature_status", "literature_store", "construct_of", "citations",
               "data_memo", "data_memo_audit", "hypothesis_attempts", "hypothesis_review", "hypothesis_quality",
               "defined_phenotypes", "synthesized_phenotypes", "feature_evolution", "scorecard")
@@ -714,7 +715,8 @@ LITERATURE_TERMS = cohort.ROOT / "scripts" / "aou" / "literature_terms.json"
 
 def _candidate_columns(spec: CohortSpec) -> list[str]:
     """The table's wearable features: not the outcome, demographics, covariates or wear-adherence counts."""
-    skip = {spec.outcome.name, FOLLOWUP_COLUMN, "age", "female", *cohort.availability_columns(spec),
+    skip = {spec.outcome.name, FOLLOWUP_COLUMN, COMPETING_EVENT_COLUMN, "age", "female",
+            *cohort.availability_columns(spec),
             *(c.name for c in spec.covariates)}
     return [c for c in cohort.output_columns(spec) if c not in skip]
 
@@ -814,6 +816,17 @@ def _day_state(csv: Path) -> dict[str, Any]:
         return {}
     signals = [c for c in daystore.read_days(path, nrows=0).columns if c not in ("row", "day", "weekday")]
     return {"days_path": str(path), "day_signals": ", ".join(signals)}
+
+
+def _hour_state(csv: Path) -> dict[str, Any]:
+    """Discovery share's 48-bin hour-of-day x weekday/weekend profile store (split by half) if present."""
+    from codas.aou import hourstore
+
+    path = hourstore.hours_path(csv)
+    if not hourstore.has_hours(path):
+        return {}
+    signals = [c for c in hourstore.read_hours(path, nrows=0).columns if c not in ("row", "half", "is_weekend", "hour")]
+    return {"hours_path": str(path), "hour_signals": ", ".join(signals)}
 
 
 def testable_predictions(spec: CohortSpec) -> list[str]:
@@ -929,16 +942,22 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
                          "group: " + "; ".join(" = ".join(g) for g in checked["duplicates"]) + ".")
         recorder = TraceRecorder(stream_path=out / f"{spec.name}_trace.jsonl")
         evidence = literature_evidence(spec, label, out)  # counted from the literature, before any statistic
+        has_competing = bool(spec.competing_death and is_survival(spec))
         context = ([c.name for c in spec.covariates] + cohort.availability_columns(spec)
-                   + ([FOLLOWUP_COLUMN] if is_survival(spec) else []))
+                   + ([FOLLOWUP_COLUMN] if is_survival(spec) else [])
+                   + ([COMPETING_EVENT_COLUMN] if has_competing else []))
         disc_months = monthstore.months_path(csv)
         disc_panel = cohort.panel_path(csv)
         has_months = disc_months.exists()
         has_panel = disc_panel.exists()
+        hour_st = _hour_state(csv)
+        has_hours = bool(hour_st)
         opt_note = (
             "Optional longitudinal tables in this run: "
             f"repeated-measures panel = {'available (may call run_mixed_model)' if has_panel else 'UNAVAILABLE (do NOT call run_mixed_model)'}; "
-            f"monthly trajectory store = {'available (may call run_trajectory_analysis)' if has_months else 'UNAVAILABLE (do NOT call run_trajectory_analysis)'}."
+            f"monthly trajectory store = {'available (may call run_trajectory_analysis)' if has_months else 'UNAVAILABLE (do NOT call run_trajectory_analysis)'}; "
+            f"competing-risk death column = {'available (may call run_competing_risk_analysis)' if has_competing else 'UNAVAILABLE (do NOT call run_competing_risk_analysis)'}; "
+            f"intraday 48-bin hour-profile store = {'available (may call synthesize_phenotype(..., panel=\"hour\") with columns: ' + hour_st['hour_signals'] + ')' if has_hours else 'UNAVAILABLE'}."
         )
         cross_mem = memory.summarize_for_prompt(out, exclude_stem=spec.name)
         state = run_agents(csv, goal, on_tool_call, context, recorder=recorder,
@@ -947,6 +966,7 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
                                   "adjusted_screen": True,  # rank as the holdout tests (codas.core.discovery)
                                   "availability_columns": cohort.availability_columns(spec),
                                   "survival_time_column": FOLLOWUP_COLUMN if is_survival(spec) else "",
+                                  "competing_event_column": COMPETING_EVENT_COLUMN if has_competing else "",
                                   "prior_lessons": list(lessons or []),
                                   "prior_cross_outcome_memory": cross_mem,
                                   "optional_tables_note": opt_note,
@@ -954,7 +974,7 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
                                   "quality_rules": cohort.quality_rules(spec, negative_controls=True),
                                   "testable_predictions": testable_predictions(spec),
                                   "domain_skill": skills.aou_wearable_skill(spec, label),
-                                  **_day_state(csv),
+                                  **_day_state(csv), **hour_st,
                                   "months_csv_path": str(disc_months) if has_months else "",
                                   "month_block_days": monthstore.block_days(spec) if spec.month_store is not None else 30,
                                   "cohort_lag_days": int(spec.lag_days),
@@ -994,7 +1014,15 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
             if prereg.get("synthesized_phenotypes"):
                 from codas.core import feature_sandbox
 
-                feature_sandbox.add_columns(prereg["synthesized_phenotypes"], sealed_days_df, sealed)
+                feature_sandbox.add_columns(prereg["synthesized_phenotypes"], sealed_days_df, sealed, panel="day")
+        from codas.aou import hourstore
+
+        sealed_hours = hourstore.holdout_hours_path(csv)
+        if hourstore.has_hours(sealed_hours) and prereg.get("synthesized_phenotypes"):
+            from codas.core import feature_sandbox
+
+            sealed_hours_df = hourstore.read_hours(sealed_hours)
+            feature_sandbox.add_columns(prereg["synthesized_phenotypes"], sealed_hours_df, sealed, panel="hour")
         sealed_panel = holdout_path(cohort.panel_path(csv))
         sealed_months = monthstore.holdout_months_path(csv)
         result = confirm(prereg, sealed, out, ledger_key=holdout_key(spec, cdr),

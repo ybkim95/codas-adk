@@ -130,13 +130,15 @@ class SupervisorMonitor(BaseAgent):
 
         # 2. Auto-detect unaddressed severe consistency flags -> register structured conflict if none open
         flags = list(state.get("consistency_flags") or [])
-        severe_kinds = {"sign_flip", "wear_proxy_risk", "ph_violation", "missingness_bias", "incumbent_collapse"}
+        severe_kinds = {"sign_flip", "wear_proxy_risk", "ph_violation", "missingness_bias",
+                        "incumbent_collapse", "competing_risk_bias"}
         test_hint = {
             "sign_flip": "run_multivariable_model + run_subgroup_analysis to identify confounder/suppression source",
             "wear_proxy_risk": "run_sensitivity_battery + declare wear-days confounders or synthesize wear-orthogonal construct",
             "ph_violation": "run_ph_diagnostics + 365d landmark lag to distinguish time-varying hazard from reverse causation",
             "missingness_bias": "run_missingness_audit + verify imputed vs complete-case concordance",
             "incumbent_collapse": "run_incumbent_benchmark + synthesize_phenotype orthogonal to standard incumbents",
+            "competing_risk_bias": "run_competing_risk_analysis to reconcile cause-specific HR vs Fine-Gray sHR",
         }
         for fl in flags:
             kind = str(fl.get("kind") or "")
@@ -150,7 +152,7 @@ class SupervisorMonitor(BaseAgent):
                     "round": round_no,
                     "opened_by": "supervisor_monitor",
                     "feature": feat,
-                    "severity": "high" if kind in ("sign_flip", "wear_proxy_risk", "ph_violation") else "medium",
+                    "severity": "high" if kind in ("sign_flip", "wear_proxy_risk", "ph_violation", "competing_risk_bias") else "medium",
                     "position_a": f"Candidate {feat} passed discovery screen",
                     "position_b": f"Automated consistency check flagged {kind}: {fl.get('detail')}",
                     "deciding_test": test_hint.get(kind, "targeted sensitivity verification"),
@@ -165,7 +167,28 @@ class SupervisorMonitor(BaseAgent):
         expected_keys = ("statistical_interpretation", "ml_interpretation", "critique", "defense")
         silent = [k for k in expected_keys if not str(state.get(k) or "").strip()]
 
-        # 4. Build concise Supervisor Directive for downstream / next-round agents
+        # 4. Early-Exit Fast-Fail detection for null / fully confounded outcomes (scalable cost control)
+        open_c = [c for c in conflicts if c.get("status") == "open"]
+        rounds = list(state.get("rounds") or [])
+        latest_passing = (rounds[-1].get("passing_candidates") if rounds else []) or []
+        design_changed = int(state.get("design_revision") or 0) > int((rounds[-1].get("design_revision") or 0) if rounds else 0)
+        unscreened = int(state.get("unscreened_features") or 0) > 0
+        all_ap_closed = bool(hyps) and all(
+            h.get("status") in ("FALSIFIED", "CONCEDED") for h in hyps if h.get("origin") == "a_priori"
+        )
+        any_live_hyp = any(h.get("status") in ("SUPPORTED", "REFINED") for h in hyps)
+        fast_fail_enabled = os.getenv("CODAS_FAST_FAIL", "1").strip().lower() not in ("0", "false", "no", "off")
+        fast_fail_null = bool(
+            fast_fail_enabled
+            and not latest_passing
+            and not open_c
+            and not design_changed
+            and not unscreened
+            and not any_live_hyp
+            and (round_no >= 2 or (round_no >= 1 and all_ap_closed))
+        )
+
+        # 5. Build concise Supervisor Directive for downstream / next-round agents
         directives: list[str] = [f"Supervisor Monitor (after round {round_no}):"]
         if fw_warnings:
             for w in fw_warnings[:4]:
@@ -175,11 +198,14 @@ class SupervisorMonitor(BaseAgent):
                                   f"`{w['source_key']}` ({'nums: ' + nums if nums else ''}"
                                   f"{'; ' if nums and cits else ''}{'cits: ' + cits if cits else ''}). "
                                   "Rely ONLY on the lossless Evidence Board.")
-        open_c = [c for c in conflicts if c.get("status") == "open"]
         if open_c:
             directives.append(f"- [CONFLICT RESOLUTION] {len(open_c)} open conflict(s) require empirical resolution:")
             for c in open_c[:5]:
                 directives.append(f"  * [{c['id']}] {c['feature']}: run {c['deciding_test']} and call resolve_conflict.")
+        if fast_fail_null:
+            directives.append("- [FAST-FAIL EARLY EXIT] Zero surviving candidates after adjustment/falsification and "
+                              "zero unresolved conflicts; terminating loop cleanly and skipping unnecessary deep "
+                              "literature sweeps.")
         untested_ap = [h["feature"] for h in hyps if h.get("origin") == "a_priori" and h.get("status") == "UNDER_TEST"]
         if untested_ap:
             directives.append(f"- [HYPOTHESIS LIFECYCLE] Update working status (SUPPORTED / REFINED / CHALLENGED / "
@@ -203,6 +229,7 @@ class SupervisorMonitor(BaseAgent):
             "firewall_alerts": len(fw_warnings),
             "open_conflicts": len(open_c),
             "working_hypotheses": len(hyps),
+            "fast_fail_null": fast_fail_null,
         }
         delta = {
             "open_conflicts": conflicts,
@@ -211,6 +238,7 @@ class SupervisorMonitor(BaseAgent):
             "hypothesis_board": hyp_board,
             "handoff_firewall_warnings": fw_warnings,
             "supervisor_directive": directive_text,
+            "fast_fail_null": fast_fail_null,
             "supervisor_log": list(state.get("supervisor_log") or []) + [log_entry],
         }
         yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
@@ -267,6 +295,42 @@ class ArtifactRunner(BaseAgent):
         yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
                     content=types.Content(role="model", parts=[types.Part(text=md)]),
                     actions=EventActions(state_delta={"artifacts": md}))
+
+
+class DeepResearchGate(BaseAgent):
+    """Cost-aware scalable gate around Phase D/E literature sweeps (mechanism || novelty):
+    skips expensive multi-query literature searches when ``fast_fail_null`` triggered with zero
+    surviving candidates and zero upheld debate verdicts; runs normally on all positive runs."""
+
+    conditional_children: bool = True
+
+    async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+        state = dict(ctx.session.state)
+        rounds = list(state.get("rounds") or [])
+        latest_passing = (rounds[-1].get("passing_candidates") if rounds else []) or []
+        upheld = [d for d in state.get("candidate_debates") or []
+                  if str(d.get("verdict") or "").lower() in ("hold", "support", "uphold", "qualify")]
+        if state.get("fast_fail_null") and not latest_passing and not upheld:
+            note = "Skipped deep literature sweep (fast-fail null outcome: zero surviving candidates after adjustment/falsification)."
+            yield Event(
+                author=self.name,
+                invocation_id=ctx.invocation_id,
+                branch=ctx.branch,
+                content=types.Content(role="model", parts=[types.Part(text=note)]),
+                actions=EventActions(state_delta={"mechanisms": note, "novelty": note}),
+            )
+            return
+        yield Event(
+            author=self.name,
+            invocation_id=ctx.invocation_id,
+            branch=ctx.branch,
+            content=types.Content(role="model", parts=[types.Part(
+                text="Proceeding to parallel mechanism and novelty literature sweep."
+            )]),
+        )
+        for agent in self.sub_agents:
+            async for event in agent.run_async(ctx):
+                yield event
 
 
 class HypothesisGate(BaseAgent):

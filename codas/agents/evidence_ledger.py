@@ -40,6 +40,7 @@ def _entry(ledger: dict[str, dict[str, Any]], feature: str) -> dict[str, Any]:
         "ph_diagnostics": {},
         "missingness": {},
         "equity": {},
+        "competing_risk": {},
         "nonlinear": {},
         "dose_response": {},
         "subgroups": [],
@@ -214,6 +215,19 @@ def build_ledger(state: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], list
                     "max_discrimination_gap": res.get("max_discrimination_gap"),
                     "disparity_flag": res.get("equity_disparity_flag"),
                 }
+        elif tool == "competing_risk":
+            f = res.get("feature")
+            if f:
+                fg = res.get("fine_gray_subdistribution") or {}
+                cs = res.get("cause_specific_cox") or {}
+                _entry(ledger, f)["competing_risk"] = {
+                    "shr_per_sd": fg.get("shr_per_sd"),
+                    "shr_p": fg.get("p"),
+                    "cs_hr_per_sd": cs.get("hr_per_sd"),
+                    "log_attenuation": res.get("shr_log_attenuation"),
+                    "same_direction": res.get("same_direction"),
+                    "bias_flag": res.get("competing_risk_bias_flag"),
+                }
         elif tool == "dose_response":
             f = res.get("feature")
             if f:
@@ -344,6 +358,11 @@ def audit_consistency(ledger: dict[str, dict[str, Any]]) -> list[dict[str, Any]]
         if eq and eq.get("disparity_flag"):
             flags.append({"feature": f, "kind": "equity_disparity",
                           "detail": f"subgroup disparity detected (max discrimination gap={_g(eq.get('max_discrimination_gap'))})"})
+        cr = e["competing_risk"]
+        if cr and cr.get("bias_flag"):
+            flags.append({"feature": f, "kind": "competing_risk_bias",
+                          "detail": f"Fine-Gray sHR ({_g(cr.get('shr_per_sd'))}, p={_g(cr.get('shr_p'))}) diverges from "
+                                    f"cause-specific HR ({_g(cr.get('cs_hr_per_sd'))}; log-attenuation={_g(cr.get('log_attenuation'))})"})
 
     return flags
 

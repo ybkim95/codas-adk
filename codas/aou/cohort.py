@@ -294,6 +294,11 @@ class CohortSpec:
     # Genetic triangulation on the sealed share (codas/aou/genomics.py), e.g. {"instruments": "gwas_catalog"}:
     # needs the Controlled Tier's genomic files; without them it is skipped with the reason.
     genetics: dict[str, Any] | None = None
+    # Opt-in competing-risk death extraction from OMOP `death` table (incident condition design only).
+    competing_death: bool = False
+    # Opt-in 48-bin hour-of-day x weekday/weekend profile store (codas/aou/hourstore.py), e.g.
+    # {"from": ["hrmin", "stepmin"]}: computed once per CDR for safe free-form intraday synthesis.
+    hour_store: dict[str, Any] | None = None
 
     def validate(self) -> None:
         _ident(self.name, "cohort name")
@@ -368,6 +373,10 @@ class CohortSpec:
             days = self.month_store.get("block_days", 30) if isinstance(self.month_store, dict) else None
             if not whole(days, 7, 365):
                 raise ValueError('month_store is {} or {"block_days": 7-365}.')
+        if self.hour_store is not None:
+            named = self.hour_store.get("from") if isinstance(self.hour_store, dict) else None
+            if not isinstance(named, list) or not all(isinstance(n, str) and _IDENT.match(n) for n in named):
+                raise ValueError('hour_store must be {"from": [phenotype source prefixes]}.')
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "CohortSpec":
@@ -395,12 +404,18 @@ class CohortSpec:
             day_store=data.get("day_store"),
             month_store=data.get("month_store"),
             genetics=data.get("genetics"),
+            competing_death=bool(data.get("competing_death", False)),
+            hour_store=data.get("hour_store"),
         )
         spec.validate()
         if spec.day_store is not None:  # a spec as written: its day store must name minute-level sources it has
             from codas.aou import daystore
 
             daystore.validate(spec)
+        if spec.hour_store is not None:
+            from codas.aou import hourstore
+
+            hourstore.validate(spec)
         return spec
 
     @classmethod
@@ -426,6 +441,8 @@ def _base_columns(spec: CohortSpec) -> list[str]:
     cols = [spec.outcome.name]
     if is_survival(spec):
         cols.append(FOLLOWUP_COLUMN)
+        if spec.competing_death:
+            cols.append(COMPETING_EVENT_COLUMN)
     if spec.include_demographics:
         cols += ["age", "female"]
     for source in spec.wearables:
@@ -472,6 +489,8 @@ def quality_rules(spec: CohortSpec, *, negative_controls: bool = False) -> list[
                                           if spec.outcome.unit_concept_ids else "every unit kept (see the unit summary)"))
     if spec.ehr_lookback_days:
         rules.append(f"everyone has an EHR visit in the {spec.ehr_lookback_days} days before the index date")
+    if spec.competing_death and is_survival(spec):
+        rules.append("competing mortality: all-cause death prior to primary diagnosis is tracked from OMOP death table")
     return rules
 
 
@@ -564,6 +583,7 @@ def output_columns(spec: CohortSpec) -> list[str]:
 
 
 FOLLOWUP_COLUMN = "followup_days"
+COMPETING_EVENT_COLUMN = "competing_death"
 HOLDOUT_COLUMN = "_holdout"
 # The calendar year of the index date: the enrolment era the holdout checks each effect across. It is written to
 # the sealed table only, so no agent sees it.
@@ -822,18 +842,50 @@ def build_cohort_sql(spec: CohortSpec, cdr: str, *, phenotypes: bool = True, qc:
             ctes.append(_cases_cte(spec.outcome, t, params))
             ctes.append(_LAST_SEEN.format(visits=t("visit_occurrence")))
             start_fu = "DATE_ADD(f.first_wear_date, INTERVAL @outcome_from DAY)"
-            ctes.append(
-                "index_events AS (\n"
-                "  SELECT f.person_id, DATE_ADD(f.first_wear_date, INTERVAL @window_days DAY) AS index_date,\n"
-                "    IF(c.dx_date IS NULL, 0, 1) AS outcome_value,\n"
-                f"    DATE_DIFF(COALESCE(c.dx_date, l.last_visit_date), {start_fu}, DAY) AS {FOLLOWUP_COLUMN}\n"
-                "  FROM first_wear f\n"
-                "  JOIN last_seen l ON l.person_id = f.person_id\n"
-                "  LEFT JOIN cases c ON c.person_id = f.person_id\n"
-                f"  WHERE (c.dx_date IS NULL OR (c.dx_date >= {start_fu}{_enough('c', spec.outcome)}))\n"
-                f"    AND COALESCE(c.dx_date, l.last_visit_date) > {start_fu}\n"
-                ")"
-            )
+            if spec.competing_death:
+                ctes.append(
+                    "death_events AS (\n"
+                    f"  SELECT person_id, MIN(death_date) AS death_date FROM {t('death')}\n"
+                    "  WHERE death_date IS NOT NULL\n"
+                    "  GROUP BY person_id\n"
+                    ")"
+                )
+                ctes.append(
+                    "index_events AS (\n"
+                    "  SELECT f.person_id, DATE_ADD(f.first_wear_date, INTERVAL @window_days DAY) AS index_date,\n"
+                    "    IF(c.dx_date IS NOT NULL AND (d.death_date IS NULL OR c.dx_date <= d.death_date), 1, 0) AS outcome_value,\n"
+                    f"    IF(d.death_date IS NOT NULL AND (c.dx_date IS NULL OR d.death_date < c.dx_date), 1, 0) AS {COMPETING_EVENT_COLUMN},\n"
+                    "    DATE_DIFF(CASE\n"
+                    "      WHEN c.dx_date IS NOT NULL AND (d.death_date IS NULL OR c.dx_date <= d.death_date) THEN c.dx_date\n"
+                    "      WHEN d.death_date IS NOT NULL THEN d.death_date\n"
+                    "      ELSE l.last_visit_date\n"
+                    f"    END, {start_fu}, DAY) AS {FOLLOWUP_COLUMN}\n"
+                    "  FROM first_wear f\n"
+                    "  JOIN last_seen l ON l.person_id = f.person_id\n"
+                    "  LEFT JOIN cases c ON c.person_id = f.person_id\n"
+                    "  LEFT JOIN death_events d ON d.person_id = f.person_id\n"
+                    f"  WHERE (c.dx_date IS NULL OR (c.dx_date >= {start_fu}{_enough('c', spec.outcome)}))\n"
+                    f"    AND (d.death_date IS NULL OR d.death_date >= {start_fu})\n"
+                    "    AND (CASE\n"
+                    "      WHEN c.dx_date IS NOT NULL AND (d.death_date IS NULL OR c.dx_date <= d.death_date) THEN c.dx_date\n"
+                    "      WHEN d.death_date IS NOT NULL THEN d.death_date\n"
+                    "      ELSE l.last_visit_date\n"
+                    f"    END) > {start_fu}\n"
+                    ")"
+                )
+            else:
+                ctes.append(
+                    "index_events AS (\n"
+                    "  SELECT f.person_id, DATE_ADD(f.first_wear_date, INTERVAL @window_days DAY) AS index_date,\n"
+                    "    IF(c.dx_date IS NULL, 0, 1) AS outcome_value,\n"
+                    f"    DATE_DIFF(COALESCE(c.dx_date, l.last_visit_date), {start_fu}, DAY) AS {FOLLOWUP_COLUMN}\n"
+                    "  FROM first_wear f\n"
+                    "  JOIN last_seen l ON l.person_id = f.person_id\n"
+                    "  LEFT JOIN cases c ON c.person_id = f.person_id\n"
+                    f"  WHERE (c.dx_date IS NULL OR (c.dx_date >= {start_fu}{_enough('c', spec.outcome)}))\n"
+                    f"    AND COALESCE(c.dx_date, l.last_visit_date) > {start_fu}\n"
+                    ")"
+                )
     elif spec.outcome.kind == "measurement":
         ctes.append(
             "outcome_events AS (\n"
@@ -990,6 +1042,8 @@ def build_cohort_sql(spec: CohortSpec, cdr: str, *, phenotypes: bool = True, qc:
             select.insert(0, "ie.person_id")
         if is_survival(spec):
             select.append(f"ie.{FOLLOWUP_COLUMN}")
+            if spec.competing_death:
+                select.append(f"ie.{COMPETING_EVENT_COLUMN}")
         joins = [f"LEFT JOIN {t('concept')} uc ON uc.concept_id = ie.outcome_unit"] if unit else []
     if spec.include_demographics:
         select += [
@@ -1479,10 +1533,11 @@ def extract_cohort(
     shared = (spec.design == "incident" and bool(spec.phenotypes)
               and os.getenv("CODAS_PHENOTYPE_CACHE", "1") != "0")
     days = spec.day_store is not None and spec.design == "incident"
+    hours = spec.hour_store is not None and spec.design == "incident"
     months = spec.month_store is not None and spec.design == "incident"
     genes = spec.genetics is not None and spec.design == "incident" and spec.holdout_fraction > 0
     frame = _query(client, *build_cohort_sql(spec, cdr, phenotypes=not shared, qc=True,
-                                             person_id=days or months or genes))
+                                             person_id=days or hours or months or genes))
     if shared:  # the minute-level tables are read once per run, not once per outcome
         frame = frame.merge(_phenotype_table(client, spec, cdr, out), on="person_id", how="left",
                             validate="many_to_one")
@@ -1501,6 +1556,10 @@ def extract_cohort(
         from codas.aou import daystore
 
         daystore.split(daystore.store(client, spec, cdr, out), people, sealed_people, path)
+    if hours and people is not None:  # 48-bin hour-of-day x weekday/weekend profile store (once per CDR)
+        from codas.aou import hourstore
+
+        hourstore.split(hourstore.store(client, spec, cdr, out), people, sealed_people, path)
     if months and people is not None:  # each share's blocks over the whole wear, from the store built once per CDR
         from codas.aou import monthstore
 

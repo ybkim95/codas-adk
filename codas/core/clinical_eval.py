@@ -789,3 +789,288 @@ def equity_audit(frame: pd.DataFrame, feature: str, target: str,
         "max_discrimination_gap": round(max_gap, 4),
         "equity_disparity_flag": bool(any_flip or max_gap > 0.08),
     }
+
+
+def _km_censoring_left(times: np.ndarray, status: np.ndarray) -> np.ndarray:
+    """Left-continuous Kaplan-Meier censoring survival G(t-) evaluated at each sorted time.
+    Censoring event is ``status == 0``; primary (1) and competing (2) events leave the censoring risk set."""
+    n = len(times)
+    g_left = np.ones(n, dtype=float)
+    uniq_t, inv = np.unique(times, return_inverse=True)
+    # Count censored and total events at each unique time
+    n_at_risk = float(n)
+    surv = 1.0
+    g_at_uniq = np.ones(len(uniq_t), dtype=float)
+    for k in range(len(uniq_t)):
+        g_at_uniq[k] = surv
+        mask = inv == k
+        c_k = float(np.sum(status[mask] == 0))
+        d_k = float(np.sum(mask))
+        if n_at_risk > 0 and c_k > 0:
+            surv *= max(1.0 - c_k / n_at_risk, 1e-4)
+        n_at_risk -= d_k
+    g_left[:] = np.maximum(g_at_uniq[inv], 1e-4)
+    return g_left
+
+
+def _aalen_johansen_cif(times: np.ndarray, status: np.ndarray, horizons: list[float]) -> dict[str, float]:
+    """Non-parametric Aalen-Johansen Cumulative Incidence Function for event type 1 at given horizons."""
+    order = np.argsort(times, kind="mergesort")
+    ts, st = times[order], status[order]
+    uniq_t, inv = np.unique(ts, return_inverse=True)
+    n_at_risk = float(len(ts))
+    s_overall = 1.0
+    cif = 0.0
+    cif_times = np.empty(len(uniq_t), dtype=float)
+    cif_vals = np.empty(len(uniq_t), dtype=float)
+    for k, ut in enumerate(uniq_t):
+        mask = inv == k
+        d1 = float(np.sum(st[mask] == 1))
+        d_any = float(np.sum(st[mask] > 0))
+        d_tot = float(np.sum(mask))
+        if n_at_risk > 0:
+            if d1 > 0:
+                cif += s_overall * (d1 / n_at_risk)
+            if d_any > 0:
+                s_overall *= max(0.0, 1.0 - d_any / n_at_risk)
+        cif_times[k] = float(ut)
+        cif_vals[k] = float(min(1.0, max(0.0, cif)))
+        n_at_risk -= d_tot
+    out: dict[str, float] = {}
+    for h in horizons:
+        idx = int(np.searchsorted(cif_times, h, side="right")) - 1
+        out[f"t={h:g}"] = round(float(cif_vals[idx]) if idx >= 0 else 0.0, 5)
+    return out
+
+
+def _fine_gray_fit(times: np.ndarray, status: np.ndarray, design: np.ndarray,
+                   max_iter: int = 35, tol: float = 1e-6) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """O(N log N) Fine-Gray (1999) IPCW subdistribution Cox partial likelihood via damped Newton-Raphson.
+
+    Exploits the exact algebraic factorization of IPCW weights:
+        w_ij = 1                          for T_j >= t_i
+        w_ij = G(t_i-) / G(T_j-)          for T_j < t_i and status_j == 2
+    so S0, S1, S2 at every primary event time reduce to one reverse cumsum + one forward cumsum.
+    Returns (coef, se, p_values)."""
+    n, p = design.shape
+    order = np.argsort(times, kind="mergesort")
+    ts = times[order]
+    st = status[order]
+    x = design[order].astype(float)
+    g_left = _km_censoring_left(ts, st)
+
+    # Identify unique time blocks (Breslow tie handling)
+    uniq_t, first_idx, counts = np.unique(ts, return_index=True, return_counts=True)
+    # Map each unique time block to its start/end indices in sorted arrays
+    starts = first_idx
+    ends = first_idx + counts
+    n_blocks = len(uniq_t)
+
+    # Per-block primary event counts and sum of X for primary events
+    ev1 = (st == 1).astype(float)
+    ev2 = (st == 2).astype(float)
+    inv_g = 1.0 / g_left
+    g_block = g_left[starts]
+
+    d1_block = np.add.reduceat(ev1, starts)
+    active_blocks = np.where(d1_block > 0)[0]
+    if len(active_blocks) == 0:
+        return np.full(p, np.nan), np.full(p, np.nan), np.full(p, np.nan)
+    x_ev1_block = np.add.reduceat(x * ev1[:, None], starts, axis=0)
+
+    def _eval(beta: np.ndarray) -> tuple[float, np.ndarray, np.ndarray]:
+        eta = np.clip(x @ beta, -35.0, 35.0)
+        e = np.exp(eta)
+        # 1. At-risk component: T_j >= t_block -> sum over blocks >= k
+        e_blk = np.add.reduceat(e, starts)
+        xe_blk = np.add.reduceat(x * e[:, None], starts, axis=0)
+        xx = x[:, :, None] * x[:, None, :]
+        xxe_blk = np.add.reduceat(xx * e[:, None, None], starts, axis=0)
+
+        s0_at = np.cumsum(e_blk[::-1])[::-1]
+        s1_at = np.cumsum(xe_blk[::-1], axis=0)[::-1]
+        s2_at = np.cumsum(xxe_blk[::-1], axis=0)[::-1]
+
+        # 2. Prior competing component: T_j < t_block and status_j == 2 -> strictly before block k
+        w2 = ev2 * e * inv_g
+        w2_blk = np.add.reduceat(w2, starts)
+        xw2_blk = np.add.reduceat(x * w2[:, None], starts, axis=0)
+        xxw2_blk = np.add.reduceat(xx * w2[:, None, None], starts, axis=0)
+
+        c0_prev = np.concatenate(([0.0], np.cumsum(w2_blk)[:-1]))
+        c1_prev = np.vstack((np.zeros((1, p)), np.cumsum(xw2_blk, axis=0)[:-1]))
+        c2_prev = np.concatenate((np.zeros((1, p, p)), np.cumsum(xxw2_blk, axis=0)[:-1]), axis=0)
+
+        # Combine at active event blocks
+        ab = active_blocks
+        gb = g_block[ab]
+        s0 = np.maximum(s0_at[ab] + gb * c0_prev[ab], 1e-15)
+        s1 = s1_at[ab] + gb[:, None] * c1_prev[ab]
+        s2 = s2_at[ab] + gb[:, None, None] * c2_prev[ab]
+
+        d1 = d1_block[ab]
+        mean_x = s1 / s0[:, None]
+        ll = float(np.sum(x_ev1_block[ab] @ beta - d1 * np.log(s0)))
+        grad = np.sum(x_ev1_block[ab] - d1[:, None] * mean_x, axis=0)
+        cov_x = s2 / s0[:, None, None] - mean_x[:, :, None] * mean_x[:, None, :]
+        info = np.sum(d1[:, None, None] * cov_x, axis=0)
+        return ll, grad, info
+
+    beta = np.zeros(p, dtype=float)
+    ll, grad, info = _eval(beta)
+    for _ in range(max_iter):
+        reg = info + 1e-8 * np.eye(p)
+        try:
+            step = np.linalg.solve(reg, grad)
+        except np.linalg.LinAlgError:
+            break
+        step = np.clip(step, -2.0, 2.0)
+        alpha = 1.0
+        accepted = False
+        for _ls in range(10):
+            cand = beta + alpha * step
+            ll_c, grad_c, info_c = _eval(cand)
+            if np.isfinite(ll_c) and ll_c >= ll - 1e-9:
+                beta, ll, grad, info = cand, ll_c, grad_c, info_c
+                accepted = True
+                break
+            alpha *= 0.5
+        if not accepted or float(np.max(np.abs(alpha * step))) < tol:
+            break
+    try:
+        cov = np.linalg.inv(info + 1e-8 * np.eye(p))
+        se = np.sqrt(np.maximum(np.diag(cov), 1e-15))
+    except np.linalg.LinAlgError:
+        se = np.full(p, np.nan)
+    z = beta / se
+    pvals = 2.0 * stats.norm.sf(np.abs(z))
+    return beta, se, pvals
+
+
+def competing_risk_analysis(
+    frame: pd.DataFrame,
+    feature: str,
+    target: str,
+    time_col: str,
+    competing_col: str | None = None,
+    confounders: list[str] | tuple[str, ...] = (),
+    min_events: int = 10,
+) -> dict[str, Any]:
+    """Competing-risk survival analysis (Fine-Gray IPCW subdistribution HR + Aalen-Johansen CIF)
+    compared directly against cause-specific Cox HR.
+
+    Accepts either a separate binary ``competing_col`` (where ``target == 0`` and ``competing == 1``
+    is coded as competing event status=2) or a 3-level ``target`` column (0=censored, 1=primary, 2=competing).
+    Strictly small-cell safe: reports proportions and effect estimates, never raw counts <= 20."""
+    if not time_col or time_col not in frame.columns:
+        return {"error": "Competing-risk analysis requires a time-to-event outcome."}
+    x = _num(frame, feature)
+    y = _num(frame, target)
+    t = _num(frame, time_col)
+    if competing_col and competing_col in frame.columns:
+        comp = _num(frame, competing_col)
+        status = np.where(y == 1.0, 1, np.where((y == 0.0) & (comp == 1.0), 2, 0)).astype(float)
+        ok = np.isfinite(x) & np.isfinite(y) & np.isfinite(t) & (t > 0) & np.isfinite(np.where(np.isnan(comp), 0.0, comp))
+    else:
+        status = np.where(y == 2.0, 2, np.where(y == 1.0, 1, 0)).astype(float)
+        ok = np.isfinite(x) & np.isfinite(y) & np.isfinite(t) & (t > 0)
+    if int(ok.sum()) < 40:
+        return {"error": "Too few complete observations for competing-risk analysis."}
+
+    st = status[ok].astype(int)
+    n_primary = int(np.sum(st == 1))
+    n_competing = int(np.sum(st == 2))
+    if n_primary < min_events:
+        return {"error": f"Too few primary events for competing-risk analysis (need >= {min_events})."}
+
+    xv = x[ok]
+    sd = float(np.std(xv))
+    if sd <= 1e-12:
+        return {"error": "Zero variance exposure."}
+    xz = (xv - float(np.mean(xv))) / sd
+    tv = t[ok]
+
+    skip = {target, feature, time_col, competing_col or ""}
+    conf = [c for c in confounders if c in frame.columns and c not in skip]
+    cov_cols = []
+    for c in conf:
+        cv = _num(frame, c)[ok]
+        med = np.nanmedian(cv) if np.isfinite(cv).any() else 0.0
+        cv = np.where(np.isfinite(cv), cv, med)
+        csd = float(np.std(cv))
+        if csd > 1e-12:
+            cov_cols.append((cv - float(np.mean(cv))) / csd)
+    design = xz[:, None] if not cov_cols else np.column_stack([xz, *cov_cols])
+
+    # 1. Cause-specific Cox HR (primary event only; competing event censored)
+    cs_fit = cox_ph(tv, (st == 1).astype(float), design)
+    if not np.isfinite(cs_fit.coef[0]):
+        return {"error": "Cause-specific Cox model did not converge."}
+    cs_hr, cs_lo, cs_hi = cs_fit.hazard_ratio(0)
+    cs_beta = float(cs_fit.coef[0])
+    cs_p = float(cs_fit.p[0])
+
+    # 2. Competing event cause-specific Cox HR (does the exposure itself strongly predict death?)
+    comp_hr_info: dict[str, Any] = {"status": "no competing events"}
+    if n_competing >= min_events:
+        comp_fit = cox_ph(tv, (st == 2).astype(float), design)
+        if np.isfinite(comp_fit.coef[0]):
+            ch, clo, chi = comp_fit.hazard_ratio(0)
+            comp_hr_info = {"hr_per_sd": round(float(ch), 4),
+                            "ci95": [round(float(clo), 4), round(float(chi), 4)],
+                            "p": float(f"{comp_fit.p[0]:.3g}")}
+
+    # 3. Fine-Gray IPCW subdistribution HR (when competing events exist; else equals cause-specific)
+    if n_competing > 0:
+        fg_b, fg_se, fg_p = _fine_gray_fit(tv, st, design)
+        fg_beta, fg_s, fg_pv = float(fg_b[0]), float(fg_se[0]), float(fg_p[0])
+    else:
+        fg_beta, fg_s, fg_pv = cs_beta, float(cs_fit.se[0]), cs_p
+    fg_hr = float(math.exp(fg_beta)) if math.isfinite(fg_beta) else math.nan
+    fg_lo = float(math.exp(fg_beta - 1.96 * fg_s)) if math.isfinite(fg_beta) and math.isfinite(fg_s) else math.nan
+    fg_hi = float(math.exp(fg_beta + 1.96 * fg_s)) if math.isfinite(fg_beta) and math.isfinite(fg_s) else math.nan
+
+    # 4. Aalen-Johansen CIF in top vs bottom quartile (or median split when smaller)
+    max_t = float(np.quantile(tv, 0.90))
+    horizons = sorted({round(max_t * f, 1) for f in (0.33, 0.67, 1.0) if max_t * f > 0})
+    q25, q75 = float(np.quantile(xv, 0.25)), float(np.quantile(xv, 0.75))
+    lo_m, hi_m = (xv <= q25), (xv >= q75)
+    if int(lo_m.sum()) < 30 or int(hi_m.sum()) < 30:
+        med_x = float(np.median(xv))
+        lo_m, hi_m = (xv <= med_x), (xv > med_x)
+    cif_low = _aalen_johansen_cif(tv[lo_m], st[lo_m], horizons)
+    cif_high = _aalen_johansen_cif(tv[hi_m], st[hi_m], horizons)
+    last_k = f"t={horizons[-1]:g}" if horizons else ""
+    cif_diff_max = round(float(cif_high.get(last_k, 0.0) - cif_low.get(last_k, 0.0)), 5) if last_k else None
+
+    # 5. Competing-risk bias diagnostic (signed log-HR attenuation + direction flip)
+    same_dir = bool(np.sign(fg_beta) == np.sign(cs_beta)) if (abs(cs_beta) > 1e-6 and abs(fg_beta) > 1e-6) else True
+    attenuation = (round(float(1.0 - fg_beta / cs_beta), 4) if abs(cs_beta) > 0.02 else 0.0)
+    competing_ratio = round(float(n_competing / max(n_primary, 1)), 3)
+    bias_flag = bool(
+        n_competing > 0 and (
+            (not same_dir and cs_p < 0.05)
+            or (abs(attenuation) >= 0.25 and (fg_pv >= 0.05 or abs(attenuation) >= 0.40))
+        )
+    )
+    return {
+        "feature": feature,
+        "competing_column": competing_col or "status==2",
+        "competing_to_primary_ratio": competing_ratio,
+        "competing_rate": round(float(n_competing / len(st)), 4),
+        "cause_specific_cox": {
+            "hr_per_sd": round(float(cs_hr), 4),
+            "ci95": [round(float(cs_lo), 4), round(float(cs_hi), 4)],
+            "p": float(f"{cs_p:.3g}"),
+        },
+        "fine_gray_subdistribution": {
+            "shr_per_sd": round(float(fg_hr), 4) if math.isfinite(fg_hr) else None,
+            "ci95": [round(float(fg_lo), 4), round(float(fg_hi), 4)] if math.isfinite(fg_lo) else None,
+            "p": float(f"{fg_pv:.3g}") if math.isfinite(fg_pv) else None,
+        },
+        "competing_event_cox": comp_hr_info,
+        "aalen_johansen_cif": {"low_exposure": cif_low, "high_exposure": cif_high, "diff_at_max_horizon": cif_diff_max},
+        "shr_log_attenuation": attenuation,
+        "same_direction": same_dir,
+        "competing_risk_bias_flag": bias_flag,
+    }
