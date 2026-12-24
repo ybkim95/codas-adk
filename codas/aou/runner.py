@@ -269,7 +269,8 @@ STATE_KEYS = ("target_column", "confounder_columns", "excluded_columns", "contex
               "withdrawn_hypotheses", "gap_analysis", "methods_explored", "constraints", "candidate_debates",
               "lessons", "report_review", "grounding_issues", "verification_audit", "evidence_ledger",
               "consistency_flags", "preflight", "working_hypotheses", "agent_board", "open_conflicts",
-              "supervisor_log", "handoff_firewall_warnings", "fast_fail_null", "eda", "signal_map", "quality_rules", "extraction_qc",
+              "supervisor_log", "handoff_firewall_warnings", "fast_fail_null", "advisor_consultations",
+              "routing_hints", "eda", "signal_map", "quality_rules", "extraction_qc",
               "literature_evidence", "literature_status", "literature_store", "construct_of", "citations",
               "data_memo", "data_memo_audit", "hypothesis_attempts", "hypothesis_review", "hypothesis_quality",
               "defined_phenotypes", "synthesized_phenotypes", "feature_evolution", "scorecard")

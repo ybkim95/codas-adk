@@ -616,3 +616,85 @@ def test_pilot1_hardening_grch38_mr_align_confounder_guard_prereg_and_4figures(t
     faudit = json.loads(Path(fdict["figures_audit"]).read_text())
     assert any(e.get("spline_grid_points") == 5 for e in faudit["figures"])
 
+
+def test_frontier_harnessing_codeact_advisor_and_dynamic_specialist_router(tmp_path, monkeypatch):
+    """Verify the 3 frontier Claude-Code/Antigravity harnessing upgrades:
+    1) CodeAct analytical sandbox (`run_codeact_analysis`) runs custom Cox/interaction Python code safely
+       while deterministically blocking participant row/DataFrame dumps and enforcing AoU masking,
+    2) Frontier Advisor (`consult_advisor`) returns strategic guidance and enforces per-outcome budget cap,
+    3) Dynamic `SpecialistRouter` skips on clean rounds (0 calls) and dispatches `methodological_specialist`
+       on high-severity conflicts."""
+    import asyncio
+    from codas.agents import runners as runners_mod
+
+    # 1. CodeAct sandbox: valid custom interaction analysis passes; DataFrame/row dump blocked!
+    rng = np.random.default_rng(7)
+    n = 300
+    x = rng.normal(0, 1, n)
+    z = rng.integers(0, 2, n).astype(float)
+    y = (0.6 * x + 0.8 * x * z + rng.normal(0, 1, n) > 0).astype(int)
+    df = pd.DataFrame({"x": x, "z": z, "y": y, "t": rng.uniform(50, 500, n)})
+    csv = tmp_path / "codeact.csv"
+    df.to_csv(csv, index=False)
+    st = {
+        "csv_path": str(csv), "target_column": "y", "survival_time_column": "t",
+        "confounder_columns": ["z"], "a_priori_hypotheses": [{"feature": "x"}],
+        "rounds": [{"round": 0}],
+    }
+    good_code = (
+        "def analyze(df):\n"
+        "    X = np.column_stack([df['x'].to_numpy(), df['z'].to_numpy(), (df['x'] * df['z']).to_numpy()])\n"
+        "    fit = cox_ph(df['t'].to_numpy(), df['y'].to_numpy(), X)\n"
+        "    return {'main_hr': float(np.exp(fit.coef[0])), 'interaction_p': float(fit.p[2]), 'n_obs': int(len(df))}\n"
+    )
+    res_ok = tools.run_codeact_analysis("interaction_cox", "Test x*z interaction", good_code, _ctx(st))
+    assert "error" not in res_ok, res_ok
+    assert res_ok["metrics"]["n_obs"] == 300 and 0.0 <= res_ok["metrics"]["interaction_p"] <= 1.0
+
+    # Row-dump attempt MUST be blocked by _sanitize_aggregate_output!
+    bad_dump = "def analyze(df):\n    return {'rows': df.head(5)}\n"
+    res_bad = tools.run_codeact_analysis("row_dump", "try leaking rows", bad_dump, _ctx(st))
+    assert "error" in res_bad
+    bad_list = "def analyze(df):\n    return {'vals': df['x'].tolist()}\n"
+    res_bad2 = tools.run_codeact_analysis("list_dump", "try leaking list", bad_list, _ctx(st))
+    assert "error" in res_bad2
+
+    # 2. Frontier Advisor pattern (`consult_advisor`) with budget enforcement
+    calls = []
+    monkeypatch.setattr(tools, "_ADVISOR_OVERRIDE_FN", lambda p: (calls.append(p) or "1. Run stratified Cox by wear_study.\n2. Synthesize residualized slope."))
+    monkeypatch.setattr(tools, "_MAX_ADVISOR_CALLS", 2)
+    adv_state = {"evidence_board": "x: HR=1.24", "hypothesis_board": "x: UNDER_TEST", "collaboration_board": "C1 open"}
+    a1 = tools.consult_advisor("PH assumption violated on x; how should we resolve?", _ctx(adv_state))
+    assert a1["id"] == "ADV1" and a1["remaining_consultations"] == 1
+    a2 = tools.consult_advisor("Should we evolve a Gen-1 residualized construct?", _ctx(adv_state))
+    assert a2["id"] == "ADV2" and a2["remaining_consultations"] == 0
+    a3 = tools.consult_advisor("Third call should be capped by advisor budget.", _ctx(adv_state))
+    assert "error" in a3 and len(calls) == 2
+
+    # 3. Dynamic SpecialistRouter: skips when invoke_specialist=False, dispatches when True
+    dispatched = []
+
+    class DummySpec:
+        name = "dummy_spec"
+
+        async def run_async(self, ctx):
+            dispatched.append(ctx.session.state.get("routing_hints"))
+            if False:
+                yield None
+
+    router = runners_mod.SpecialistRouter(name="specialist_router", sub_agents=[])
+    object.__setattr__(router, "sub_agents", [DummySpec()])
+
+    async def _run(state_dict):
+        ctx = SimpleNamespace(
+            invocation_id="inv-1", branch="",
+            session=SimpleNamespace(state=state_dict),
+        )
+        return [ev async for ev in router._run_async_impl(ctx)]
+
+    evs_clean = asyncio.run(_run({"routing_hints": {"invoke_specialist": False, "reasons": []}}))
+    assert len(evs_clean) == 1 and dispatched == []
+    evs_hot = asyncio.run(_run({"routing_hints": {"invoke_specialist": True, "reasons": ["C1:x"]}}))
+    assert len(evs_hot) == 1 and len(dispatched) == 1
+
+

@@ -154,9 +154,9 @@ def test_agent_specialization_temperatures_tools_and_zero_fishing_judge():
     assert "exclude_features" not in defender_tools
     assert {"run_dose_response", "run_mixed_model", "update_working_hypothesis", "resolve_conflict"} <= defender_tools
 
-    # Discovery loop includes deterministic supervisor_monitor right before gapcheck_agent
+    # Discovery loop includes deterministic supervisor_monitor -> specialist_router -> gapcheck_agent
     loop_names = [a.name for a in agent_module.discovery_loop.sub_agents]
-    assert loop_names[-2:] == ["supervisor_monitor", "gapcheck_agent"]
+    assert loop_names[-3:] == ["supervisor_monitor", "specialist_router", "gapcheck_agent"]
 
 
 # --- 4. 3-Tier Epistemic Verifier: Citation-Topic Alignment & Non-Verifiable Boundaries ---------

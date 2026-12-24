@@ -411,3 +411,161 @@ def evolution_fitness(series: pd.Series, frame: pd.DataFrame, target: str, confo
         "reliability_icc": reliability_icc,
         "fitness": fitness,
     }
+
+
+# --- General Analytical CodeAct Sandbox (aggregate-only, zero participant-row leakage) ----------
+
+_MAX_ANALYSIS_SCALARS = 60
+_MAX_ANALYSIS_LIST = 20
+_MAX_ANALYSIS_STR = 240
+
+
+def validate_analysis_code(code: str) -> list[str]:
+    """Static AST security and structure validation for CodeAct ``def analyze(df):`` functions."""
+    text = normalize_code(code)
+    if not text:
+        return ["code is empty"]
+    if len(text) > MAX_CODE_CHARS:
+        return [f"code exceeds {MAX_CODE_CHARS} characters"]
+    try:
+        tree = ast.parse(text, mode="exec")
+    except SyntaxError as exc:
+        return [f"syntax error at line {exc.lineno}: {exc.msg}"]
+
+    problems: list[str] = []
+    nodes = list(ast.walk(tree))
+    if len(nodes) > MAX_AST_NODES:
+        problems.append(f"code has {len(nodes)} AST nodes (max {MAX_AST_NODES})")
+
+    has_analyze = False
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "analyze":
+            if len(node.args.args) != 1:
+                problems.append("analyze(df) must accept exactly one positional argument")
+            has_analyze = True
+    if not has_analyze:
+        problems.append("code must define a top-level function `def analyze(df):` returning a compact aggregate dict")
+
+    for node in nodes:
+        if isinstance(node, _DISALLOWED_NODES):
+            problems.append(f"disallowed syntax: {type(node).__name__}")
+        elif isinstance(node, ast.Name) and (node.id in _FORBIDDEN_NAMES or node.id.startswith("__")):
+            problems.append(f"disallowed identifier: {node.id}")
+        elif isinstance(node, ast.Attribute) and (node.attr.startswith("__") or node.attr in _FORBIDDEN_NAMES):
+            problems.append(f"disallowed attribute access: .{node.attr}")
+    return list(dict.fromkeys(problems))
+
+
+def _sanitize_aggregate_output(obj: Any, *, _depth: int = 0, _budget: list[int] | None = None) -> Any:
+    """Strictly enforce aggregate-only output: forbids DataFrames, Series, long arrays, or row dumps."""
+    if _budget is None:
+        _budget = [_MAX_ANALYSIS_SCALARS]
+    if _depth > 4:
+        raise SandboxError("analyze(df) output nesting exceeds max depth 4")
+    if isinstance(obj, (pd.DataFrame, pd.Series)):
+        raise SandboxError("analyze(df) must return compact scalar aggregates in a dict, never a DataFrame or Series")
+    if isinstance(obj, np.ndarray):
+        if obj.ndim != 1 or len(obj) > _MAX_ANALYSIS_LIST:
+            raise SandboxError(f"analyze(df) array output exceeds aggregate limit ({_MAX_ANALYSIS_LIST} elements)")
+        obj = obj.tolist()
+    if obj is None or isinstance(obj, bool):
+        return obj
+    if isinstance(obj, (int, np.integer)):
+        _budget[0] -= 1
+        if _budget[0] < 0:
+            raise SandboxError(f"analyze(df) returned too many scalar values (max {_MAX_ANALYSIS_SCALARS})")
+        return int(obj)
+    if isinstance(obj, (float, np.floating)):
+        _budget[0] -= 1
+        if _budget[0] < 0:
+            raise SandboxError(f"analyze(df) returned too many scalar values (max {_MAX_ANALYSIS_SCALARS})")
+        v = float(obj)
+        return round(v, 6) if math.isfinite(v) else None
+    if isinstance(obj, str):
+        _budget[0] -= 1
+        if _budget[0] < 0:
+            raise SandboxError(f"analyze(df) returned too many scalar values (max {_MAX_ANALYSIS_SCALARS})")
+        return obj[:_MAX_ANALYSIS_STR]
+    if isinstance(obj, (list, tuple)):
+        if len(obj) > _MAX_ANALYSIS_LIST:
+            raise SandboxError(f"analyze(df) list length {len(obj)} exceeds aggregate limit ({_MAX_ANALYSIS_LIST})")
+        return [_sanitize_aggregate_output(x, _depth=_depth + 1, _budget=_budget) for x in obj]
+    if isinstance(obj, dict):
+        if len(obj) > 30:
+            raise SandboxError("analyze(df) dict exceeds max 30 keys")
+        return {str(k)[:60]: _sanitize_aggregate_output(v, _depth=_depth + 1, _budget=_budget) for k, v in obj.items()}
+    raise SandboxError(f"analyze(df) returned disallowed type {type(obj).__name__}; return compact dict of aggregates")
+
+
+def _exec_analysis_in_namespace(code: str, df: pd.DataFrame) -> dict[str, Any]:
+    from codas.core.survival import cox_ph
+
+    env: dict[str, Any] = {
+        "__builtins__": dict(_SAFE_BUILTINS),
+        "np": np,
+        "pd": pd,
+        "math": math,
+        "scipy_stats": stats,
+        "cox_ph": cox_ph,
+        "safe_spearman": safe_spearman,
+    }
+    compiled = compile(normalize_code(code), "<codeact_analysis>", "exec")
+    exec(compiled, env, env)  # noqa: S102 - gated by validate_analysis_code + isolated subprocess + safe builtins
+    fn = env.get("analyze")
+    if not callable(fn):
+        raise SandboxError("analyze is not callable")
+    raw = fn(df.copy())
+    if not isinstance(raw, dict):
+        raise SandboxError(f"analyze(df) must return a dict of aggregate metrics, got {type(raw).__name__}")
+    return _sanitize_aggregate_output(raw)
+
+
+_ANALYSIS_SUBPROCESS_DRIVER = """
+import pickle, sys
+try:
+    import resource
+    resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
+except Exception:
+    pass
+from codas.core.feature_sandbox import _exec_analysis_in_namespace
+with open(sys.argv[1], "rb") as fh:
+    code, df = pickle.load(fh)
+try:
+    res = _exec_analysis_in_namespace(code, df)
+    payload = ("ok", res)
+except Exception as exc:
+    payload = ("err", f"{type(exc).__name__}: {str(exc)[:240]}")
+with open(sys.argv[2], "wb") as fh:
+    pickle.dump(payload, fh, protocol=pickle.HIGHEST_PROTOCOL)
+"""
+
+
+def execute_analysis_code(code: str, df: pd.DataFrame, *, timeout_s: float = DEFAULT_TIMEOUT_S,
+                          use_subprocess: bool = True) -> dict[str, Any]:
+    """CodeAct analytical sandbox: validate and run ``def analyze(df):`` inside an isolated subprocess,
+    returning strictly bounded aggregate scalar metrics (never participant rows)."""
+    problems = validate_analysis_code(code)
+    if problems:
+        raise SandboxError("; ".join(problems))
+    if not use_subprocess:
+        return _exec_analysis_in_namespace(code, df)
+    with tempfile.TemporaryDirectory(prefix="codas_codeact_") as tmpdir:
+        in_path = Path(tmpdir) / "in.pkl"
+        out_path = Path(tmpdir) / "out.pkl"
+        with in_path.open("wb") as fh:
+            pickle.dump((code, df), fh, protocol=pickle.HIGHEST_PROTOCOL)
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-c", _ANALYSIS_SUBPROCESS_DRIVER, str(in_path), str(out_path)],
+                capture_output=True, text=True, timeout=timeout_s, check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise SandboxError(f"CodeAct analysis exceeded {timeout_s:g}s timeout") from exc
+        if not out_path.exists():
+            err_tail = (proc.stderr or "").strip().splitlines()[-1:] or [f"exit code {proc.returncode}"]
+            raise SandboxError(f"CodeAct subprocess crashed: {err_tail[0][:200]}")
+        with out_path.open("rb") as fh:
+            status, payload = pickle.load(fh)
+    if status != "ok":
+        raise SandboxError(str(payload))
+    return payload

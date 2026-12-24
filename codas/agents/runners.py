@@ -231,6 +231,13 @@ class SupervisorMonitor(BaseAgent):
             "working_hypotheses": len(hyps),
             "fast_fail_null": fast_fail_null,
         }
+        # 4b. Dynamic Specialist Routing Hints (used by SpecialistRouter to dispatch frontier CodeAct specialist)
+        high_open = [c for c in open_c if c.get("severity") == "high"]
+        routing_hints = {
+            "invoke_specialist": bool(high_open),
+            "reasons": [f"{c['id']}:{c['feature']}" for c in high_open[:4]],
+            "round": round_no,
+        }
         delta = {
             "open_conflicts": conflicts,
             "collaboration_board": collab_board,
@@ -239,6 +246,7 @@ class SupervisorMonitor(BaseAgent):
             "handoff_firewall_warnings": fw_warnings,
             "supervisor_directive": directive_text,
             "fast_fail_null": fast_fail_null,
+            "routing_hints": routing_hints,
             "supervisor_log": list(state.get("supervisor_log") or []) + [log_entry],
         }
         yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
@@ -295,6 +303,40 @@ class ArtifactRunner(BaseAgent):
         yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
                     content=types.Content(role="model", parts=[types.Part(text=md)]),
                     actions=EventActions(state_delta={"artifacts": md}))
+
+
+class SpecialistRouter(BaseAgent):
+    """Dynamic Specialist Router inside ``discovery_loop``: dispatches the frontier CodeAct
+    ``methodological_specialist`` ONLY when ``SupervisorMonitor`` detects unresolved high-severity
+    conflicts or methodological anomalies (0 extra LLM calls on clean rounds)."""
+
+    conditional_children: bool = True
+
+    async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+        state = dict(ctx.session.state)
+        hints = state.get("routing_hints") or {}
+        if not hints.get("invoke_specialist") or not self.sub_agents:
+            yield Event(
+                author=self.name,
+                invocation_id=ctx.invocation_id,
+                branch=ctx.branch,
+                content=types.Content(role="model", parts=[types.Part(
+                    text="Specialist router: no high-severity anomalies requiring frontier specialist intervention."
+                )]),
+            )
+            return
+        reasons = ", ".join(hints.get("reasons") or [])
+        yield Event(
+            author=self.name,
+            invocation_id=ctx.invocation_id,
+            branch=ctx.branch,
+            content=types.Content(role="model", parts=[types.Part(
+                text=f"Specialist router: dispatching methodological_specialist for high-severity conflict(s): {reasons}."
+            )]),
+        )
+        for agent in self.sub_agents:
+            async for event in agent.run_async(ctx):
+                yield event
 
 
 class DeepResearchGate(BaseAgent):

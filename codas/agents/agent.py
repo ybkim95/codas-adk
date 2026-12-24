@@ -68,6 +68,7 @@ from codas.agents.callbacks import (
 from codas.agents.tools import (
     ANALYSIS_TOOLS,
     check_convergence,
+    consult_advisor,
     data_detail,
     declare_confounders,
     define_phenotype,
@@ -79,6 +80,7 @@ from codas.agents.tools import (
     propose_feature,
     register_hypotheses,
     resolve_conflict,
+    run_codeact_analysis,
     run_competing_risk_analysis,
     run_discovery,
     run_discovery_round,
@@ -116,6 +118,7 @@ from codas.agents.runners import (
     HypothesisGate,
     MethodRunner,
     SearchRunner,
+    SpecialistRouter,
     SupervisorMonitor,
 )
 from codas.core import methods, model_tiers
@@ -317,12 +320,15 @@ _ASYNC_PH_DIAGNOSTICS = _off_the_loop(run_ph_diagnostics)
 _ASYNC_MISSINGNESS_AUDIT = _off_the_loop(run_missingness_audit)
 _ASYNC_EQUITY_AUDIT = _off_the_loop(run_equity_audit)
 _ASYNC_COMPETING_RISK = _off_the_loop(run_competing_risk_analysis)
+_ASYNC_CODEACT_ANALYSIS = _off_the_loop(run_codeact_analysis)
+_ASYNC_CONSULT_ADVISOR = _off_the_loop(consult_advisor)
 _ASYNC_RUN_METHOD = _off_the_loop(run_method)
 _ASYNC_ANALYSIS_TOOLS = [
     _ASYNC_SURVIVAL_SCREEN, _ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE,
     _ASYNC_NONLINEAR, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED,
     _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_TRAJECTORY,
-    _ASYNC_PH_DIAGNOSTICS, _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_COMPETING_RISK,
+    _ASYNC_PH_DIAGNOSTICS, _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT,
+    _ASYNC_COMPETING_RISK, _ASYNC_CODEACT_ANALYSIS,
 ]
 
 
@@ -456,8 +462,9 @@ statistical_interpreter = _agent(
     temperature=0.45,  # constructive feature synthesis + disciplined statistical testing
     tools=[_ASYNC_PROPOSE_FEATURE, _ASYNC_DEFINE_PHENOTYPE, _ASYNC_SYNTHESIZE_PHENOTYPE,
            _ASYNC_SURVIVAL_SCREEN, _ASYNC_SUBGROUP, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED,
-           _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS, _ASYNC_COMPETING_RISK, _ASYNC_TRAJECTORY,
-           _ASYNC_RUN_METHOD, update_working_hypothesis, post_agent_message],
+           _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS, _ASYNC_COMPETING_RISK, _ASYNC_CODEACT_ANALYSIS,
+           _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, _ASYNC_CONSULT_ADVISOR,
+           update_working_hypothesis, post_agent_message],
     output_key="statistical_interpretation",
 )
 ml_interpreter = _agent(
@@ -468,7 +475,7 @@ ml_interpreter = _agent(
     thinking="MEDIUM",
     temperature=0.2,
     tools=[_ASYNC_MULTIVARIABLE, _ASYNC_NONLINEAR, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_EQUITY_AUDIT,
-           _ASYNC_RUN_METHOD, open_conflict, post_agent_message],
+           _ASYNC_CODEACT_ANALYSIS, _ASYNC_RUN_METHOD, _ASYNC_CONSULT_ADVISOR, open_conflict, post_agent_message],
     output_key="ml_interpretation",
 )
 dual_track = ParallelAgent(
@@ -485,8 +492,8 @@ critic_agent = _agent(
     temperature=0.2,
     tools=[declare_confounders, exclude_features, _ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE,
            _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS,
-           _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_COMPETING_RISK, _ASYNC_TRAJECTORY,
-           _ASYNC_RUN_METHOD, open_conflict, post_agent_message],
+           _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_COMPETING_RISK, _ASYNC_CODEACT_ANALYSIS,
+           _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, open_conflict, post_agent_message],
     output_key="critique",
 )
 defender_agent = _agent(
@@ -497,8 +504,8 @@ defender_agent = _agent(
     thinking="MEDIUM",
     temperature=0.35,
     tools=[_ASYNC_SURVIVAL_SCREEN, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED, _ASYNC_MULTIVARIABLE,
-           _ASYNC_NONLINEAR, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_RUN_METHOD,
-           update_working_hypothesis, resolve_conflict, post_agent_message],
+           _ASYNC_NONLINEAR, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_CODEACT_ANALYSIS,
+           _ASYNC_RUN_METHOD, _ASYNC_CONSULT_ADVISOR, update_working_hypothesis, resolve_conflict, post_agent_message],
     output_key="defense",
 )
 gap_finder = _agent(
@@ -516,16 +523,37 @@ supervisor_monitor = SupervisorMonitor(
     name="supervisor_monitor",
     description="Deterministic Orchestrator Monitor: compliance check, error-propagation firewall, and conflict steering.",
 )
+methodological_specialist = _agent(
+    "methodological_specialist",
+    "Frontier CodeAct specialist dynamically dispatched only for high-severity methodological conflicts or anomalies.",
+    "You were dynamically routed by SpecialistRouter because high-severity conflict(s) remain open on the "
+    "Collaboration Board ({supervisor_directive?}). Run targeted decisive diagnostics (including "
+    "run_codeact_analysis for custom interaction/mediation/piecewise models, run_competing_risk_analysis, "
+    "run_ph_diagnostics, or synthesize_phenotype to engineer an orthogonal construct), then call "
+    "resolve_conflict and/or update_working_hypothesis with exact evidence_ref. Be concise and decisive.",
+    tier="frontier",
+    thinking="MEDIUM",
+    temperature=0.15,
+    tools=[_ASYNC_CODEACT_ANALYSIS, _ASYNC_SYNTHESIZE_PHENOTYPE, _ASYNC_PH_DIAGNOSTICS,
+           _ASYNC_COMPETING_RISK, _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT,
+           _ASYNC_SENSITIVITY_BATTERY, resolve_conflict, update_working_hypothesis, post_agent_message],
+    output_key="specialist_resolution",
+)
+specialist_router = SpecialistRouter(
+    name="specialist_router",
+    description="Dynamic Specialist Router: dispatches methodological_specialist only when high-severity conflicts exist.",
+    sub_agents=[methodological_specialist],
+)
 gapcheck_agent = GapCheckRunner(
     name="gapcheck_agent",
     description="Deterministic GapChecker: compares rounds and escalates to end the loop once search saturates.",
 )
 discovery_loop = LoopAgent(
     name="discovery_loop",
-    description="Phases B&C: iterate deepening parallel search, adversarial validation, and supervisor monitoring.",
+    description="Phases B&C: iterate deepening parallel search, adversarial validation, supervisor monitoring, and specialist routing.",
     max_iterations=MAX_DISCOVERY_ROUNDS,
     sub_agents=[search_agent, method_runner, dual_track, critic_agent, defender_agent,
-                gap_finder, supervisor_monitor, gapcheck_agent],
+                gap_finder, supervisor_monitor, specialist_router, gapcheck_agent],
 )
 
 # --- Phase D/E/F: Parallel Debate + Deep Research + Strategy + Artifacts + Verified Report ------
@@ -698,6 +726,8 @@ __all__ = [
     "run_missingness_audit",
     "run_equity_audit",
     "run_competing_risk_analysis",
+    "run_codeact_analysis",
+    "consult_advisor",
     "update_working_hypothesis",
     "post_agent_message",
     "open_conflict",

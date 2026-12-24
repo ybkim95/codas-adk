@@ -1640,6 +1640,98 @@ def run_competing_risk_analysis(feature: str, tool_context: ToolContext,
                          {"feature": feature.strip(), "competing_column": competing_column.strip()}, body)
 
 
+def run_codeact_analysis(name: str, rationale: str, code: str, tool_context: ToolContext) -> dict[str, Any]:
+    """CodeAct analytical sandbox (Code Mode): execute custom vectorized Python ``def analyze(df):``
+    on the discovery cohort table inside an isolated subprocess to test custom statistical hypotheses
+    not covered by fixed tools (e.g. multiplicative interactions, mediation/Sobel decomposition,
+    piecewise landmark hazards, propensity weighting, quantile shifts, or custom contrast tests).
+
+    Pre-injected helpers: ``np``, ``pd``, ``math``, ``scipy_stats``, ``cox_ph``, ``safe_spearman``.
+    Privacy & safety invariant: must return a compact dict of aggregate scalars ONLY (no DataFrames,
+    Series, or row-level dumps; counts 1-20 are masked automatically in AoU mode)."""
+    def body(frame, design):
+        if registration_open(tool_context.state):
+            raise _Refused("run_codeact_analysis inspects outcome associations and is only allowed after registration closes.")
+        res = feature_sandbox.execute_analysis_code(code, frame)
+        return {
+            "name": str(name or "custom_analysis").strip()[:80],
+            "rationale": str(rationale or "").strip()[:300],
+            "sha256": feature_sandbox.code_sha256(code)[:12],
+            "metrics": res,
+        }
+    return _run_analysis(tool_context, "codeact_analysis",
+                         {"name": str(name or "").strip()[:80], "sha256": feature_sandbox.code_sha256(code)[:12]},
+                         body)
+
+
+_MAX_ADVISOR_CALLS = int(os.getenv("CODAS_MAX_ADVISOR_CALLS", "3"))
+_ADVISOR_OVERRIDE_FN: Any = None  # Injectable hook for deterministic offline unit tests
+
+
+def _call_frontier_advisor(prompt: str) -> str:
+    if callable(_ADVISOR_OVERRIDE_FN):
+        return str(_ADVISOR_OVERRIDE_FN(prompt))
+    from google import genai
+    from google.genai import types
+    from codas.core import model_tiers
+
+    project = os.getenv("GOOGLE_CLOUD_PROJECT") or None
+    location = os.getenv("GOOGLE_CLOUD_LOCATION") or "global"
+    client = genai.Client(vertexai=True, project=project, location=location)
+    resp = client.models.generate_content(
+        model=model_tiers.MODELS["frontier"],
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            temperature=0.15,
+            thinking_config=types.ThinkingConfig(thinking_level="MEDIUM"),
+        ),
+    )
+    return (getattr(resp, "text", None) or "").strip()
+
+
+def consult_advisor(question: str, tool_context: ToolContext, context_summary: str = "") -> dict[str, Any]:
+    """Anthropic/Claude-Code style Frontier Advisor consultation (read-only, zero tools, strictly budgeted).
+
+    Call this when facing a difficult scientific or methodological fork — such as a confounder paradox,
+    proportional-hazards violation, competing-risk divergence, stalled phenotype evolution, or unresolved
+    critic/defender contradiction — to obtain crisp strategic guidance from the frontier reasoning model
+    using ONLY masked aggregate evidence boards."""
+    state = tool_context.state
+    history = list(state.get("advisor_consultations") or [])
+    if len(history) >= _MAX_ADVISOR_CALLS:
+        return {"error": f"Advisor consultation budget ({_MAX_ADVISOR_CALLS}) exhausted for this outcome; act on prior advice."}
+    q = str(question or "").strip()
+    if len(q) < 10:
+        return {"error": "Provide a concrete scientific/methodological question (at least 10 characters)."}
+    caller = str(getattr(tool_context, "agent_name", "") or "worker")
+    prompt = (
+        "You are the Frontier Scientific Advisor (Nature Medicine / NEJM AI methodological referee level) "
+        "for an autonomous biomedical discovery team. Give concise, concrete, falsifiable next-step advice "
+        "(3-5 numbered bullets, <=220 words). NEVER fabricate statistics or citations; base guidance strictly "
+        "on the masked aggregate boards below.\n\n"
+        f"Caller: {caller}\n"
+        f"Question: {q}\n"
+        f"Worker Context: {str(context_summary or '')[:600]}\n\n"
+        f"Evidence Board:\n{str(state.get('evidence_board') or '(none)')[:2200]}\n\n"
+        f"Hypothesis Board:\n{str(state.get('hypothesis_board') or '(none)')[:1200]}\n\n"
+        f"Collaboration / Conflicts:\n{str(state.get('collaboration_board') or '(none)')[:1200]}\n"
+    )
+    try:
+        advice = _call_frontier_advisor(prompt)
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"Advisor temporarily unavailable ({type(exc).__name__}: {str(exc)[:140]}). Proceed with available evidence."}
+    if aou_mode():
+        advice = mask_small_counts_in_text(advice)
+    entry = {
+        "id": f"ADV{len(history) + 1}",
+        "caller": caller,
+        "question": q[:260],
+        "advice": advice[:1600],
+    }
+    state["advisor_consultations"] = history + [entry]
+    return _json_safe({**entry, "remaining_consultations": max(0, _MAX_ADVISOR_CALLS - len(history) - 1)})
+
+
 def update_working_hypothesis(
     feature: str,
     new_status: str,
@@ -1743,7 +1835,7 @@ def resolve_conflict(
 ANALYSIS_TOOLS = [run_survival_screen, run_subgroup_analysis, run_multivariable_model, run_nonlinear_model,
                   run_dose_response, run_mixed_model, run_incumbent_benchmark, run_sensitivity_battery,
                   run_trajectory_analysis, run_ph_diagnostics, run_missingness_audit, run_equity_audit,
-                  run_competing_risk_analysis]
+                  run_competing_risk_analysis, run_codeact_analysis]
 
 
 # --- method pools: the deterministic runner and the gap finder's requests ------------------------
