@@ -377,7 +377,10 @@ class EvolutionGate(BaseAgent):
         state = dict(ctx.session.state)
         round_no = len(state.get("rounds") or [])
         syn = list(state.get("synthesized_phenotypes") or [])
-        has_panels = bool(state.get("days_csv_path") or state.get("hours_csv_path"))
+        has_panels = bool(
+            state.get("days_path") or state.get("hours_path")
+            or state.get("days_csv_path") or state.get("hours_csv_path")
+        )
         gen_ge1 = sum(1 for s in syn if int(s.get("generation") or 0) >= 1)
         evo_runs = int(state.get("evolution_gate_runs") or 0)
         fast_fail = bool(state.get("fast_fail_null"))

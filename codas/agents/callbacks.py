@@ -160,7 +160,7 @@ def after_tool_logger(
 
     st = getattr(tool_context, "state", None)
     enriched: dict[str, Any] | None = None
-    if isinstance(st, dict):
+    if st is not None and hasattr(st, "get"):
         if is_err:
             err_kind = classify_tool_error(tool_name, str(tool_response.get("error") or ""))
             tel = dict(st.get("tool_error_telemetry") or {})
@@ -223,7 +223,7 @@ def before_model_logger(callback_context: Any, llm_request: Any) -> None:
                     sanitized_parts += 1
                     rules_hit.extend(rules)
     st = getattr(callback_context, "state", None)
-    if isinstance(st, dict):
+    if st is not None and hasattr(st, "get"):
         aud = dict(st.get("egress_guard_audits") or {"inspected": 0, "sanitized": 0, "rules": {}})
         aud["inspected"] = int(aud.get("inspected", 0)) + 1
         if sanitized_parts:
