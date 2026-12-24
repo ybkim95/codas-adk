@@ -72,17 +72,23 @@ from codas.agents.tools import (
     declare_confounders,
     define_phenotype,
     exclude_features,
+    open_conflict,
+    post_agent_message,
     preview_columns,
     profile_dataset,
     propose_feature,
     register_hypotheses,
+    resolve_conflict,
     run_discovery,
     run_discovery_round,
     run_dose_response,
+    run_equity_audit,
     run_incumbent_benchmark,
+    run_missingness_audit,
     run_mixed_model,
     run_multivariable_model,
     run_nonlinear_model,
+    run_ph_diagnostics,
     run_sensitivity_battery,
     run_subgroup_analysis,
     run_survival_screen,
@@ -97,6 +103,7 @@ from codas.agents.tools import (
     search_papers,
     set_target,
     synthesize_phenotype,
+    update_working_hypothesis,
     withdraw_hypothesis,
 )
 from codas.agents.runners import (
@@ -107,6 +114,7 @@ from codas.agents.runners import (
     HypothesisGate,
     MethodRunner,
     SearchRunner,
+    SupervisorMonitor,
 )
 from codas.core import methods, model_tiers
 from codas.core.settings import load_local_env
@@ -303,11 +311,15 @@ _ASYNC_MIXED = _off_the_loop(run_mixed_model)
 _ASYNC_INCUMBENT_BENCHMARK = _off_the_loop(run_incumbent_benchmark)
 _ASYNC_SENSITIVITY_BATTERY = _off_the_loop(run_sensitivity_battery)
 _ASYNC_TRAJECTORY = _off_the_loop(run_trajectory_analysis)
+_ASYNC_PH_DIAGNOSTICS = _off_the_loop(run_ph_diagnostics)
+_ASYNC_MISSINGNESS_AUDIT = _off_the_loop(run_missingness_audit)
+_ASYNC_EQUITY_AUDIT = _off_the_loop(run_equity_audit)
 _ASYNC_RUN_METHOD = _off_the_loop(run_method)
 _ASYNC_ANALYSIS_TOOLS = [
     _ASYNC_SURVIVAL_SCREEN, _ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE,
     _ASYNC_NONLINEAR, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED,
     _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_TRAJECTORY,
+    _ASYNC_PH_DIAGNOSTICS, _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT,
 ]
 
 
@@ -318,15 +330,24 @@ def _agent(
     *,
     tier: str = "fast",
     thinking: str | None = None,
+    temperature: float | None = None,
     tools: list | None = None,
     output_key: str | None = None,
     after_agent: Any = None,
     before_agent: Any = None,
     include_contents: str = "none",
 ) -> LlmAgent:
-    """Construct an LlmAgent with the shared logging/guardrail callbacks."""
+    """Construct an LlmAgent with role-calibrated tier, thinking, temperature, and guardrails."""
     if include_contents == "none":
         instruction = prompts.TASK_CONTEXT + instruction
+    cfg_kwargs: dict[str, Any] = {
+        "thinking_config": types.ThinkingConfig(
+            thinking_level=thinking or model_tiers.THINKING[tier],
+            include_thoughts=True,
+        ),
+    }
+    if temperature is not None:
+        cfg_kwargs["temperature"] = float(temperature)
     kwargs: dict[str, Any] = dict(
         name=name,
         model=MODELS[tier],
@@ -334,11 +355,7 @@ def _agent(
         instruction=instruction,
         before_model_callback=before_model_logger,
         include_contents=include_contents,
-        generate_content_config=types.GenerateContentConfig(
-            thinking_config=types.ThinkingConfig(
-                thinking_level=thinking or model_tiers.THINKING[tier],
-                include_thoughts=True,
-            )),
+        generate_content_config=types.GenerateContentConfig(**cfg_kwargs),
     )
     if tools:
         kwargs.update(
@@ -363,6 +380,7 @@ scout_agent = _agent(
     prompts.SCOUT,
     tier="lite",
     thinking="LOW",
+    temperature=0.1,
     tools=[_ASYNC_PROFILE, preview_columns, set_target],
     before_agent=remember_goal,
     include_contents="default",  # the first agent reads the user's task directly
@@ -373,6 +391,7 @@ data_analyst_agent = _agent(
     prompts.DATA_ANALYST,
     tier="reasoning",
     thinking="MEDIUM",
+    temperature=0.15,
     tools=[data_detail, record_data_memo],
 )
 hypotheses_agent = _agent(
@@ -380,7 +399,8 @@ hypotheses_agent = _agent(
     "Grounds prior expectations in the scientific literature to orient the search (biological anchoring).",
     prompts.HYPOTHESES,
     tier="frontier",
-    thinking="MEDIUM",  # frontier Carbon with MEDIUM thinking: deep reasoning without 8+ min HIGH stalls
+    thinking="MEDIUM",
+    temperature=0.6,  # creative hypothesis generation across orthogonal mechanisms
     tools=[_ASYNC_SEARCH_LITERATURE, _ASYNC_SEARCH_PAPERS, data_detail, declare_confounders, exclude_features,
            _ASYNC_PROPOSE_FEATURE, _ASYNC_DEFINE_PHENOTYPE, _ASYNC_SYNTHESIZE_PHENOTYPE, _ASYNC_REGISTER_HYPOTHESES],
     output_key="hypotheses",
@@ -391,6 +411,7 @@ hypothesis_reviewer = _agent(
     prompts.HYPOTHESIS_REVIEWER,
     tier="frontier",
     thinking="MEDIUM",
+    temperature=0.1,  # calibrated, reproducible scoring
     tools=[record_hypothesis_review],
 )
 hypothesis_reviser = _agent(
@@ -399,6 +420,7 @@ hypothesis_reviser = _agent(
     prompts.HYPOTHESIS_REVISER,
     tier="reasoning",
     thinking="MEDIUM",
+    temperature=0.2,
     tools=[withdraw_hypothesis, declare_confounders, _ASYNC_REGISTER_HYPOTHESES],
 )
 hypothesis_gate = HypothesisGate(
@@ -424,22 +446,26 @@ method_runner = MethodRunner(
 )
 statistical_interpreter = _agent(
     "statistical_interpreter",
-    "Interprets association evidence and proposes or evolves physiological feature constructs to evaluate.",
+    "Interprets association evidence, evolves physiological constructs, and updates working hypothesis beliefs.",
     prompts.STATISTICAL_INTERPRETER,
     tier="reasoning",
     thinking="MEDIUM",
+    temperature=0.45,  # constructive feature synthesis + disciplined statistical testing
     tools=[_ASYNC_PROPOSE_FEATURE, _ASYNC_DEFINE_PHENOTYPE, _ASYNC_SYNTHESIZE_PHENOTYPE,
            _ASYNC_SURVIVAL_SCREEN, _ASYNC_SUBGROUP, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED,
-           _ASYNC_SENSITIVITY_BATTERY, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD],
+           _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD,
+           update_working_hypothesis, post_agent_message],
     output_key="statistical_interpretation",
 )
 ml_interpreter = _agent(
     "ml_interpreter",
-    "Interprets held-out predictive evidence and benchmarks clinical utility (DCA, calibration, NRI) beyond incumbents.",
+    "Benchmarks out-of-fold prediction, calibration, DCA clinical utility, and demographic equity beyond incumbents.",
     prompts.ML_INTERPRETER,
     tier="fast",
     thinking="MEDIUM",
-    tools=[_ASYNC_MULTIVARIABLE, _ASYNC_NONLINEAR, _ASYNC_INCUMBENT_BENCHMARK],
+    temperature=0.2,
+    tools=[_ASYNC_MULTIVARIABLE, _ASYNC_NONLINEAR, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_EQUITY_AUDIT,
+           _ASYNC_RUN_METHOD, open_conflict, post_agent_message],
     output_key="ml_interpretation",
 )
 dual_track = ParallelAgent(
@@ -449,21 +475,27 @@ dual_track = ParallelAgent(
 )
 critic_agent = _agent(
     "critic_agent",
-    "Adversarially attacks candidates for leakage, confounding, construct overlap, reverse causation, and overclaiming.",
+    "Adversarial falsification specialist: attacks leakage, confounding, PH violations, missingness, equity & wear bias.",
     prompts.CRITIC,
     tier="frontier",
     thinking="MEDIUM",
-    tools=[declare_confounders, exclude_features, _ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE, _ASYNC_DOSE_RESPONSE,
-           _ASYNC_MIXED, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD],
+    temperature=0.2,
+    tools=[declare_confounders, exclude_features, _ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE,
+           _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS,
+           _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD,
+           open_conflict, post_agent_message],
     output_key="critique",
 )
 defender_agent = _agent(
     "defender_agent",
-    "Defends candidates only when deterministic evidence supports retention; concedes otherwise.",
+    "Evidence-backed defender & hypothesis rescuer: tests non-linearity/within-person signals and updates beliefs.",
     prompts.DEFENDER,
     tier="reasoning",
     thinking="MEDIUM",
-    tools=[*_ASYNC_ANALYSIS_TOOLS, _ASYNC_RUN_METHOD],
+    temperature=0.35,
+    tools=[_ASYNC_SURVIVAL_SCREEN, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED, _ASYNC_MULTIVARIABLE,
+           _ASYNC_NONLINEAR, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_RUN_METHOD,
+           update_working_hypothesis, resolve_conflict, post_agent_message],
     output_key="defense",
 )
 gap_finder = _agent(
@@ -473,8 +505,13 @@ gap_finder = _agent(
                                     for m in pool),
     tier="reasoning",
     thinking="MEDIUM",
+    temperature=0.2,
     tools=[record_gap_analysis],
     output_key="gap_analysis_text",
+)
+supervisor_monitor = SupervisorMonitor(
+    name="supervisor_monitor",
+    description="Deterministic Orchestrator Monitor: compliance check, error-propagation firewall, and conflict steering.",
 )
 gapcheck_agent = GapCheckRunner(
     name="gapcheck_agent",
@@ -482,39 +519,46 @@ gapcheck_agent = GapCheckRunner(
 )
 discovery_loop = LoopAgent(
     name="discovery_loop",
-    description="Phases B&C: iterate deepening parallel search and adversarial validation until the "
-    "GapChecker signals convergence.",
+    description="Phases B&C: iterate deepening parallel search, adversarial validation, and supervisor monitoring.",
     max_iterations=MAX_DISCOVERY_ROUNDS,
-    sub_agents=[search_agent, method_runner, dual_track, critic_agent, defender_agent, gap_finder, gapcheck_agent],
+    sub_agents=[search_agent, method_runner, dual_track, critic_agent, defender_agent,
+                gap_finder, supervisor_monitor, gapcheck_agent],
 )
 
 # --- Phase D/E/F: Parallel Debate + Deep Research + Strategy + Artifacts + Verified Report ------
 
 candidate_critic = _agent(
     "candidate_critic",
-    "Attacks one final candidate at a time, checking its suspicions with the analysis tools.",
+    "Falsification specialist attacking one final candidate on confounding, PH, missingness, equity & incumbents.",
     prompts.CANDIDATE_CRITIC,
     tier="frontier",
     thinking="MEDIUM",
-    tools=[*_ASYNC_ANALYSIS_TOOLS, _ASYNC_RUN_METHOD],
+    temperature=0.2,
+    tools=[_ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY,
+           _ASYNC_PH_DIAGNOSTICS, _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_TRAJECTORY,
+           _ASYNC_RUN_METHOD, open_conflict],
     output_key="candidate_critique",
 )
 candidate_defender = _agent(
     "candidate_defender",
-    "Answers the critique of one candidate from deterministic evidence for the neutral judge.",
+    "Rescue & defense specialist answering critique with nonlinear, within-person, and adjusted evidence.",
     prompts.CANDIDATE_DEFENDER,
     tier="reasoning",
     thinking="MEDIUM",
-    tools=[*_ASYNC_ANALYSIS_TOOLS, _ASYNC_RUN_METHOD],
+    temperature=0.35,
+    tools=[_ASYNC_SURVIVAL_SCREEN, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED, _ASYNC_MULTIVARIABLE,
+           _ASYNC_NONLINEAR, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_RUN_METHOD,
+           update_working_hypothesis, post_agent_message],
     output_key="candidate_defense",
 )
 candidate_judge = _agent(
     "candidate_judge",
-    "Neutral adjudicator weighing Critic vs Defender evidence on one candidate to record keep / caveat / concede.",
+    "Neutral adjudicator (zero fishing tools) weighing Critic vs Defender evidence to record verdicts & resolve conflicts.",
     prompts.CANDIDATE_JUDGE,
     tier="frontier",
     thinking="MEDIUM",
-    tools=[record_debate],
+    temperature=0.1,
+    tools=[record_debate, resolve_conflict],
     output_key="candidate_judgment",
 )
 candidate_debate = CandidateDebate(
@@ -528,6 +572,7 @@ mechanism_agent = _agent(
     prompts.MECHANISM,
     tier="reasoning",
     thinking="MEDIUM",
+    temperature=0.25,
     tools=[_ASYNC_SEARCH_LITERATURE, _ASYNC_SEARCH_PAPERS],
     output_key="mechanisms",
 )
@@ -537,6 +582,7 @@ novelty_agent = _agent(
     prompts.NOVELTY,
     tier="reasoning",
     thinking="MEDIUM",
+    temperature=0.25,
     tools=[_ASYNC_SEARCH_LITERATURE, _ASYNC_SEARCH_PAPERS],
     output_key="novelty",
 )
@@ -551,6 +597,7 @@ strategy_agent = _agent(
     prompts.STRATEGY,
     tier="reasoning",
     thinking="MEDIUM",
+    temperature=0.2,
     output_key="strategy",
 )
 artifact_agent = ArtifactRunner(
@@ -563,6 +610,7 @@ report_agent = _agent(
     prompts.REPORT,
     tier="reasoning",
     thinking="MEDIUM",
+    temperature=0.2,
     output_key="report",
     after_agent=report_grounding_audit,
 )
@@ -572,6 +620,7 @@ report_reviewer = _agent(
     prompts.REPORT_REVIEWER,
     tier="frontier",
     thinking="MEDIUM",
+    temperature=0.1,
     output_key="report_review",
 )
 report_reviser_llm = _agent(
@@ -580,7 +629,9 @@ report_reviser_llm = _agent(
     prompts.REPORT_REVISER,
     tier="reasoning",
     thinking="MEDIUM",
-    tools=[_ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_SUBGROUP, _ASYNC_DOSE_RESPONSE],
+    temperature=0.15,
+    tools=[_ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS,
+           _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_SUBGROUP, _ASYNC_DOSE_RESPONSE],
     output_key="report",
 )
 report_reviser = GroundingGuardedReviser(
@@ -594,6 +645,7 @@ lessons_agent = _agent(
     prompts.LESSONS,
     tier="lite",
     thinking="LOW",
+    temperature=0.1,
     tools=[record_lessons],
 )
 reporting = SequentialAgent(
@@ -634,6 +686,13 @@ __all__ = [
     "run_incumbent_benchmark",
     "run_sensitivity_battery",
     "run_trajectory_analysis",
+    "run_ph_diagnostics",
+    "run_missingness_audit",
+    "run_equity_audit",
+    "update_working_hypothesis",
+    "post_agent_message",
+    "open_conflict",
+    "resolve_conflict",
     "register_hypotheses",
     "withdraw_hypothesis",
     "run_discovery_round",

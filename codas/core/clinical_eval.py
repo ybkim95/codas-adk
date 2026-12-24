@@ -124,8 +124,29 @@ def reclassification(y_true: np.ndarray, prob_base: np.ndarray, prob_full: np.nd
     }
 
 
-def _calibration(y_true: np.ndarray, prob: np.ndarray) -> dict[str, float | None]:
-    """Brier score, calibration-in-the-large (intercept) and calibration slope (logistic recalibration)."""
+def _calibration_bins(y_true: np.ndarray, prob: np.ndarray, n_bins: int = 10) -> list[dict[str, float]]:
+    """Aggregate quantile calibration curve points (predicted mean vs observed event rate, small-cell safe)."""
+    ok = np.isfinite(y_true) & np.isfinite(prob)
+    y = (y_true[ok] > 0.5).astype(float)
+    p = np.clip(prob[ok], 1e-6, 1.0 - 1e-6)
+    if len(y) < 100:
+        return []
+    k = min(n_bins, max(4, len(y) // 40))
+    order = np.argsort(p)
+    splits = np.array_split(order, k)
+    pts: list[dict[str, float]] = []
+    for idx in splits:
+        if len(idx) < 25:
+            continue
+        pts.append({
+            "predicted": round(float(np.mean(p[idx])), 5),
+            "observed": round(float(np.mean(y[idx])), 5),
+        })
+    return pts
+
+
+def _calibration(y_true: np.ndarray, prob: np.ndarray) -> dict[str, Any]:
+    """Brier score, calibration-in-the-large (intercept), calibration slope, and binned calibration curve."""
     from sklearn.linear_model import LogisticRegression
     import sklearn
 
@@ -133,7 +154,7 @@ def _calibration(y_true: np.ndarray, prob: np.ndarray) -> dict[str, float | None
     y = (y_true[ok] > 0.5).astype(float)
     p = np.clip(prob[ok], 1e-6, 1.0 - 1e-6)
     if len(y) < 20 or len(np.unique(y)) < 2:
-        return {"brier": None, "intercept": None, "slope": None}
+        return {"brier": None, "intercept": None, "slope": None, "bins": []}
     brier = float(np.mean((y - p) ** 2))
     logit = np.log(p / (1.0 - p))
     ver = tuple(int("".join(c for c in part if c.isdigit()) or 0) for part in sklearn.__version__.split(".")[:2])
@@ -148,6 +169,7 @@ def _calibration(y_true: np.ndarray, prob: np.ndarray) -> dict[str, float | None
         "brier": round(brier, 5),
         "intercept": round(intercept, 4) if math.isfinite(intercept) else None,
         "slope": round(slope, 4) if math.isfinite(slope) else None,
+        "bins": _calibration_bins(y, p),
     }
 
 
@@ -529,3 +551,241 @@ def discovery_trajectory(frame: pd.DataFrame, months: pd.DataFrame, feature: str
 
     return {"feature": feature, "block_column": col, "block_days": block_days,
             "matched_trajectory": matched, "time_varying_cox": tv_out}
+
+
+def ph_diagnostics(frame: pd.DataFrame, feature: str, target: str, time_col: str,
+                   confounders: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
+    """Proportional Hazards (PH) assumption diagnostics: Schoenfeld residual correlation with event time
+    (linear & log-time) plus piecewise early vs late follow-up Cox HR split at median event time."""
+    if not time_col or time_col not in frame.columns:
+        return {"error": "Proportional hazards diagnostics require a time-to-event outcome."}
+    x = _num(frame, feature)
+    y = _num(frame, target)
+    t = _num(frame, time_col)
+    conf = [c for c in confounders if c in frame.columns and c not in (target, feature, time_col)]
+    ok = np.isfinite(x) & np.isfinite(y) & np.isfinite(t) & (t > 0)
+    if int(ok.sum()) < 40 or int(y[ok].sum()) < 15:
+        return {"error": "Too few events for proportional hazards diagnostics."}
+
+    xv = x[ok]
+    sd = float(np.std(xv))
+    if sd <= 1e-12:
+        return {"error": "Zero variance exposure."}
+    xz = (xv - float(np.mean(xv))) / sd
+    tv, yv = t[ok], y[ok]
+
+    cov_cols = []
+    for c in conf:
+        cv = _num(frame, c)[ok]
+        med = np.nanmedian(cv) if np.isfinite(cv).any() else 0.0
+        cv = np.where(np.isfinite(cv), cv, med)
+        csd = float(np.std(cv))
+        if csd > 1e-12:
+            cov_cols.append((cv - float(np.mean(cv))) / csd)
+    design = xz[:, None] if not cov_cols else np.column_stack([xz, *cov_cols])
+    fit = cox_ph(tv, yv, design)
+    if not np.isfinite(fit.coef[0]):
+        return {"error": "Cox model did not converge for PH diagnostics."}
+
+    # Exact Schoenfeld residuals for the exposure (column 0) at each event time
+    order = np.argsort(tv)
+    ts, ys, xs, lp = tv[order], yv[order], xz[order], design[order] @ fit.coef
+    w = np.exp(np.clip(lp - np.max(lp), -50.0, 50.0))
+    # Risk-set weighted mean of x at each index (reverse cumsum)
+    sum_w = np.cumsum(w[::-1])[::-1]
+    sum_wx = np.cumsum((w * xs)[::-1])[::-1]
+    exp_x = sum_wx / np.maximum(sum_w, 1e-15)
+    ev_mask = ys > 0.5
+    schoenfeld = xs[ev_mask] - exp_x[ev_mask]
+    ev_times = ts[ev_mask]
+    r_lin, p_lin, n_ev = safe_spearman(ev_times, schoenfeld)
+    r_log, p_log, _ = safe_spearman(np.log(np.maximum(ev_times, 1e-6)), schoenfeld)
+
+    # Piecewise early vs late follow-up split at median event time
+    med_t = float(np.median(ev_times))
+    early_y = np.where((yv > 0.5) & (tv <= med_t), 1.0, 0.0)
+    early_t = np.minimum(tv, med_t)
+    late_mask = tv > med_t
+    early_hr = late_hr = None
+    try:
+        if int(early_y.sum()) >= 10:
+            fe = cox_ph(early_t, early_y, design)
+            if np.isfinite(fe.coef[0]):
+                h, lo, hi = fe.hazard_ratio(0)
+                early_hr = {"hr_per_sd": round(float(h), 4), "ci95": [round(float(lo), 4), round(float(hi), 4)],
+                            "p": float(f"{fe.p[0]:.3g}")}
+        if int(late_mask.sum()) >= 40 and int(yv[late_mask].sum()) >= 10:
+            fl = cox_ph(tv[late_mask] - med_t, yv[late_mask], design[late_mask])
+            if np.isfinite(fl.coef[0]):
+                h, lo, hi = fl.hazard_ratio(0)
+                late_hr = {"hr_per_sd": round(float(h), 4), "ci95": [round(float(lo), 4), round(float(hi), 4)],
+                           "p": float(f"{fl.p[0]:.3g}")}
+    except Exception:  # noqa: BLE001
+        pass
+
+    p_min = min(v for v in (p_lin, p_log) if math.isfinite(v)) if any(math.isfinite(v) for v in (p_lin, p_log)) else math.nan
+    violated = bool(math.isfinite(p_min) and p_min < 0.01)
+    return {
+        "feature": feature,
+        "events": int(n_ev),
+        "schoenfeld_rho_time": round(float(r_lin), 4) if math.isfinite(r_lin) else None,
+        "schoenfeld_p_time": float(f"{p_lin:.3g}") if math.isfinite(p_lin) else None,
+        "schoenfeld_p_log_time": float(f"{p_log:.3g}") if math.isfinite(p_log) else None,
+        "ph_assumption_violated": violated,
+        "split_day": round(med_t, 1),
+        "early_followup": early_hr,
+        "late_followup": late_hr,
+    }
+
+
+def missingness_audit(frame: pd.DataFrame, feature: str, target: str,
+                      confounders: list[str] | tuple[str, ...] = (),
+                      *, time: str | None = None) -> dict[str, Any]:
+    """Informative-missingness / MNAR sensitivity audit for covariates with >=5% missingness.
+    Tests whether covariate missingness predicts the outcome AND compares complete-case vs missing-indicator
+    adjusted effects for ``feature`` (strictly small-cell safe)."""
+    x = _num(frame, feature)
+    y = _num(frame, target)
+    t = _num(frame, time) if (time and time in frame.columns) else None
+    conf = [c for c in confounders if c in frame.columns and c not in (target, feature, time)]
+    ok_base = np.isfinite(x) & np.isfinite(y) & (np.isfinite(t) & (t > 0) if t is not None else True)
+    if int(ok_base.sum()) < 50:
+        return {"error": "Too few observations for missingness audit."}
+
+    # Covariates with meaningful missingness (>= 5% and <= 90%)
+    informative: list[dict[str, Any]] = []
+    miss_cols: list[str] = []
+    work = frame.copy()
+    for c in conf:
+        cv = _num(frame, c)
+        miss = (~np.isfinite(cv)).astype(float)
+        frac = float(np.mean(miss[ok_base]))
+        if 0.05 <= frac <= 0.90:
+            ind_name = f"__miss_{c}"
+            work[ind_name] = miss
+            miss_cols.append(ind_name)
+            r_y = _single_effect(work, miss, y, t, [k for k in conf if k != c and float(np.mean(~np.isfinite(_num(frame, k))[ok_base])) < 0.05])
+            informative.append({
+                "covariate": c,
+                "missing_fraction": round(frac, 3),
+                "missingness_predicts_outcome": bool("p" in r_y and isinstance(r_y["p"], (int, float)) and r_y["p"] < 0.05),
+                "outcome_association_p": r_y.get("p"),
+            })
+
+    # Complete-case vs median-imputed + missing-indicator comparison
+    cc_mask = ok_base.copy()
+    for c in conf:
+        cc_mask &= np.isfinite(_num(frame, c))
+    cc_est = (_single_effect(frame.loc[cc_mask].reset_index(drop=True), x[cc_mask], y[cc_mask],
+                             t[cc_mask] if t is not None else None, conf)
+              if int(cc_mask.sum()) >= 50 else {"status": "too few complete cases"})
+    ind_est = _single_effect(work, x, y, t, [*conf, *miss_cols])
+
+    shift_frac = None
+    same_dir = True
+    if "effect" in cc_est and "effect" in ind_est:
+        b = float(cc_est.get("log_effect", cc_est["effect"]))
+        a = float(ind_est.get("log_effect", ind_est["effect"]))
+        same_dir = bool(np.sign(b) == np.sign(a))
+        if abs(b) > 1e-6:
+            shift_frac = round(abs(a - b) / abs(b), 3)
+
+    return {
+        "feature": feature,
+        "complete_case_fraction": round(float(np.mean(cc_mask[ok_base])), 3),
+        "covariates_with_missingness": informative,
+        "complete_case_estimate": {k: cc_est[k] for k in ("measure", "effect", "ci95", "p") if k in cc_est},
+        "missing_indicator_estimate": {k: ind_est[k] for k in ("measure", "effect", "ci95", "p") if k in ind_est},
+        "relative_effect_shift": shift_frac,
+        "same_direction": same_dir,
+        "missingness_bias_flag": bool((not same_dir) or (shift_frac is not None and shift_frac > 0.30)),
+    }
+
+
+def equity_audit(frame: pd.DataFrame, feature: str, target: str,
+                 confounders: list[str] | tuple[str, ...] = (),
+                 strata_cols: list[str] | tuple[str, ...] = (),
+                 *, time: str | None = None, folds: int = 4, seed: int = 17) -> dict[str, Any]:
+    """TRIPOD+AI demographic equity & subgroup calibration/discrimination audit (small-cell safe: omits raw N)."""
+    x = _num(frame, feature)
+    y = _num(frame, target)
+    t = _num(frame, time) if (time and time in frame.columns) else None
+    conf = [c for c in confounders if c in frame.columns and c not in (target, feature, time)]
+    ok = np.isfinite(x) & np.isfinite(y) & (np.isfinite(t) & (t > 0) if t is not None else True)
+    if int(ok.sum()) < 80:
+        return {"error": "Too few observations for equity audit."}
+
+    yy = y[ok]
+    tt = t[ok] if t is not None else None
+    kind = "cox" if tt is not None else ("logistic" if analyses._is_binary(yy) else "ols")
+    metric_name = {"cox": "c_index", "logistic": "auc", "ols": "r2"}[kind]
+    mat = np.column_stack([_num(frame, c)[ok] for c in [*conf, feature]])
+    pred, prob = _oof_linear(kind, mat, yy, tt, folds, seed)
+
+    sub_frame = frame.loc[ok].reset_index(drop=True)
+    y_eval, p_eval = yy, prob
+    eval_mask = np.ones(len(yy), dtype=bool)
+    if kind == "cox" and prob is not None and tt is not None:
+        ipcw = ipcw_horizon(tt, yy)
+        if ipcw is not None:
+            eval_mask, y_tau, _w, _tau = ipcw
+            y_eval = np.full(len(yy), np.nan)
+            y_eval[eval_mask] = y_tau
+
+    audits: list[dict[str, Any]] = []
+    max_gap = 0.0
+    any_flip = False
+    for col in list(strata_cols)[:5]:
+        if col not in sub_frame.columns or col in (target, feature, time):
+            continue
+        v = _num(sub_frame, col)
+        fin = v[np.isfinite(v)]
+        if len(fin) < 80:
+            continue
+        uniq = set(np.unique(fin).tolist())
+        if uniq <= {0.0, 1.0}:
+            groups = [(f"{col}=0", v == 0.0), (f"{col}=1", v == 1.0)]
+        else:
+            med = float(np.median(fin))
+            groups = [(f"{col}<=median", v <= med), (f"{col}>median", v > med)]
+        rows = []
+        sub_conf = [c for c in conf if c != col]
+        for label_g, m in groups:
+            if int(m.sum()) < 50:
+                continue
+            eff = _single_effect(sub_frame.loc[m].reset_index(drop=True), _num(sub_frame, feature)[m],
+                                 yy[m], tt[m] if tt is not None else None, sub_conf)
+            disc = float(analyses._metric(kind, yy[m], pred[m], tt[m] if tt is not None else None))
+            brier = None
+            if kind != "ols" and p_eval is not None:
+                m_cal = m & eval_mask & np.isfinite(y_eval) & np.isfinite(p_eval)
+                if int(m_cal.sum()) >= 40:
+                    brier = round(float(np.mean((y_eval[m_cal] - p_eval[m_cal]) ** 2)), 5)
+            rows.append({
+                "stratum": label_g,
+                "effect": eff.get("effect"),
+                "ci95": eff.get("ci95"),
+                "p": eff.get("p"),
+                metric_name: round(disc, 4) if math.isfinite(disc) else None,
+                **({"brier": brier} if brier is not None else {}),
+            })
+        if len(rows) == 2:
+            dvals = [r[metric_name] for r in rows if isinstance(r.get(metric_name), (int, float))]
+            gap = round(abs(dvals[0] - dvals[1]), 4) if len(dvals) == 2 else None
+            if gap is not None and gap > max_gap:
+                max_gap = gap
+            e0, e1 = rows[0].get("effect"), rows[1].get("effect")
+            same = True
+            if isinstance(e0, (int, float)) and isinstance(e1, (int, float)):
+                same = bool(np.sign(math.log(e0)) == np.sign(math.log(e1)) if kind == "cox" else np.sign(e0) == np.sign(e1))
+            if not same:
+                any_flip = True
+            audits.append({"by": col, "strata": rows, "discrimination_gap": gap, "same_direction": same})
+
+    return {
+        "feature": feature,
+        "metric": metric_name,
+        "subgroup_audits": audits,
+        "max_discrimination_gap": round(max_gap, 4),
+        "equity_disparity_flag": bool(any_flip or max_gap > 0.08),
+    }

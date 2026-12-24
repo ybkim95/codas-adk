@@ -37,6 +37,9 @@ def _entry(ledger: dict[str, dict[str, Any]], feature: str) -> dict[str, Any]:
         "multivariable": {},
         "incumbent_benchmark": {},
         "sensitivity": {},
+        "ph_diagnostics": {},
+        "missingness": {},
+        "equity": {},
         "nonlinear": {},
         "dose_response": {},
         "subgroups": [],
@@ -185,6 +188,32 @@ def build_ledger(state: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], list
                     "tv_hr_per_sd": tv.get("hr_per_sd"),
                     "tv_p": tv.get("p"),
                 }
+        elif tool == "ph_diagnostics":
+            f = res.get("feature")
+            if f:
+                _entry(ledger, f)["ph_diagnostics"] = {
+                    "schoenfeld_p_time": res.get("schoenfeld_p_time"),
+                    "schoenfeld_p_log_time": res.get("schoenfeld_p_log_time"),
+                    "violated": res.get("ph_assumption_violated"),
+                    "early_hr": (res.get("early_followup") or {}).get("hr_per_sd"),
+                    "late_hr": (res.get("late_followup") or {}).get("hr_per_sd"),
+                }
+        elif tool == "missingness_audit":
+            f = res.get("feature")
+            if f:
+                _entry(ledger, f)["missingness"] = {
+                    "complete_case_fraction": res.get("complete_case_fraction"),
+                    "relative_effect_shift": res.get("relative_effect_shift"),
+                    "same_direction": res.get("same_direction"),
+                    "bias_flag": res.get("missingness_bias_flag"),
+                }
+        elif tool == "equity_audit":
+            f = res.get("feature")
+            if f:
+                _entry(ledger, f)["equity"] = {
+                    "max_discrimination_gap": res.get("max_discrimination_gap"),
+                    "disparity_flag": res.get("equity_disparity_flag"),
+                }
         elif tool == "dose_response":
             f = res.get("feature")
             if f:
@@ -299,6 +328,22 @@ def audit_consistency(ledger: dict[str, dict[str, Any]]) -> list[dict[str, Any]]
         if traj and traj.get("onset") == "prodromal":
             flags.append({"feature": f, "kind": "prodromal_onset",
                           "detail": "pre-diagnostic trajectory diverges only in windows nearest diagnosis (prodromal / reverse-causation pattern)"})
+
+        # 5. Proportional Hazards violation, informative missingness bias, and demographic equity disparity
+        ph = e["ph_diagnostics"]
+        if ph and ph.get("violated"):
+            flags.append({"feature": f, "kind": "ph_violation",
+                          "detail": f"proportional hazards assumption violated (Schoenfeld p={_g(ph.get('schoenfeld_p_time'))}; "
+                                    f"early HR={_g(ph.get('early_hr'))} vs late HR={_g(ph.get('late_hr'))})"})
+        ms = e["missingness"]
+        if ms and ms.get("bias_flag"):
+            flags.append({"feature": f, "kind": "missingness_bias",
+                          "detail": f"covariate missingness shifts effect by {_g(ms.get('relative_effect_shift'))} "
+                                    f"(same_direction={ms.get('same_direction')})"})
+        eq = e["equity"]
+        if eq and eq.get("disparity_flag"):
+            flags.append({"feature": f, "kind": "equity_disparity",
+                          "detail": f"subgroup disparity detected (max discrimination gap={_g(eq.get('max_discrimination_gap'))})"})
 
     return flags
 

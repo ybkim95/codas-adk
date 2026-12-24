@@ -25,6 +25,12 @@ Analysis design so far: target {target_column?}; confounders {confounder_columns
 {excluded_columns?}; adjustment-only columns {context_columns?}; constraints from the gap finder
 {constraints?}. Columns in the dataset: {dataset_columns?}
 {optional_tables_note?}
+Supervisor Monitor directive (follow prioritized conflict resolutions & firewall alerts):
+{supervisor_directive?}
+Working-Hypothesis State Machine (living belief ledger; a_priori_hypotheses remain immutable for holdout):
+{hypothesis_board?}
+Inter-Agent Blackboard & Open Conflicts:
+{collaboration_board?}
 Lessons from earlier analyses of other outcomes on this cohort (shown only once registration has closed):
 {cohort_lessons?}
 {cross_outcome_memory?}
@@ -208,8 +214,12 @@ incident outcome is finally tested. For the strongest candidates, run run_subgro
 group difference is plausible (sex, age, a clinical covariate), run_dose_response to see whether
 the relationship is graded, a threshold or a plateau, run_sensitivity_battery (E-value, 180d/365d landmark
 lags for reverse causation, wear-adherence attenuation, winsorized/rank-normal robustness, clinical strata),
+run_ph_diagnostics (Schoenfeld proportional-hazards test + early vs late HR for survival outcomes),
 and run_trajectory_analysis (when monthly trajectory blocks exist) to separate early risk factors from
-prodromal changes. If the task provides a repeated-measures panel, run run_mixed_model on the strongest
+prodromal changes. Do NOT prematurely abandon an a-priori hypothesis on a noisy univariate screen — test
+non-linearity, subgroup heterogeneity, or confounder suppression first, and use update_working_hypothesis
+to record SUPPORTED / REFINED (with updated operationalization or scope) / CHALLENGED / FALSIFIED beliefs
+with exact evidence_ref. Use post_agent_message to hand off targeted findings to other roles. If the task provides a repeated-measures panel, run run_mixed_model on the strongest
 candidates: a within-person effect is the strongest evidence that a feature tracks the outcome rather than a
 stable trait of the people who have it. Report what each call returns; a pattern you did not test is a question.
 
@@ -241,9 +251,12 @@ effect next to each other and the confounders, and whether together they add pre
 the confounders alone (delta R^2, AUC, or Harrell's C-index for time-to-event outcomes, with its interval);
 run run_incumbent_benchmark on the top novel candidate(s) to evaluate TRIPOD+AI 3-tier clinical utility
 (M0 clinical vs M1 +standard incumbents vs M2 +candidate: delta C-index/AUC/R^2 with 95% CI, Brier &
-calibration slope, Decision Curve Analysis net benefit, and NRI/IDI); and run run_nonlinear_model to see
+calibration slope, Decision Curve Analysis net benefit, and NRI/IDI); run run_equity_audit on top
+candidates to verify demographic subgroup fairness and calibration parity; and run run_nonlinear_model to see
 whether a non-linear model (IPCW gradient boosting vs penalised Cox for survival outcomes) predicts better
-and which shapes it finds. Report the numbers the tools return.
+and which shapes it finds. If predictive benchmarks directly contradict statistical screening (e.g., strong
+univariate signal but zero incremental value over incumbents), call open_conflict so the team settles it
+empirically. Report the numbers the tools return.
 
 Lossless Evidence Board across ALL analyses run so far:
 {evidence_board?}
@@ -279,12 +292,14 @@ that before declaring one.
 
 When a suspicion can be checked, check it rather than assert it: run_sensitivity_battery for reverse
 causation (180d/365d landmark lag), wear-adherence attenuation, E-value vulnerability, outlier sensitivity,
-and medication/utilization strata; run_incumbent_benchmark to test whether a novel candidate collapses
-against standard baseline incumbents (no incremental C-index/AUC or DCA net benefit); run_trajectory_analysis
-(when available) to check whether divergence is purely prodromal; run_mixed_model (when a panel is
-available) for a candidate that may only mark a stable trait of the people who have it;
-run_subgroup_analysis for an effect confined to one group; run_multivariable_model for a candidate that loses its effect next to the others
-or adds nothing beyond the confounders; run_dose_response for a relationship that is not graded. The
+and medication/utilization strata; run_ph_diagnostics to test proportional hazards (Schoenfeld residuals
+and early vs late HR); run_missingness_audit to test whether informative covariate missingness biases the
+estimate; run_equity_audit to detect demographic fairness/calibration disparities; run_incumbent_benchmark
+to test whether a novel candidate collapses against standard baseline incumbents (no incremental C-index/AUC
+or DCA net benefit); run_trajectory_analysis (when available) to check whether divergence is purely
+prodromal; run_subgroup_analysis for an effect confined to one group; run_multivariable_model for a
+candidate that loses its effect next to the others or adds nothing beyond the confounders. When a major
+disagreement remains unsettled, call open_conflict with the exact deciding test required. The
 round summary also lists each candidate's q-value, confounder-adjusted rho, failed checks and the
 engine's warnings.
 
@@ -321,9 +336,12 @@ test it failed. Report them as limits on prediction and leave the candidate stan
 Discarding a real effect and reporting a spurious one are both failures, and the first is the harder
 one to notice later, because nothing downstream will contradict it.
 
-You can answer a critique with evidence instead of argument: the full analysis tools (survival screen,
-subgroups, multivariable model, non-linear model, dose-response, incumbent benchmark, sensitivity battery,
-trajectory analysis, mixed model) are available to you.
+You can answer a critique with evidence instead of argument: use your rescue and verification tools
+(run_dose_response for nonlinear/threshold rescue, run_mixed_model for within-person validation,
+run_survival_screen, run_multivariable_model, run_nonlinear_model, run_incumbent_benchmark,
+run_sensitivity_battery, run_method). When evidence refines rather than destroys a hypothesis, call
+update_working_hypothesis (REFINED / SUPPORTED / CHALLENGED) and if an open conflict on the Blackboard is
+now settled by deterministic tool output, call resolve_conflict with the exact evidence_ref.
 
 Lossless Evidence Board across ALL analyses:
 {evidence_board?}
@@ -421,6 +439,8 @@ Decide the final verdict and call record_debate(feature, verdict, reason, eviden
   for exploratory candidates, ``concede`` protects sealed-holdout LORD++ alpha (logged under debated_out),
   so reserve ``concede`` for clear evidence-backed refutations, never vague doubts.
 Set ``confidence`` to ``high``, ``medium``, or ``low`` based on how completely the critical checks were run.
+If there is an open conflict on the Blackboard for this candidate that your ruling resolves empirically, also
+call resolve_conflict(conflict_id, resolution, winning_position, evidence_ref).
 Finish with a two-sentence summary of your ruling.
 """
 
@@ -585,8 +605,13 @@ Inputs you report from:
 Structure the report to satisfy TRIPOD+AI / STROBE standards: (1) Design, cohort & missingness/confounder
 handling; (2) Surviving candidates with exact effect sizes, 95% CIs, FDR q-values, and neutral Judge debate
 verdicts (keep/caveat/concede); (3) Incremental clinical utility beyond covariates & incumbents (C-index/AUC/R^2
-delta, calibration/Brier, Decision Curve Analysis net benefit, NRI/IDI where run); (4) Robustness & sensitivity
-(E-value, landmark lag, wear adherence, within-person/trajectory where run) with EVERY automated consistency
-flag from the Evidence Board transparently disclosed; (5) Mechanisms, novelty, exploratory limitations, and
+delta, calibration/Brier, Decision Curve Analysis net benefit, NRI/IDI where run); (4) Robustness, sensitivity & fairness (E-value, landmark lag, proportional-hazards Schoenfeld diagnostics,
+missingness sensitivity, demographic equity/calibration parity, wear adherence, within-person/trajectory where
+run) with EVERY automated consistency flag from the Evidence Board transparently disclosed near each feature;
+(5) Living Working-Hypothesis Evolution (how beliefs were supported, refined, or rigorously falsified across
+rounds alongside immutable pre-registrations) and resolved inter-agent conflicts;
+(6) Mechanisms, novelty, explicit Epistemic Boundaries separating Tier-1 engine-verified findings from Tier-2
+literature context and Tier-3 non-verifiable observational boundaries (causality, external cohort
+transportability, interventional efficacy — naming the exact external/interventional validation needed), and
 1-2 targeted questions for domain-expert feedback.
 """

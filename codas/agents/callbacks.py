@@ -42,6 +42,7 @@ _TURN_CAP_EXEMPT = frozenset({
     "set_target", "record_data_memo", "declare_confounders", "exclude_features",
     "register_hypotheses", "withdraw_hypothesis", "record_hypothesis_review",
     "record_gap_analysis", "record_debate", "record_lessons",
+    "update_working_hypothesis", "post_agent_message", "open_conflict", "resolve_conflict",
 })
 
 

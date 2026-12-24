@@ -29,7 +29,7 @@ from typing import Any
 import pandas as pd
 from google.adk.tools import ToolContext
 
-from codas.agents import evidence_ledger
+from codas.agents import blackboard, evidence_ledger, hypothesis_lifecycle
 from codas.aou import daystore
 from codas.aou.privacy import (MASK, SMALL_CELL_MAX, aou_mode, literature_search_enabled, mask_small_counts,
                                mask_small_counts_in_text)
@@ -762,6 +762,8 @@ def run_discovery_round(tool_context: ToolContext, csv_path: str = "", target_co
         if tool_context.state.get("prior_cross_outcome_memory"):
             tool_context.state["cross_outcome_memory"] = str(tool_context.state["prior_cross_outcome_memory"])
         _record_signal_map(tool_context.state, path)
+        hyps = hypothesis_lifecycle.seed_from_preregistered(tool_context.state)
+        tool_context.state["hypothesis_board"] = hypothesis_lifecycle.format_board(hyps)
     _refresh_evidence_ledger(tool_context.state)
     return summary
 
@@ -1523,9 +1525,150 @@ def run_trajectory_analysis(feature: str, tool_context: ToolContext) -> dict[str
     return _run_analysis(tool_context, "trajectory_analysis", {"feature": feature.strip()}, body)
 
 
+def run_ph_diagnostics(feature: str, tool_context: ToolContext) -> dict[str, Any]:
+    """Proportional Hazards (PH) assumption diagnostics for a time-to-event outcome: tests Schoenfeld residual
+    correlation with event time (linear and log-time) and splits follow-up at the median event time to compare
+    early vs late Cox hazard ratios. Essential for detecting time-varying hazards and reverse causation."""
+    def body(frame, design):
+        if not design["time"]:
+            raise _Refused("Proportional hazards diagnostics require a time-to-event outcome.")
+        name = feature.strip()
+        data = _with_features(frame, design, [name])
+        return clinical_eval.ph_diagnostics(data, name, design["target"], design["time"], design["confounders"])
+    return _run_analysis(tool_context, "ph_diagnostics", {"feature": feature.strip()}, body)
+
+
+def run_missingness_audit(feature: str, tool_context: ToolContext) -> dict[str, Any]:
+    """Informative-missingness / MNAR sensitivity audit: tests whether covariate missingness itself predicts the
+    outcome and compares complete-case vs missingness-indicator adjusted effects for ``feature``."""
+    def body(frame, design):
+        name = feature.strip()
+        data = _with_features(frame, design, [name])
+        confs = list(dict.fromkeys([*design["confounders"], *(tool_context.state.get("context_columns") or [])]))
+        avail = set(tool_context.state.get("availability_columns") or [])
+        confs = [c for c in confs if c in data.columns and c not in avail and c not in (design["target"], design["time"], name)]
+        return clinical_eval.missingness_audit(data, name, design["target"], confs, time=design["time"])
+    return _run_analysis(tool_context, "missingness_audit", {"feature": feature.strip()}, body)
+
+
+def run_equity_audit(feature: str, tool_context: ToolContext) -> dict[str, Any]:
+    """TRIPOD+AI demographic equity & subgroup calibration/discrimination audit: evaluates subgroup effect
+    consistency, discrimination gap (C-index/AUC/R^2), and Brier calibration across available demographic and
+    utilization strata (strictly small-cell safe, omitting raw subgroup counts)."""
+    def body(frame, design):
+        name = feature.strip()
+        data = _with_features(frame, design, [name])
+        avail = set(tool_context.state.get("availability_columns") or [])
+        strata = [c for c in dict.fromkeys([*design["confounders"], *(tool_context.state.get("context_columns") or [])])
+                  if c in data.columns and c not in avail and c not in (design["target"], design["time"], name)]
+        return clinical_eval.equity_audit(data, name, design["target"], design["confounders"], strata[:5],
+                                          time=design["time"])
+    return _run_analysis(tool_context, "equity_audit", {"feature": feature.strip()}, body)
+
+
+def update_working_hypothesis(
+    feature: str,
+    new_status: str,
+    rationale: str,
+    evidence_ref: str,
+    tool_context: ToolContext,
+    confidence: float = -1.0,
+    refined_feature: str = "",
+    refined_scope: str = "",
+    next_test: str = "",
+) -> dict[str, Any]:
+    """Update the living Working-Hypothesis State Machine without altering immutable pre-registered
+    ``a_priori_hypotheses``. ``new_status`` is one of PROPOSED, UNDER_TEST, SUPPORTED, REFINED, CHALLENGED,
+    FALSIFIED, CONCEDED. Premature falsification of an a-priori hypothesis is blocked until deeper checks
+    (dose-response, subgroup, survival/multivariable, or sensitivity) have been run. Use REFINED to record
+    evidence-driven operationalization or subgroup scope updates and queue ``next_test``."""
+    with _LOCK:
+        res = hypothesis_lifecycle.update_belief(
+            tool_context.state,
+            feature=feature,
+            new_status=new_status,
+            rationale=rationale,
+            evidence_ref=evidence_ref,
+            confidence=(confidence if confidence >= 0.0 else None),
+            refined_feature=refined_feature,
+            refined_scope=refined_scope,
+            next_test=next_test,
+            actor=str(getattr(tool_context, "agent_name", "") or "agent"),
+        )
+    return _json_safe(res)
+
+
+def post_agent_message(
+    to_role: str,
+    msg_type: str,
+    feature: str,
+    summary: str,
+    evidence_ref: str,
+    tool_context: ToolContext,
+) -> dict[str, Any]:
+    """Post a structured, evidence-anchored message to another specialist role on the shared Blackboard
+    (``msg_type``: challenge, evidence_response, handoff_request, rescue_proposal, methodological_alert)."""
+    with _LOCK:
+        res = blackboard.post_message(
+            tool_context.state,
+            sender=str(getattr(tool_context, "agent_name", "") or "agent"),
+            to_role=to_role,
+            msg_type=msg_type,
+            feature=feature,
+            summary=summary,
+            evidence_ref=evidence_ref,
+        )
+    return _json_safe(res)
+
+
+def open_conflict(
+    feature: str,
+    position_a: str,
+    position_b: str,
+    deciding_test: str,
+    evidence_ref: str,
+    tool_context: ToolContext,
+    severity: str = "high",
+) -> dict[str, Any]:
+    """Register an explicit inter-agent conflict (e.g. Critic vs Defender or Stat vs ML disagreement) along
+    with the concrete deterministic test required to settle it empirically."""
+    with _LOCK:
+        res = blackboard.open_conflict(
+            tool_context.state,
+            opened_by=str(getattr(tool_context, "agent_name", "") or "agent"),
+            feature=feature,
+            position_a=position_a,
+            position_b=position_b,
+            deciding_test=deciding_test,
+            evidence_ref=evidence_ref,
+            severity=severity,
+        )
+    return _json_safe(res)
+
+
+def resolve_conflict(
+    conflict_id: str,
+    resolution: str,
+    winning_position: str,
+    evidence_ref: str,
+    tool_context: ToolContext,
+) -> dict[str, Any]:
+    """Close an open inter-agent conflict with deterministic empirical evidence."""
+    with _LOCK:
+        res = blackboard.resolve_conflict(
+            tool_context.state,
+            conflict_id=conflict_id,
+            resolved_by=str(getattr(tool_context, "agent_name", "") or "agent"),
+            resolution=resolution,
+            winning_position=winning_position,
+            evidence_ref=evidence_ref,
+        )
+    return _json_safe(res)
+
+
 ANALYSIS_TOOLS = [run_survival_screen, run_subgroup_analysis, run_multivariable_model, run_nonlinear_model,
                   run_dose_response, run_mixed_model, run_incumbent_benchmark, run_sensitivity_battery,
-                  run_trajectory_analysis]
+                  run_trajectory_analysis, run_ph_diagnostics, run_missingness_audit, run_equity_audit]
 
 
 # --- method pools: the deterministic runner and the gap finder's requests ------------------------
@@ -1853,6 +1996,16 @@ def check_convergence(tool_context: ToolContext) -> dict[str, Any]:
             "converged": False,
             "reason": f"{int(tool_context.state['unscreened_features'])} newly defined or synthesized phenotype(s) "
                       "have not yet been screened in a discovery round; run one more round before judging convergence.",
+            "rounds_completed": len(rounds),
+        }
+    high_conflicts = [c for c in tool_context.state.get("open_conflicts") or []
+                      if c.get("status") == "open" and c.get("severity") == "high"]
+    if high_conflicts:
+        return {
+            "converged": False,
+            "reason": f"{len(high_conflicts)} high-severity inter-agent conflict(s) remain unresolved on the "
+                      f"blackboard ({', '.join(c['id'] for c in high_conflicts[:3])}); run one more round to settle "
+                      "them empirically before stopping.",
             "rounds_completed": len(rounds),
         }
     # A clear null after the first round: nothing validated and the held-out model is not above its

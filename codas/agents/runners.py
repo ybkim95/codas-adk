@@ -34,7 +34,7 @@ from google.adk.agents import BaseAgent
 from google.adk.events import Event, EventActions
 from google.genai import types
 
-from codas.agents import evidence_ledger, verifiers
+from codas.agents import blackboard, evidence_ledger, hypothesis_lifecycle, verifiers
 from codas.agents.callbacks import report_grounding_audit
 from codas.agents.tools import (
     analyses_counts,
@@ -108,6 +108,113 @@ class MethodRunner(BaseAgent):
             delta, text = {"next_methods": []}, f"Method runner could not run: {type(exc).__name__}: {exc}"
         yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
                     content=types.Content(role="model", parts=[types.Part(text=text)]),
+                    actions=EventActions(state_delta=delta))
+
+
+class SupervisorMonitor(BaseAgent):
+    """Deterministic Orchestrator Monitor inside ``discovery_loop`` (runs right before ``gapcheck_agent``).
+
+    Monitors agent compliance, enforces the cross-agent error-propagation firewall on intermediate prose,
+    auto-surfaces unaddressed contradictions as structured conflicts on the Blackboard, and emits a crisp
+    ``supervisor_directive`` steering the next round or reporting phase."""
+
+    async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+        state = dict(ctx.session.state)
+        round_no = len(state.get("rounds") or [])
+        conflicts = [dict(c) for c in state.get("open_conflicts") or []]
+        messages = list(state.get("agent_board") or [])
+        hyps = hypothesis_lifecycle.seed_from_preregistered(state)
+
+        # 1. Error-propagation firewall on intermediate round prose
+        fw_warnings = blackboard.audit_handoff_text(state)
+
+        # 2. Auto-detect unaddressed severe consistency flags -> register structured conflict if none open
+        flags = list(state.get("consistency_flags") or [])
+        severe_kinds = {"sign_flip", "wear_proxy_risk", "ph_violation", "missingness_bias", "incumbent_collapse"}
+        test_hint = {
+            "sign_flip": "run_multivariable_model + run_subgroup_analysis to identify confounder/suppression source",
+            "wear_proxy_risk": "run_sensitivity_battery + declare wear-days confounders or synthesize wear-orthogonal construct",
+            "ph_violation": "run_ph_diagnostics + 365d landmark lag to distinguish time-varying hazard from reverse causation",
+            "missingness_bias": "run_missingness_audit + verify imputed vs complete-case concordance",
+            "incumbent_collapse": "run_incumbent_benchmark + synthesize_phenotype orthogonal to standard incumbents",
+        }
+        for fl in flags:
+            kind = str(fl.get("kind") or "")
+            feat = str(fl.get("feature") or "")
+            if kind not in severe_kinds or not feat:
+                continue
+            already = any(c.get("feature") == feat and kind in str(c.get("position_b") or "") for c in conflicts)
+            if not already:
+                conflicts.append({
+                    "id": f"C{len(conflicts) + 1}",
+                    "round": round_no,
+                    "opened_by": "supervisor_monitor",
+                    "feature": feat,
+                    "severity": "high" if kind in ("sign_flip", "wear_proxy_risk", "ph_violation") else "medium",
+                    "position_a": f"Candidate {feat} passed discovery screen",
+                    "position_b": f"Automated consistency check flagged {kind}: {fl.get('detail')}",
+                    "deciding_test": test_hint.get(kind, "targeted sensitivity verification"),
+                    "evidence_ref": f"consistency_flag:{kind}",
+                    "status": "open",
+                    "resolution": None,
+                    "resolved_by": None,
+                    "resolution_evidence": None,
+                })
+
+        # 3. Check silent/missing round outputs
+        expected_keys = ("statistical_interpretation", "ml_interpretation", "critique", "defense")
+        silent = [k for k in expected_keys if not str(state.get(k) or "").strip()]
+
+        # 4. Build concise Supervisor Directive for downstream / next-round agents
+        directives: list[str] = [f"Supervisor Monitor (after round {round_no}):"]
+        if fw_warnings:
+            for w in fw_warnings[:4]:
+                nums = ", ".join(f"{x['keyword']} {x['value']:g}" for x in w["ungrounded_numbers"][:4])
+                cits = ", ".join(w["unverified_citations"][:4])
+                directives.append(f"- [ERROR-PROPAGATION FIREWALL] Do NOT propagate unverified claims from "
+                                  f"`{w['source_key']}` ({'nums: ' + nums if nums else ''}"
+                                  f"{'; ' if nums and cits else ''}{'cits: ' + cits if cits else ''}). "
+                                  "Rely ONLY on the lossless Evidence Board.")
+        open_c = [c for c in conflicts if c.get("status") == "open"]
+        if open_c:
+            directives.append(f"- [CONFLICT RESOLUTION] {len(open_c)} open conflict(s) require empirical resolution:")
+            for c in open_c[:5]:
+                directives.append(f"  * [{c['id']}] {c['feature']}: run {c['deciding_test']} and call resolve_conflict.")
+        untested_ap = [h["feature"] for h in hyps if h.get("origin") == "a_priori" and h.get("status") == "UNDER_TEST"]
+        if untested_ap:
+            directives.append(f"- [HYPOTHESIS LIFECYCLE] Update working status (SUPPORTED / REFINED / CHALLENGED / "
+                              f"FALSIFIED after deeper checks) for: {', '.join(untested_ap[:5])}.")
+        if silent:
+            directives.append(f"- [COMPLIANCE] Silent step outputs this round: {', '.join(silent)}.")
+        if len(directives) == 1:
+            directives.append("- All agents compliant; zero firewall alerts and zero open conflicts.")
+
+        directive_text = "\n".join(directives)
+        collab_board = blackboard.format_board(messages, conflicts)
+        hyp_board = hypothesis_lifecycle.format_board(hyps)
+        if aou_mode():
+            directive_text = mask_small_counts_in_text(directive_text)
+            collab_board = mask_small_counts_in_text(collab_board)
+            hyp_board = mask_small_counts_in_text(hyp_board)
+
+        log_entry = {
+            "round": round_no,
+            "silent_keys": silent,
+            "firewall_alerts": len(fw_warnings),
+            "open_conflicts": len(open_c),
+            "working_hypotheses": len(hyps),
+        }
+        delta = {
+            "open_conflicts": conflicts,
+            "collaboration_board": collab_board,
+            "working_hypotheses": hyps,
+            "hypothesis_board": hyp_board,
+            "handoff_firewall_warnings": fw_warnings,
+            "supervisor_directive": directive_text,
+            "supervisor_log": list(state.get("supervisor_log") or []) + [log_entry],
+        }
+        yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
+                    content=types.Content(role="model", parts=[types.Part(text=directive_text)]),
                     actions=EventActions(state_delta=delta))
 
 
@@ -231,7 +338,9 @@ class CandidateDebate(BaseAgent):
                         cleaned = {k: v for k, v in event.actions.state_delta.items()
                                    if k not in _CHILD_TEMP_KEYS
                                    and k not in ("analyses", "analyses_digest", "analyses_counts", "methods_explored",
-                                                 "evidence_ledger", "consistency_flags", "evidence_board")
+                                                 "evidence_ledger", "consistency_flags", "evidence_board",
+                                                 "open_conflicts", "agent_board", "collaboration_board",
+                                                 "working_hypotheses", "hypothesis_board")
                                    and (k not in parent_state or parent_state[k] != v)}
                         event = event.model_copy(update={
                             "actions": event.actions.model_copy(update={"state_delta": cleaned})
@@ -256,7 +365,9 @@ class CandidateDebate(BaseAgent):
                         cleaned = {k: v for k, v in event.actions.state_delta.items()
                                    if k not in _CHILD_TEMP_KEYS
                                    and k not in ("analyses", "analyses_digest", "analyses_counts", "methods_explored",
-                                                 "evidence_ledger", "consistency_flags", "evidence_board")
+                                                 "evidence_ledger", "consistency_flags", "evidence_board",
+                                                 "open_conflicts", "agent_board", "collaboration_board",
+                                                 "working_hypotheses", "hypothesis_board")
                                    and (k not in parent_state or parent_state[k] != v)}
                         event = event.model_copy(update={
                             "actions": event.actions.model_copy(update={"state_delta": cleaned})
@@ -297,7 +408,22 @@ class CandidateDebate(BaseAgent):
                     merged_explored.append(m)
             yield self._event(ctx, f"Verdict on {candidate['feature']}: {entry['verdict']}.", {})
 
-        delta: dict[str, Any] = {"candidate_debates": debates}
+        # Merge any conflict resolutions made by candidate_judge across parallel debate branches.
+        merged_conflicts = [dict(c) for c in parent_state.get("open_conflicts") or []]
+        by_cid = {c.get("id"): c for c in merged_conflicts if c.get("id")}
+        for _cand, (_entry, _collected, child_state) in zip(candidates, results):
+            for cc in child_state.get("open_conflicts") or []:
+                cid = cc.get("id")
+                if cid in by_cid and cc.get("status") == "resolved" and by_cid[cid].get("status") != "resolved":
+                    by_cid[cid].update(cc)
+                elif cid and cid not in by_cid:
+                    by_cid[cid] = dict(cc)
+                    merged_conflicts.append(by_cid[cid])
+
+        delta: dict[str, Any] = {"candidate_debates": debates, "open_conflicts": merged_conflicts}
+        if merged_conflicts:
+            cb = blackboard.format_board(list(parent_state.get("agent_board") or []), merged_conflicts)
+            delta["collaboration_board"] = mask_small_counts_in_text(cb) if aou_mode() else cb
         if len(merged_analyses) > len(base_analyses):
             digest = analyses_digest(merged_analyses)
             delta.update(

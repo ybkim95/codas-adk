@@ -577,4 +577,17 @@ def headline(tool: str, result: dict[str, Any]) -> str:
             ci = tv.get("ci95") or [math.nan, math.nan]
             parts.append(f"6m-lagged TV Cox HR {_g(tv.get('hr_per_sd'))} ({_g(ci[0])} to {_g(ci[1])}), p {_g(tv.get('p'))}")
         return "; ".join(parts)
+    if tool == "ph_diagnostics":
+        ef = result.get("early_followup") or {}
+        lf = result.get("late_followup") or {}
+        return (f"{result.get('feature')}: Schoenfeld p(time)={_g(result.get('schoenfeld_p_time'))}, "
+                f"p(log t)={_g(result.get('schoenfeld_p_log_time'))}, violated={result.get('ph_assumption_violated')}; "
+                f"early HR={_g(ef.get('hr_per_sd'))} vs late HR={_g(lf.get('hr_per_sd'))}")
+    if tool == "missingness_audit":
+        return (f"{result.get('feature')}: complete-case frac={_g(result.get('complete_case_fraction'))}, "
+                f"relative shift={_g(result.get('relative_effect_shift'))}, same_dir={result.get('same_direction')}, "
+                f"bias_flag={result.get('missingness_bias_flag')}")
+    if tool == "equity_audit":
+        return (f"{result.get('feature')}: {result.get('metric')} max subgroup gap={_g(result.get('max_discrimination_gap'))}, "
+                f"disparity_flag={result.get('equity_disparity_flag')}")
     return ""

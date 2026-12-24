@@ -267,7 +267,8 @@ STATE_KEYS = ("target_column", "confounder_columns", "excluded_columns", "contex
               "confirmation", "cohort_table", "analyses", "analyses_counts", "a_priori_hypotheses",
               "withdrawn_hypotheses", "gap_analysis", "methods_explored", "constraints", "candidate_debates",
               "lessons", "report_review", "grounding_issues", "verification_audit", "evidence_ledger",
-              "consistency_flags", "preflight", "eda", "signal_map", "quality_rules", "extraction_qc",
+              "consistency_flags", "preflight", "working_hypotheses", "agent_board", "open_conflicts",
+              "supervisor_log", "handoff_firewall_warnings", "eda", "signal_map", "quality_rules", "extraction_qc",
               "literature_evidence", "literature_status", "literature_store", "construct_of", "citations",
               "data_memo", "data_memo_audit", "hypothesis_attempts", "hypothesis_review", "hypothesis_quality",
               "defined_phenotypes", "synthesized_phenotypes", "feature_evolution", "scorecard")
@@ -296,6 +297,7 @@ def save_outputs(state: dict[str, Any], stem: str, out_dir: str | Path = DEFAULT
                            encoding="utf-8")
         files["verification_audit"] = str(va_path)
     files.update(figures.generate_figures(phases, out, stem))
+    files["tripod_strobe_checklist"] = figures.write_tripod_strobe_checklist(phases, out, stem)
     coverage_missing, execution = None, None
     if recorder is not None:
         files.update(recorder.write(out, stem))
