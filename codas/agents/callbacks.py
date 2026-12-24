@@ -48,9 +48,9 @@ _TURN_CAP_EXEMPT = frozenset({
 
 def _max_tools_per_turn() -> int:
     try:
-        return max(0, int(os.getenv("CODAS_MAX_TOOLS_PER_TURN", "24")))
+        return max(0, int(os.getenv("CODAS_MAX_TOOLS_PER_TURN", "40")))
     except ValueError:
-        return 24
+        return 40
 
 
 def _is_allowed_path(value: str) -> bool:

@@ -529,3 +529,90 @@ def test_v7_domain_agnostic_core_boundary():
                 for alias in node.names:
                     if alias.name.startswith("codas.aou"):
                         raise AssertionError(f"Domain leak: {py_file.name} imports {alias.name}")
+
+
+def test_pilot1_hardening_grch38_mr_align_confounder_guard_prereg_and_4figures(tmp_path):
+    """Regression guard for all 5 real-world gaps discovered during live AoU C2025Q4R6 Pilot 1:
+    1) GRCh38 (chrom, pos) PLINK alignment for AoU v9 `chrN:pos:ref:alt` .bim files (0 rsIDs),
+    2) set_target / declare_confounders blocking survival_time & competing_death from confounders,
+    3) confirm.preregister excluding discovery-FALSIFIED novel hypotheses from LORD++ alpha dilution,
+    4) figures.generate_figures rendering dose_response (`value` key) and effects fallback cleanly."""
+    from codas.aou import confirm, figures
+    from codas.core import instruments as inst
+
+    # 1. AoU v9 PLINK .bim coordinate matching (0 rsIDs, chrN:pos:ref:alt IDs)
+    bim = pd.DataFrame([
+        {"chrom": "chr1", "id": "chr1:630096:C:G", "pos": 630096, "a1": "G", "a2": "C"},  # ambiguous C/G -> drop
+        {"chrom": "chr1", "id": "chr1:785744:A:G", "pos": 785744, "a1": "G", "a2": "A"},  # A/G match, flipped!
+        {"chrom": "chr2", "id": "chr2:990001:C:T", "pos": 990001, "a1": "C", "a2": "T"},  # exact match
+    ])
+    gwas = [
+        inst.Instrument("resting heart rate", "rs100", "G", "?", 0.15, 1e-12, "PMID:1", chrom="1", pos=630096),
+        inst.Instrument("resting heart rate", "rs200", "A", "?", 0.25, 1e-20, "PMID:1", chrom="1", pos=785744),
+        inst.Instrument("resting heart rate", "rs300", "C", "T", -0.18, 1e-15, "PMID:1", chrom="2", pos=990001),
+    ]
+    kept, dropped = inst.align(gwas, bim)
+    assert dropped["rs100"] == "strand-ambiguous allele pair"
+    assert len(kept) == 2
+    by_rs = {k["rsid"]: k for k in kept}
+    assert by_rs["rs200"]["variant"] == "chr1:785744:A:G" and abs(by_rs["rs200"]["weight"] + 0.25) < 1e-9
+    assert by_rs["rs300"]["variant"] == "chr2:990001:C:T" and abs(by_rs["rs300"]["weight"] + 0.18) < 1e-9
+
+    # 2. set_target & declare_confounders strip followup_days & competing_death
+    csv = tmp_path / "d.csv"
+    pd.DataFrame({
+        "y": [0, 1, 0, 1], "followup_days": [100, 200, 300, 400], "competing_death": [0, 0, 1, 0],
+        "age": [50, 60, 55, 65], "x": [1.0, 2.0, 3.0, 4.0],
+    }).to_csv(csv, index=False)
+    st = {"csv_path": str(csv), "survival_time_column": "followup_days", "competing_event_column": "competing_death"}
+    r_set = tools.set_target("y", _ctx(st), confounder_columns_csv="age,followup_days,competing_death")
+    assert r_set["confounder_columns"] == ["age"]
+    r_dec = tools.declare_confounders("followup_days,competing_death", _ctx(st), reason="test")
+    assert r_dec["confounder_columns"] == ["age"]
+    assert set(r_dec["ignored"]) == {"followup_days", "competing_death"}
+
+    # 3. confirm.preregister moves discovery-FALSIFIED novel hypotheses to falsified_in_discovery
+    pr_state = {
+        "target_column": "y", "confounder_columns": ["age"], "excluded_columns": [],
+        "a_priori_hypotheses": [
+            {"feature": "h_keep", "direction": 1, "knownness": "emerging"},
+            {"feature": "h_falsified", "direction": 1, "knownness": "emerging"},
+            {"feature": "h_established", "direction": -1, "knownness": "established"},
+        ],
+        "working_hypotheses": [
+            {"feature": "h_keep", "status": "SUPPORTED"},
+            {"feature": "h_falsified", "status": "FALSIFIED"},
+            {"feature": "h_established", "status": "FALSIFIED"},
+        ],
+    }
+    pr = confirm.preregister(pr_state, tmp_path, "pilot1_guard")
+    tested_feats = [h["feature"] for h in pr["hypotheses"]]
+    assert "h_keep" in tested_feats and "h_established" in tested_feats
+    assert "h_falsified" not in tested_feats
+    assert any(f["feature"] == "h_falsified" for f in pr.get("falsified_in_discovery") or [])
+
+    # 4. figures.generate_figures renders dose_response (from `value` key) & effects fallback (from confirmation)
+    fig_state = {
+        "evidence_ledger": {},
+        "confirmation": {"hypotheses": [{"feature": "syn_hr_cost", "hr_per_sd": 1.24, "ci95": [1.06, 1.45], "e_value": 1.78}]},
+        "analyses": [{
+            "tool": "dose_response",
+            "result": {
+                "feature": "syn_hr_cost", "model": "cox", "measure": "hazard ratio vs the median",
+                "nonlinearity_p": 0.04,
+                "curve": [
+                    {"percentile": 10, "value": -1.2, "effect": 0.85, "ci95": [0.72, 1.00]},
+                    {"percentile": 25, "value": -0.6, "effect": 0.92, "ci95": [0.81, 1.05]},
+                    {"percentile": 50, "value": 0.0, "effect": 1.00, "ci95": [1.00, 1.00]},
+                    {"percentile": 75, "value": 0.6, "effect": 1.15, "ci95": [1.02, 1.30]},
+                    {"percentile": 90, "value": 1.3, "effect": 1.38, "ci95": [1.14, 1.67]},
+                ],
+            },
+        }],
+    }
+    fdict = figures.generate_figures(fig_state, tmp_path, "pilot1_fig")
+    assert "fig_effects" in fdict and Path(fdict["fig_effects"]).exists()
+    assert "fig_dose_response" in fdict and Path(fdict["fig_dose_response"]).exists()
+    faudit = json.loads(Path(fdict["figures_audit"]).read_text())
+    assert any(e.get("spline_grid_points") == 5 for e in faudit["figures"])
+

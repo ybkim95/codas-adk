@@ -404,12 +404,21 @@ def set_target(
     """Record the chosen target column and participant/time/excluded/confounder roles in shared
     memory so every later round and agent uses the same analysis design. Call this once, after
     profiling, before running any discovery round. Leave a role empty if it does not apply."""
+    reserved = {
+        target_column.strip(),
+        participant_id_column.strip(),
+        time_column.strip(),
+        str(tool_context.state.get("survival_time_column") or "").strip(),
+        str(tool_context.state.get("competing_event_column") or "").strip(),
+    }
+    reserved.discard("")
+    confs = [c for c in _split_csv(confounder_columns_csv) if c not in reserved]
     tool_context.state["target_column"] = target_column
     tool_context.state["participant_id_column"] = participant_id_column.strip()
     tool_context.state["time_column"] = time_column.strip()
     tool_context.state["excluded_columns"] = _split_csv(excluded_columns_csv)
-    tool_context.state["confounder_columns"] = _split_csv(confounder_columns_csv)
-    tool_context.state["base_confounders"] = _split_csv(confounder_columns_csv)
+    tool_context.state["confounder_columns"] = confs
+    tool_context.state["base_confounders"] = list(confs)
     path = _resolve_csv_path(tool_context.state.get("csv_path"), "")
     if path is not None and path.exists():  # names only, for agents that no longer see the profile
         tool_context.state["dataset_columns"] = list(pd.read_csv(path, nrows=0).columns)
@@ -419,7 +428,7 @@ def set_target(
         "participant_id_column": participant_id_column.strip() or None,
         "time_column": time_column.strip() or None,
         "excluded_columns": _split_csv(excluded_columns_csv),
-        "confounder_columns": _split_csv(confounder_columns_csv),
+        "confounder_columns": confs,
         "note": "Analysis design recorded in shared memory. Run the first discovery round next.",
     }
 
@@ -453,6 +462,8 @@ def declare_confounders(confounder_columns_csv: str, tool_context: ToolContext, 
         str(tool_context.state.get("target_column") or "").strip(),
         str(tool_context.state.get("participant_id_column") or "").strip(),
         str(tool_context.state.get("time_column") or "").strip(),
+        str(tool_context.state.get("survival_time_column") or "").strip(),
+        str(tool_context.state.get("competing_event_column") or "").strip(),
     }
     reserved.discard("")
 

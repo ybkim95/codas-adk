@@ -952,10 +952,18 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
         has_panel = disc_panel.exists()
         hour_st = _hour_state(csv)
         has_hours = bool(hour_st)
+        month_cols_str = ""
+        if has_months:
+            try:
+                import pandas as _pd
+                mcols = [c for c in _pd.read_csv(disc_months, nrows=0).columns if c not in ("row", "block")]
+                month_cols_str = f" — raw columns ONLY (NEVER pass syn_* synthesized features): {', '.join(mcols[:12])}"
+            except Exception:
+                month_cols_str = " — raw daily columns ONLY (NEVER pass syn_* synthesized features)"
         opt_note = (
             "Optional longitudinal tables in this run: "
             f"repeated-measures panel = {'available (may call run_mixed_model)' if has_panel else 'UNAVAILABLE (do NOT call run_mixed_model)'}; "
-            f"monthly trajectory store = {'available (may call run_trajectory_analysis)' if has_months else 'UNAVAILABLE (do NOT call run_trajectory_analysis)'}; "
+            f"monthly trajectory store = {'available (may call run_trajectory_analysis' + month_cols_str + ')' if has_months else 'UNAVAILABLE (do NOT call run_trajectory_analysis)'}; "
             f"competing-risk death column = {'available (may call run_competing_risk_analysis)' if has_competing else 'UNAVAILABLE (do NOT call run_competing_risk_analysis)'}; "
             f"intraday 48-bin hour-profile store = {'available (may call synthesize_phenotype(..., panel=\"hour\") with columns: ' + hour_st['hour_signals'] + ')' if has_hours else 'UNAVAILABLE'}."
         )

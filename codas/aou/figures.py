@@ -53,6 +53,16 @@ def generate_figures(state: dict[str, Any], out_dir: Path, stem: str) -> dict[st
                     "lo": float(lo), "hi": float(hi), "null": 1.0,
                     "e_value": (entry.get("sensitivity") or {}).get("e_value_point"),
                 })
+        elif isinstance((entry.get("sensitivity") or {}).get("base_hr"), (int, float)):
+            bh = float(entry["sensitivity"]["base_hr"])
+            bci = entry["sensitivity"].get("base_ci95") or [bh, bh]
+            if math.isfinite(bh):
+                forest_rows.append({
+                    "feature": feat, "measure": "HR/SD", "est": bh,
+                    "lo": float(bci[0]) if len(bci) == 2 else bh,
+                    "hi": float(bci[1]) if len(bci) == 2 else bh, "null": 1.0,
+                    "e_value": (entry.get("sensitivity") or {}).get("e_value_point"),
+                })
         elif isinstance((entry.get("screen") or {}).get("rho"), (int, float)):
             r = float(entry["screen"]["rho"])
             if math.isfinite(r):
@@ -60,6 +70,16 @@ def generate_figures(state: dict[str, Any], out_dir: Path, stem: str) -> dict[st
                     "feature": feat, "measure": "rho", "est": r,
                     "lo": r, "hi": r, "null": 0.0,
                     "e_value": (entry.get("sensitivity") or {}).get("e_value_point"),
+                })
+    if not forest_rows:
+        for h in ((state.get("confirmation") or {}).get("hypotheses") or []):
+            hr = h.get("hr_per_sd")
+            ci = h.get("ci95")
+            if isinstance(hr, (int, float)) and math.isfinite(hr) and isinstance(ci, list) and len(ci) == 2:
+                forest_rows.append({
+                    "feature": str(h.get("feature") or ""), "measure": "HR/SD", "est": float(hr),
+                    "lo": float(ci[0]), "hi": float(ci[1]), "null": 1.0,
+                    "e_value": h.get("e_value"),
                 })
 
     if forest_rows:
@@ -88,7 +108,7 @@ def generate_figures(state: dict[str, Any], out_dir: Path, stem: str) -> dict[st
             fig.savefig(path)
             plt.close(fig)
             files["fig_effects"] = str(path)
-            audit_entries.append({"file": path.name, "kind": "effects_forest", "n_features": len(forest_rows),
+            audit_entries.append({"file": path.name, "kind": "effects_forest", "plotted_feature_count": len(forest_rows),
                                   "measure": same_measure, "source": "evidence_ledger"})
         except Exception:  # noqa: BLE001
             plt.close("all")
@@ -126,7 +146,7 @@ def generate_figures(state: dict[str, Any], out_dir: Path, stem: str) -> dict[st
             plt.close(fig)
             files["fig_dca"] = str(path)
             audit_entries.append({"file": path.name, "kind": "decision_curve", "feature": dca_rec.get("feature"),
-                                  "n_thresholds": len(pts), "source": "incumbent_benchmark"})
+                                  "threshold_grid_size": len(pts), "source": "incumbent_benchmark"})
         except Exception:  # noqa: BLE001
             plt.close("all")
 
@@ -143,10 +163,10 @@ def generate_figures(state: dict[str, Any], out_dir: Path, stem: str) -> dict[st
     )
     if dr_rec is not None:
         curve = [pt for pt in dr_rec["curve"]
-                 if isinstance(pt.get("x"), (int, float)) and isinstance(pt.get("effect"), (int, float))]
+                 if isinstance(pt.get("value", pt.get("x")), (int, float)) and isinstance(pt.get("effect"), (int, float))]
         if len(curve) >= 4:
             try:
-                xs = [float(p["x"]) for p in curve]
+                xs = [float(p.get("value", p.get("x"))) for p in curve]
                 ys = [float(p["effect"]) for p in curve]
                 lo = [float((p.get("ci95") or [p["effect"], p["effect"]])[0]) for p in curve]
                 hi = [float((p.get("ci95") or [p["effect"], p["effect"]])[1]) for p in curve]
@@ -169,7 +189,7 @@ def generate_figures(state: dict[str, Any], out_dir: Path, stem: str) -> dict[st
                 plt.close(fig)
                 files["fig_dose_response"] = str(path)
                 audit_entries.append({"file": path.name, "kind": "dose_response_spline",
-                                      "feature": dr_rec.get("feature"), "n_points": len(curve),
+                                      "feature": dr_rec.get("feature"), "spline_grid_points": len(curve),
                                       "source": "dose_response"})
             except Exception:  # noqa: BLE001
                 plt.close("all")
@@ -212,7 +232,7 @@ def generate_figures(state: dict[str, Any], out_dir: Path, stem: str) -> dict[st
             plt.close(fig)
             files["fig_calibration"] = str(path)
             audit_entries.append({"file": path.name, "kind": "calibration_curve",
-                                  "feature": cal_rec.get("feature"), "n_bins": len(bins2),
+                                  "feature": cal_rec.get("feature"), "calibration_bin_count": len(bins2),
                                   "source": "incumbent_benchmark"})
         except Exception:  # noqa: BLE001
             plt.close("all")

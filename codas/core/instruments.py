@@ -41,6 +41,17 @@ class Instrument:
     beta: float
     p: float | None = None
     source: str | None = None
+    chrom: str | None = None
+    pos: int | None = None
+
+
+def _norm_chrom(value: Any) -> str | None:
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return None
+    s = str(value).strip()
+    if not s or s.lower() == "nan":
+        return None
+    return s[3:] if s.lower().startswith("chr") else s
 
 
 def from_table(path: str | Path) -> list[Instrument]:
@@ -53,10 +64,13 @@ def from_table(path: str | Path) -> list[Instrument]:
     out = []
     for r in frame.to_dict("records"):
         try:
+            pos_raw = r.get("pos")
+            pos_val = None if (pos_raw is None or pd.isna(pos_raw)) else int(float(pos_raw))
             out.append(Instrument(str(r["construct"]), str(r["variant"]), str(r["effect_allele"]).upper(),
                                   str(r["other_allele"]).upper(), float(r["beta"]),
                                   None if pd.isna(r.get("p")) else float(r["p"]),
-                                  None if pd.isna(r.get("source")) else str(r["source"])))
+                                  None if pd.isna(r.get("source")) else str(r["source"]),
+                                  _norm_chrom(r.get("chrom")), pos_val))
         except (KeyError, TypeError, ValueError):
             continue
     return out
@@ -188,24 +202,57 @@ def gwas_catalog(construct: str, trait: str, *, opener: Any = None, cache: Any =
 
 def align(instruments: list[Instrument], variants: pd.DataFrame) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """Each instrument on the genotype file's counted allele ``a1``: (variant, weight on the a1 dosage, chrom,
-    pos), and the reason each left-out instrument was dropped."""
+    pos), and the reason each left-out instrument was dropped.
+
+    Matches by exact variant ID (rsID) first, then falls back to normalized GRCh38 ``(chrom, pos)`` coordinate
+    matching for genotype files whose IDs are encoded as ``chrN:pos:ref:alt`` (e.g., All of Us v9 microarray)."""
     index = variants.drop_duplicates("id").set_index("id")
+    by_coord: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    if {"chrom", "pos", "id", "a1", "a2"}.issubset(variants.columns):
+        chroms = variants["chrom"].astype(str).str.replace(r"^chr", "", case=False, regex=True)
+        positions = pd.to_numeric(variants["pos"], errors="coerce")
+        for vid, ch, ps, a1, a2 in zip(variants["id"], chroms, positions, variants["a1"], variants["a2"]):
+            if pd.notna(ps):
+                by_coord.setdefault((str(ch), int(ps)), []).append({
+                    "id": str(vid), "chrom": str(ch), "pos": int(ps),
+                    "a1": str(a1).upper(), "a2": str(a2).upper(),
+                })
     kept, dropped = [], {}
     for i in instruments:
-        if i.variant not in index.index:
+        matched_rows: list[dict[str, Any]] = []
+        if i.variant in index.index:
+            r = index.loc[i.variant]
+            matched_rows = [{"id": str(i.variant), "chrom": str(r["chrom"]), "pos": int(r["pos"]),
+                             "a1": str(r["a1"]).upper(), "a2": str(r["a2"]).upper()}]
+        elif i.chrom and i.pos is not None:
+            matched_rows = by_coord.get((_norm_chrom(i.chrom) or "", int(i.pos)), [])
+        if not matched_rows:
             dropped[i.variant] = "not in the genotype file"
             continue
-        row = index.loc[i.variant]
-        a1, a2 = str(row["a1"]).upper(), str(row["a2"]).upper()
-        if {a1, a2} in _AMBIGUOUS:
-            dropped[i.variant] = "strand-ambiguous allele pair"
+        chosen_row = None
+        fail_reason = "alleles do not match the genotype file"
+        for row in matched_rows:
+            a1, a2 = row["a1"], row["a2"]
+            if {a1, a2} in _AMBIGUOUS:
+                fail_reason = "strand-ambiguous allele pair"
+                continue
+            other = a2 if i.effect_allele == a1 else a1 if i.effect_allele == a2 else None
+            if other is None or (i.other_allele not in ("?", other)):
+                continue
+            chosen_row = row
+            break
+        if chosen_row is None:
+            dropped[i.variant] = fail_reason
             continue
-        other = a2 if i.effect_allele == a1 else a1 if i.effect_allele == a2 else None
-        if other is None or (i.other_allele not in ("?", other)):
-            dropped[i.variant] = "alleles do not match the genotype file"
-            continue
-        kept.append({"variant": i.variant, "weight": i.beta if i.effect_allele == a1 else -i.beta,
-                     "chrom": str(row["chrom"]), "pos": int(row["pos"]), "p": i.p, "source": i.source})
+        kept.append({
+            "variant": chosen_row["id"],
+            "rsid": i.variant,
+            "weight": i.beta if i.effect_allele == chosen_row["a1"] else -i.beta,
+            "chrom": str(chosen_row["chrom"]),
+            "pos": int(chosen_row["pos"]),
+            "p": i.p,
+            "source": i.source,
+        })
     return kept, dropped
 
 

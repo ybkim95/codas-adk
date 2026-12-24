@@ -263,10 +263,23 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
         res = _discovery_cox(frame, h, target, survival_time, adjust, int(covariate_imputations))
         return {"discovery_hr": res["hr_per_sd"], "discovery_hr_ci95": res["ci95"], "sign": res["sign"]} if res else {}
 
+    # Hypotheses empirically FALSIFIED during discovery (after deeper checks) should not waste sealed-holdout
+    # LORD++ online-FDR alpha budget. Filtering relies strictly on discovery-split evidence (zero holdout peeking).
+    working_status = {
+        str(w.get("feature")): str(w.get("status") or "").upper()
+        for w in (state.get("working_hypotheses") or [])
+        if isinstance(w, dict) and w.get("feature")
+    }
     hypotheses = []
+    falsified_in_discovery = []
     for h in (state.get("a_priori_hypotheses") or [])[:max_hypotheses]:
-        row = {"feature": h["feature"], "definition": definition(h["feature"]),
-               "direction": 1 if int(h["direction"]) > 0 else -1, **seen(h["feature"]),
+        feat_name = h["feature"]
+        if working_status.get(feat_name) == "FALSIFIED" and h.get("knownness") != "established":
+            falsified_in_discovery.append({"feature": feat_name, "knownness": h.get("knownness"),
+                                           "reason": "falsified in discovery working_hypotheses"})
+            continue
+        row = {"feature": feat_name, "definition": definition(feat_name),
+               "direction": 1 if int(h["direction"]) > 0 else -1, **seen(feat_name),
                "family": "a_priori", "knownness": h.get("knownness"), "construct": h.get("construct"),
                "citation": h.get("citation"), "citations": list(h.get("citations") or []),
                "declared_knownness": h.get("declared_knownness"),
@@ -275,7 +288,7 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
         row.update(prediction(row))
         row.update({k: v for k, v in hazard(row).items() if k != "sign"})
         hypotheses.append(row)
-    registered = {h["feature"] for h in hypotheses}
+    registered = {h["feature"] for h in hypotheses} | {f["feature"] for f in falsified_in_discovery}
     exploratory_cap = max_hypotheses if max_exploratory is None else int(max_exploratory)
     exploratory_pool = [c for c in candidates if c["feature"] not in registered and c["feature"] not in conceded]
     for c in exploratory_pool[:exploratory_cap]:
@@ -317,6 +330,7 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
         "discovery_rounds": len(rounds),
         "discovery_variants_evaluated": sum(int(r.get("evaluated_count") or 0) for r in rounds),
         **({"debated_out": debated_out} if debated_out else {}),
+        **({"falsified_in_discovery": falsified_in_discovery} if falsified_in_discovery else {}),
         "discovery_features_proposed": len(proposed),
         # every phenotype defined on the day-by-day baseline: the holdout computes them by these definitions
         "defined_phenotypes": [d["definition"] for d in defined.values()],
