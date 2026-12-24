@@ -174,6 +174,17 @@ def test_feature_sandbox_security_gates_block_unsafe_code(tmp_path):
     with pytest.raises(feature_sandbox.SandboxError, match="constant"):
         feature_sandbox.verify_and_compute("const_feat", const, days, use_subprocess=False)
 
+    # Legitimate pandas internal lazy imports (e.g. Series.corr(method='spearman')) work without KeyError '__import__'
+    lazy_imp = (
+        "def compute(days):\n"
+        "    return days.groupby('row').apply(lambda g: g['steps'].corr(g['rhr'], method='spearman'), include_groups=False)\n"
+    )
+    ser = feature_sandbox.execute(lazy_imp, days, use_subprocess=False)
+    assert ser.notna().sum() >= 30
+    # Unsafe module via _safe_internal_import still blocked
+    with pytest.raises(ImportError):
+        feature_sandbox._safe_internal_import("os")
+
 
 def test_synthesize_phenotype_tool_blind_then_evolve_and_holdout_replay(tmp_path, monkeypatch):
     monkeypatch.setenv("CODAS_AOU_MODE", "0")

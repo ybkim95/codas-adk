@@ -46,7 +46,25 @@ _FORBIDDEN_NAMES = frozenset({
     "credits", "copyright", "os", "sys", "subprocess", "socket", "urllib", "requests", "pathlib",
     "shutil", "pickle", "marshal", "ctypes", "importlib", "builtins",
 })
+_INTERNAL_IMPORT_ALLOWLIST = frozenset({
+    "numpy", "pandas", "scipy", "math", "re", "warnings", "collections", "itertools", "functools",
+    "operator", "datetime", "decimal", "typing", "numbers", "bisect", "heapq", "statistics",
+    "bottleneck", "numexpr", "dateutil", "pytz", "zoneinfo", "tzdata", "_strptime",
+})
+
+
+def _safe_internal_import(name: str, globals: Any = None, locals: Any = None,
+                          fromlist: tuple = (), level: int = 0) -> Any:
+    """Allowlisted __import__ for pandas/numpy/scipy internal lazy imports only.
+    User code is still blocked from writing import / __import__ by the AST gate."""
+    root = str(name or "").split(".", 1)[0]
+    if level == 0 and root in _INTERNAL_IMPORT_ALLOWLIST:
+        return __import__(name, globals, locals, fromlist, level)
+    raise ImportError(f"import of {name!r} is not permitted in the feature sandbox")
+
+
 _SAFE_BUILTINS: dict[str, Any] = {
+    "__import__": _safe_internal_import,
     "abs": abs, "all": all, "any": any, "bool": bool, "dict": dict, "enumerate": enumerate,
     "float": float, "int": int, "isinstance": isinstance, "len": len, "list": list, "max": max,
     "min": min, "pow": pow, "range": range, "round": round, "set": set, "sorted": sorted,

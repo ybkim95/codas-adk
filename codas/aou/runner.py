@@ -264,13 +264,13 @@ def _publish(paths: dict[str, str], out: Path) -> dict[str, str]:
 STATE_KEYS = ("target_column", "confounder_columns", "excluded_columns", "context_columns", "exclusion_log",
               "confounder_log", "hypotheses", "statistical_interpretation", "ml_interpretation", "critique",
               "defense", "mechanisms", "novelty", "strategy", "artifacts", "report", "rounds", "fact_sheet",
-              "confirmation", "cohort_table", "analyses", "a_priori_hypotheses", "withdrawn_hypotheses",
-              "gap_analysis", "methods_explored", "constraints", "candidate_debates", "lessons", "report_review",
-              "grounding_issues", "verification_audit", "evidence_ledger", "consistency_flags", "preflight",
-              "eda", "signal_map", "quality_rules", "extraction_qc", "literature_evidence", "literature_status",
-              "literature_store", "construct_of", "citations", "data_memo", "data_memo_audit",
-              "hypothesis_attempts", "hypothesis_review", "hypothesis_quality", "defined_phenotypes",
-              "synthesized_phenotypes", "feature_evolution", "scorecard")
+              "confirmation", "cohort_table", "analyses", "analyses_counts", "a_priori_hypotheses",
+              "withdrawn_hypotheses", "gap_analysis", "methods_explored", "constraints", "candidate_debates",
+              "lessons", "report_review", "grounding_issues", "verification_audit", "evidence_ledger",
+              "consistency_flags", "preflight", "eda", "signal_map", "quality_rules", "extraction_qc",
+              "literature_evidence", "literature_status", "literature_store", "construct_of", "citations",
+              "data_memo", "data_memo_audit", "hypothesis_attempts", "hypothesis_review", "hypothesis_quality",
+              "defined_phenotypes", "synthesized_phenotypes", "feature_evolution", "scorecard")
 
 
 def save_outputs(state: dict[str, Any], stem: str, out_dir: str | Path = DEFAULT_OUT_DIR,
@@ -930,6 +930,14 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
         context = ([c.name for c in spec.covariates] + cohort.availability_columns(spec)
                    + ([FOLLOWUP_COLUMN] if is_survival(spec) else []))
         disc_months = monthstore.months_path(csv)
+        disc_panel = cohort.panel_path(csv)
+        has_months = disc_months.exists()
+        has_panel = disc_panel.exists()
+        opt_note = (
+            "Optional longitudinal tables in this run: "
+            f"repeated-measures panel = {'available (may call run_mixed_model)' if has_panel else 'UNAVAILABLE (do NOT call run_mixed_model)'}; "
+            f"monthly trajectory store = {'available (may call run_trajectory_analysis)' if has_months else 'UNAVAILABLE (do NOT call run_trajectory_analysis)'}."
+        )
         cross_mem = memory.summarize_for_prompt(out, exclude_stem=spec.name)
         state = run_agents(csv, goal, on_tool_call, context, recorder=recorder,
                            on_agent=on_agent,
@@ -939,17 +947,17 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
                                   "survival_time_column": FOLLOWUP_COLUMN if is_survival(spec) else "",
                                   "prior_lessons": list(lessons or []),
                                   "prior_cross_outcome_memory": cross_mem,
+                                  "optional_tables_note": opt_note,
                                   # for the report; the goal states the rules without the sealed controls'
                                   "quality_rules": cohort.quality_rules(spec, negative_controls=True),
                                   "testable_predictions": testable_predictions(spec),
                                   "domain_skill": skills.aou_wearable_skill(spec, label),
                                   **_day_state(csv),
-                                  "months_csv_path": str(disc_months) if disc_months.exists() else "",
+                                  "months_csv_path": str(disc_months) if has_months else "",
                                   "month_block_days": monthstore.block_days(spec) if spec.month_store is not None else 30,
                                   "cohort_lag_days": int(spec.lag_days),
                                   "extraction_qc": _extraction_qc(csv), **evidence,
-                                  "panel_csv_path": (str(cohort.panel_path(csv)) if cohort.panel_path(csv).exists()
-                                                     else ""), **(extra_state or {})})
+                                  "panel_csv_path": str(disc_panel) if has_panel else "", **(extra_state or {})})
         if checked is not None:
             state["preflight"] = checked
         _save_agents(out, spec.name, key, state, recorder)

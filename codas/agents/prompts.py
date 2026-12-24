@@ -24,6 +24,7 @@ The task (from the user): {goal?}
 Analysis design so far: target {target_column?}; confounders {confounder_columns?}; excluded as leakage
 {excluded_columns?}; adjustment-only columns {context_columns?}; constraints from the gap finder
 {constraints?}. Columns in the dataset: {dataset_columns?}
+{optional_tables_note?}
 Lessons from earlier analyses of other outcomes on this cohort (shown only once registration has closed):
 {cohort_lessons?}
 {cross_outcome_memory?}
