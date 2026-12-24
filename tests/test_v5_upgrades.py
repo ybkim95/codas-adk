@@ -556,6 +556,9 @@ def test_harness_loop_graph_hardening_guards(monkeypatch):
     assert callbacks.before_tool_guardrail(dummy_tool, {"by": "age"}, tctx) is None
     blocked = callbacks.before_tool_guardrail(dummy_tool, {"by": "bmi"}, tctx)
     assert blocked is not None and "budget for this agent turn" in blocked["error"]
+    # Terminal commit tools (e.g. register_hypotheses) are NEVER blocked by the exploration turn cap
+    commit_tool = SimpleNamespace(name="register_hypotheses")
+    assert callbacks.before_tool_guardrail(commit_tool, {}, tctx) is None
     callbacks._TURN_TOOL_COUNTS.clear()
 
     # 8c. Harness self-healing guard: CandidateDebate nudges judge once when record_debate was omitted

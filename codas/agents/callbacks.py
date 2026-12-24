@@ -36,13 +36,20 @@ ALLOWED_DATA_ROOTS = [
 SEALED_DIR_NAME = "sealed"
 _TURN_TOOL_COUNTS: dict[tuple[str, str, str, int], int] = {}
 _MAX_TRACKED_TURNS = 2000
+# Commit / registration / recording tools are NEVER blocked by the per-turn exploration cap so an agent
+# that spent calls searching literature or iterating features can always record its final design/verdict.
+_TURN_CAP_EXEMPT = frozenset({
+    "set_target", "record_data_memo", "declare_confounders", "exclude_features",
+    "register_hypotheses", "withdraw_hypothesis", "record_hypothesis_review",
+    "record_gap_analysis", "record_debate", "record_lessons",
+})
 
 
 def _max_tools_per_turn() -> int:
     try:
-        return max(0, int(os.getenv("CODAS_MAX_TOOLS_PER_TURN", "14")))
+        return max(0, int(os.getenv("CODAS_MAX_TOOLS_PER_TURN", "24")))
     except ValueError:
-        return 14
+        return 24
 
 
 def _is_allowed_path(value: str) -> bool:
@@ -65,7 +72,8 @@ def before_tool_guardrail(tool: Any, args: dict[str, Any], tool_context: Any) ->
             "allowed_roots": [str(root) for root in ALLOWED_DATA_ROOTS],
         }
     cap = _max_tools_per_turn()
-    if cap > 0 and tool_context is not None:
+    tool_name = str(getattr(tool, "name", "") or "")
+    if cap > 0 and tool_context is not None and tool_name not in _TURN_CAP_EXEMPT:
         inv = str(getattr(tool_context, "invocation_id", "") or "")
         agent_name = str(getattr(tool_context, "agent_name", "") or "")
         branch = str(getattr(tool_context, "branch", "") or "")

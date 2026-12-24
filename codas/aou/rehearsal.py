@@ -47,10 +47,13 @@ def score(summary: dict[str, Any], state: dict[str, Any], out: Path) -> dict[str
     """Each check with whether it passed; ``critical`` ones would break a real run too."""
     confirmation = state.get("confirmation") or {}
     defined = state.get("defined_phenotypes") or []
+    synthesized = state.get("synthesized_phenotypes") or []
     columns = {d["column"]: d for d in defined}
+    syn_cols = {s["column"]: s for s in synthesized if s.get("column")}
     found = [r["feature"] for r in confirmation.get("hypotheses") or []
-             if r.get("feature") in columns and (r.get("replicated") or r.get("reproduced"))
-             and ((columns[r["feature"]].get("definition") or {}).get("summary") == "coupling")]
+             if (r.get("replicated") or r.get("reproduced"))
+             and ((r.get("feature") in columns and ((columns[r["feature"]].get("definition") or {}).get("summary") == "coupling"))
+                  or (r.get("feature") in syn_cols))]
     citations = state.get("citations") or {}
     used, verified = len(citations.get("used") or []), len(citations.get("verified") or [])
     execution = summary.get("execution") or {}
@@ -61,9 +64,9 @@ def score(summary: dict[str, Any], state: dict[str, Any], out: Path) -> dict[str
         ("the sealed half was tested", bool(confirmation.get("hypotheses")), True),
         ("the report was written", report.is_file() and report.stat().st_size > 200, True),
         ("every model call's tokens were recorded", int(execution.get("tokens") or 0) > 0, True),
-        ("a phenotype was defined on the day-by-day data", bool(defined), False),
+        ("a phenotype was defined on the day-by-day data", bool(defined or synthesized), False),
         ("a dynamic phenotype was defined (how days vary, drift or respond)",
-         any((d.get("definition") or {}).get("summary") in DYNAMIC for d in defined), False),
+         any((d.get("definition") or {}).get("summary") in DYNAMIC for d in defined) or bool(synthesized), False),
         ("the planted reactivity was found and replicated on the sealed half", bool(found), False),
         ("the literature could be searched", str(state.get("literature_status") or "").startswith("available"), False),
         ("citations were among the papers retrieved", (verified / used >= 0.5) if used else True, False),

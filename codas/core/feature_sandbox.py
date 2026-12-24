@@ -34,8 +34,8 @@ from scipy import stats
 
 from codas.core.statistics import safe_spearman
 
-MAX_CODE_CHARS = 4000
-MAX_AST_NODES = 300
+MAX_CODE_CHARS = 8000
+MAX_AST_NODES = 1200
 DEFAULT_TIMEOUT_S = 25.0
 _SLUG_RE = re.compile(r"[^a-z0-9_]+")
 
