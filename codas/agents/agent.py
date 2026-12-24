@@ -335,7 +335,10 @@ def _agent(
         before_model_callback=before_model_logger,
         include_contents=include_contents,
         generate_content_config=types.GenerateContentConfig(
-            thinking_config=types.ThinkingConfig(thinking_level=thinking or model_tiers.THINKING[tier])),
+            thinking_config=types.ThinkingConfig(
+                thinking_level=thinking or model_tiers.THINKING[tier],
+                include_thoughts=True,
+            )),
     )
     if tools:
         kwargs.update(

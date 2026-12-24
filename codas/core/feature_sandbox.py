@@ -183,29 +183,37 @@ def execute(code: str, days: pd.DataFrame, *, timeout_s: float = DEFAULT_TIMEOUT
 
 def split_half_reliability(code: str, days: pd.DataFrame, *, timeout_s: float = DEFAULT_TIMEOUT_S,
                            use_subprocess: bool = True) -> float | None:
-    """Outcome-blind odd/even-day split-half reliability (Spearman-Brown ICC) of a synthesized feature."""
+    """Outcome-blind temporal split-half reliability (Spearman-Brown ICC) of a synthesized feature.
+
+    Splits each participant's baseline into contiguous first half vs second half (preserving consecutive-day
+    lags and autocorrelation), falling back to odd/even days if contiguous halves are underpowered."""
     if "day" not in days.columns or len(days) < 60:
         return None
     day_int = pd.to_numeric(days["day"], errors="coerce")
-    even = days.loc[(day_int % 2) == 0]
-    odd = days.loc[(day_int % 2) == 1]
-    if even.empty or odd.empty:
-        return None
-    try:
-        s_even = execute(code, even, timeout_s=timeout_s, use_subprocess=use_subprocess)
-        s_odd = execute(code, odd, timeout_s=timeout_s, use_subprocess=use_subprocess)
-    except SandboxError:
-        return None
-    both = pd.concat([s_even.rename("a"), s_odd.rename("b")], axis=1).dropna()
-    if len(both) < 25:
-        return None
-    r, _p, _n = safe_spearman(both["a"], both["b"])
-    if not math.isfinite(r):
-        return None
-    if r <= -0.99:
-        return 0.0
-    sb = (2.0 * r) / (1.0 + r) if r > 0 else r
-    return round(float(max(-1.0, min(1.0, sb))), 4)
+    med_day = day_int.groupby(days["row"]).transform("median")
+    splits = [
+        (days.loc[day_int < med_day], days.loc[day_int >= med_day]),
+        (days.loc[(day_int % 2) == 0], days.loc[(day_int % 2) == 1]),
+    ]
+    for half_a, half_b in splits:
+        if half_a.empty or half_b.empty:
+            continue
+        try:
+            sa = execute(code, half_a, timeout_s=timeout_s, use_subprocess=use_subprocess)
+            sb_s = execute(code, half_b, timeout_s=timeout_s, use_subprocess=use_subprocess)
+        except SandboxError:
+            continue
+        both = pd.concat([sa.rename("a"), sb_s.rename("b")], axis=1).dropna()
+        if len(both) < 25:
+            continue
+        r, _p, _n = safe_spearman(both["a"], both["b"])
+        if not math.isfinite(r):
+            continue
+        if r <= -0.99:
+            return 0.0
+        sb = (2.0 * r) / (1.0 + r) if r > 0 else r
+        return round(float(max(-1.0, min(1.0, sb))), 4)
+    return None
 
 
 def verify_and_compute(name: str, code: str, days: pd.DataFrame, *, min_rows: int = 30,
