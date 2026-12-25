@@ -65,6 +65,24 @@ def _attach_period_constructs(panel: pd.DataFrame) -> tuple[pd.DataFrame, list[s
         )
         added.append("v10_activity_conditioned_hr_load")
 
+    # Period realization of V10-B Activity-Conditioned Cardiac Cost: elevated HR-zone minutes orthogonalized
+    # against physical movement volume (steps + very/fairly/lightly active minutes)!
+    if {"hrfatburn_minute_in_zone_mean", "act_steps_mean"} <= set(df.columns):
+        hr_zone = pd.to_numeric(df["hrfatburn_minute_in_zone_mean"], errors="coerce").clip(lower=0.0)
+        if "hrcardio_minute_in_zone_mean" in df.columns:
+            hr_zone = hr_zone + pd.to_numeric(df["hrcardio_minute_in_zone_mean"], errors="coerce").fillna(0.0).clip(lower=0.0)
+        vols = [df[c] for c in ("act_steps_mean", "act_very_active_minutes_mean", "act_fairly_active_minutes_mean", "act_lightly_active_minutes_mean") if c in df.columns]
+        df["v10_activity_conditioned_hr_zone_burden"] = temporal_grammar.orthogonalize_volume(
+            np.log1p(hr_zone), *vols, degree=2
+        )
+        added.append("v10_activity_conditioned_hr_zone_burden")
+
+    if {"mainsleep_minute_awake_mean", "mainsleep_minute_in_bed_mean"} <= set(df.columns):
+        bed = pd.to_numeric(df["mainsleep_minute_in_bed_mean"], errors="coerce").where(lambda s: s >= 120.0)
+        awk = pd.to_numeric(df["mainsleep_minute_awake_mean"], errors="coerce").clip(lower=0.0)
+        df["v10_sleep_wake_fragmentation"] = awk / bed
+        added.append("v10_sleep_wake_fragmentation")
+
     if {"act_very_active_minutes_mean", "act_fairly_active_minutes_mean", "act_lightly_active_minutes_mean", "act_steps_mean"} <= set(df.columns):
         mvpa = pd.to_numeric(df["act_very_active_minutes_mean"], errors="coerce").clip(lower=0) + pd.to_numeric(
             df["act_fairly_active_minutes_mean"], errors="coerce"
@@ -154,8 +172,9 @@ def run_reassessment(run_dir: Path) -> dict[str, Any]:
         "act_steps_sd",
         "act_very_active_minutes_mean",
         "act_sedentary_minutes_mean",
-        "hr_mean_mean",
-        "sleep_asleep_minutes_mean",
+        "hrfatburn_minute_in_zone_mean",
+        "hrcardio_minute_in_zone_mean",
+        "mainsleep_minute_asleep_mean",
     ]
 
     for panel_path in sorted(run_dir.glob("v*_*.*panel.csv")):
@@ -214,9 +233,16 @@ def run_reassessment(run_dir: Path) -> dict[str, Any]:
             })
 
         # V10-C Prospective Preclinical Transition (earlier -> index Δfeature predicting future index -> future Δtarget)
-        for cand_f in [c for c in ("v10_activity_conditioned_hr_load", "v10_allometric_step_disp", "v10_mvpa_persistence_orth", "hr_mean_mean", "act_steps_mean") if c in panel_df.columns]:
+        m1_panel_wear = [
+            c for c in ("act_steps_mean", "act_very_active_minutes_mean", "act_sedentary_minutes_mean",
+                        "mainsleep_minute_asleep_mean")
+            if c in panel_df.columns
+        ]
+        for cand_f in [c for c in ("v10_activity_conditioned_hr_zone_burden", "v10_sleep_wake_fragmentation", "v10_allometric_step_disp", "v10_mvpa_persistence_orth", "hrfatburn_minute_in_zone_mean", "act_steps_mean") if c in panel_df.columns]:
             tr_res = transition_engine.evaluate_preclinical_transition(
-                panel_df, feature=cand_f, target=target, n_boot=300, seed=42
+                panel_df, feature=cand_f, target=target,
+                m1_wearable_cols=[w for w in m1_panel_wear if w != cand_f],
+                n_boot=300, seed=42,
             )
             v10c_transitions.append({"stem": stem, **tr_res})
 
