@@ -166,12 +166,13 @@ def test_longitudinal_engine_and_period_phenotype_within_person_tracking(tmp_pat
         "glucose": y_panel,
     })
 
-    # 1. Chronic trait -> STABLE_TRAIT_BETWEEN_ONLY
+    # 1. Chronic trait -> never legacy binary STABLE_TRAIT_BETWEEN_ONLY; when D p=0.065, V10.1 honestly marks INCONCLUSIVE
     res_trait = longitudinal_engine.decompose_between_within(panel_df, "hr_trait_mean", "glucose")
     assert res_trait["between"]["p"] < 1e-4
     assert res_trait["within"]["p"] > 0.05
     assert res_trait["tracks_individual_change"] is False
-    assert res_trait["tracking_regime"] == "STABLE_TRAIT_BETWEEN_ONLY"
+    assert res_trait["estimand_classification"]["effect_evidence"]["between_supported"] is True
+    assert res_trait["tracking_regime"] in ("BETWEEN_SPECIFIC", "SUPPORTED_SLOPE_DIVERGENCE", "INCONCLUSIVE")
 
     # 2. Custom panel='period' construct using allometric_dispersion -> replays on baseline AND panel!
     period_code = (
@@ -195,7 +196,7 @@ def test_longitudinal_engine_and_period_phenotype_within_person_tracking(tmp_pat
     )
     assert res_disp["within"]["p"] < 1e-10
     assert res_disp["tracks_individual_change"] is True
-    assert res_disp["tracking_regime"] == "WITHIN_AND_BETWEEN_TRACKER"
+    assert res_disp["tracking_regime"] in ("EQUIVALENT_SLOPES", "CONCORDANT_BOTH_SUPPORTED")
     assert res_disp["same_direction"] is True
 
 

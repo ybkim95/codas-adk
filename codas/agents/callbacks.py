@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -72,30 +73,124 @@ _PREVENTABLE_FAILURES = frozenset({
 })
 
 
-def classify_tool_error(tool_name: str, error_msg: str) -> str:
-    """Classify a tool error message into a deterministic ToolFailureType."""
+def classify_tool_error_multi(tool_name: str, error_msg: str) -> tuple[str, list[str]]:
+    """Return ``(primary_cause, all_matched_causes)`` so every error event has a 1:1 unique primary cause
+    while preserving secondary diagnostic labels (reconciling V9's 44 events vs 49 multi-label/turn-cap counts)."""
     msg = str(error_msg or "").lower()
-    if "tool call budget" in msg or "budget" in msg and "exhausted" in msg:
-        return ToolFailureType.BUDGET_EXCEEDED
-    if "timeout" in msg or "timed out" in msg or "exceeded" in msg and "s timeout" in msg:
-        return ToolFailureType.TIMEOUT
-    if "disallowed" in msg or "sandbox" in msg and ("rejected" in msg or "syntax" in msg or "must return" in msg):
-        return ToolFailureType.SANDBOX_REJECTION
-    if "not a column" in msg or "unknown feature" in msg or "no monthly trajectory column" in msg or "not in" in msg and "column" in msg:
-        return ToolFailureType.MISSING_COLUMN
+    matched: list[str] = []
+    if "tool call budget" in msg or ("budget" in msg and "exhausted" in msg):
+        matched.append(ToolFailureType.BUDGET_EXCEEDED)
+    if "timeout" in msg or "timed out" in msg or ("exceeded" in msg and "s timeout" in msg):
+        matched.append(ToolFailureType.TIMEOUT)
+    if "disallowed" in msg or ("sandbox" in msg and ("rejected" in msg or "syntax" in msg or "must return" in msg)):
+        matched.append(ToolFailureType.SANDBOX_REJECTION)
+    if "not a column" in msg or "unknown feature" in msg or "no monthly trajectory column" in msg or ("not in" in msg and "column" in msg):
+        matched.append(ToolFailureType.MISSING_COLUMN)
     if "too few" in msg or "insufficient" in msg or "no observations" in msg or "fewer than" in msg or "zero variance" in msg:
-        return ToolFailureType.INSUFFICIENT_DATA
+        matched.append(ToolFailureType.INSUFFICIENT_DATA)
     if "converge" in msg or "singular" in msg or "not estimable" in msg or "non-finite" in msg:
-        return ToolFailureType.NUMERICAL_FAILURE
+        matched.append(ToolFailureType.NUMERICAL_FAILURE)
     if "connection" in msg or "http" in msg or "429" in msg or "temporarily unavailable" in msg or "network" in msg:
-        return ToolFailureType.EXTERNAL_API_ERROR
+        matched.append(ToolFailureType.EXTERNAL_API_ERROR)
     if "registration" in msg or "premature" in msg or "already registered" in msg or "at most" in msg or "outcome-blind" in msg:
-        return ToolFailureType.EXPECTED_REJECTION
+        matched.append(ToolFailureType.EXPECTED_REJECTION)
     if "requires a time-to-event" in msg or "no competing-event" in msg or "no discovery-share" in msg:
-        return ToolFailureType.STATISTICAL_ASSUMPTION
+        matched.append(ToolFailureType.STATISTICAL_ASSUMPTION)
     if "attributeerror" in msg or "nameerror" in msg or "typeerror" in msg or "keyerror" in msg or "valueerror" in msg:
-        return ToolFailureType.IMPLEMENTATION_ERROR
-    return ToolFailureType.INVALID_ARGUMENT
+        matched.append(ToolFailureType.IMPLEMENTATION_ERROR)
+    if not matched:
+        matched.append(ToolFailureType.INVALID_ARGUMENT)
+    return matched[0], matched
+
+
+def classify_tool_error(tool_name: str, error_msg: str) -> str:
+    """Classify a tool error message into its unique deterministic primary ToolFailureType."""
+    primary, _ = classify_tool_error_multi(tool_name, error_msg)
+    return primary
+
+
+def _record_tool_event_in_state(
+    tool_context: Any,
+    *,
+    tool_name: str,
+    args: dict[str, Any] | None,
+    disposition: str,
+    error_msg: str = "",
+    stage: str = "after_tool",
+) -> dict[str, Any] | None:
+    """Record a 1:1 Event-ID-keyed tool telemetry entry into ``state['tool_event_ledger']`` and update
+    ``state['tool_error_telemetry']`` (guaranteeing ``total == sum(by_type.values()) == len(error_event_ids)``)."""
+    st = getattr(tool_context, "state", None)
+    if st is None or not hasattr(st, "get"):
+        return None
+    call_id = str(getattr(tool_context, "function_call_id", "") or "")
+    agent_name = str(getattr(tool_context, "agent_name", "") or "unknown")
+    round_no = len(st.get("rounds") or [])
+    args_clean = {k: v for k, v in (args or {}).items() if k != "csv_path"}
+    sig = hashlib.sha256(json.dumps([agent_name, round_no, tool_name, args_clean], sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
+
+    ledger = list(st.get("tool_event_ledger") or [])
+    seen_ids = {e.get("event_id"): i for i, e in enumerate(ledger) if isinstance(e, dict) and e.get("event_id")}
+    event_id = call_id or f"evt_{len(ledger) + 1:04d}_{sig[:6]}"
+    if event_id in seen_ids:
+        return ledger[seen_ids[event_id]]
+
+    prior_same = [e for e in ledger if isinstance(e, dict) and e.get("call_signature") == sig]
+    is_retry = len(prior_same) > 0
+    retry_of = prior_same[0].get("event_id") if is_retry else None
+
+    primary_cause: str | None = None
+    multi_causes: list[str] = []
+    if disposition in ("GENUINE_FAILURE", "EXPECTED_REJECTION"):
+        primary_cause, multi_causes = classify_tool_error_multi(tool_name, error_msg)
+        if primary_cause == ToolFailureType.EXPECTED_REJECTION:
+            disposition = "EXPECTED_REJECTION"
+
+    entry = {
+        "event_id": event_id,
+        "agent": agent_name,
+        "round": round_no,
+        "tool": tool_name,
+        "stage": stage,
+        "disposition": disposition,
+        "is_retry": is_retry,
+        "attempt_number": len(prior_same) + 1,
+        "retry_of_event_id": retry_of,
+        "call_signature": sig,
+        "primary_cause": primary_cause,
+        "multi_label_causes": multi_causes,
+    }
+    ledger.append(entry)
+    st["tool_event_ledger"] = ledger[-1000:]
+
+    if disposition in ("GENUINE_FAILURE", "EXPECTED_REJECTION") and primary_cause is not None:
+        tel = dict(st.get("tool_error_telemetry") or {})
+        by_type = dict(tel.get("by_type") or {})
+        by_tool = dict(tel.get("by_tool") or {})
+        multi_counts = dict(tel.get("multi_label_cause_assignments") or {})
+        by_disp = dict(tel.get("by_disposition") or {})
+        by_type[primary_cause] = int(by_type.get(primary_cause, 0)) + 1
+        by_tool[tool_name] = int(by_tool.get(tool_name, 0)) + 1
+        for mc in multi_causes:
+            multi_counts[mc] = int(multi_counts.get(mc, 0)) + 1
+        by_disp[disposition] = int(by_disp.get(disposition, 0)) + 1
+        tel["total"] = int(tel.get("total", 0)) + 1
+        tel["retries"] = int(tel.get("retries", 0)) + (1 if is_retry else 0)
+        tel["preventable"] = int(tel.get("preventable", 0)) + (1 if primary_cause in _PREVENTABLE_FAILURES else 0)
+        tel["by_type"] = by_type
+        tel["by_tool"] = by_tool
+        tel["by_disposition"] = by_disp
+        tel["multi_label_cause_assignments"] = multi_counts
+        st["tool_error_telemetry"] = tel
+    elif disposition == "BLOCKED":
+        blk = dict(st.get("tool_blocked_telemetry") or {"total": 0, "retries": 0, "by_tool": {}})
+        by_t = dict(blk.get("by_tool") or {})
+        by_t[tool_name] = int(by_t.get(tool_name, 0)) + 1
+        blk["total"] = int(blk.get("total", 0)) + 1
+        blk["retries"] = int(blk.get("retries", 0)) + (1 if is_retry else 0)
+        blk["by_tool"] = by_t
+        st["tool_blocked_telemetry"] = blk
+    return entry
 
 
 def _max_tools_per_turn() -> int:
@@ -139,14 +234,19 @@ def _turn_budget_key(tool_context: Any) -> tuple[str, str, str, int, str] | None
 def before_tool_guardrail(tool: Any, args: dict[str, Any], tool_context: Any) -> dict[str, Any] | None:
     """Prevent ADK tools from reading arbitrary local files and cap runaway tool-call loops per turn."""
     csv_path = args.get("csv_path")
+    tool_name = str(getattr(tool, "name", tool) or "")
     if csv_path and not _is_allowed_path(str(csv_path)):
-        LOGGER.warning("Blocked tool %s from accessing %s", getattr(tool, "name", tool), csv_path)
+        LOGGER.warning("Blocked tool %s from accessing %s", tool_name, csv_path)
+        err_msg = "Path is outside CoDaS allowed data roots."
+        _record_tool_event_in_state(
+            tool_context, tool_name=tool_name, args=args,
+            disposition="GENUINE_FAILURE", error_msg=f"disallowed path: {err_msg}", stage="before_tool_guardrail",
+        )
         return {
-            "error": "Path is outside CoDaS allowed data roots.",
+            "error": err_msg,
             "allowed_roots": [str(root) for root in ALLOWED_DATA_ROOTS],
         }
     cap = _max_tools_per_turn()
-    tool_name = str(getattr(tool, "name", "") or "")
     if cap > 0 and tool_context is not None and tool_name not in _TURN_CAP_EXEMPT:
         key = _turn_budget_key(tool_context)
         if key is not None:
@@ -156,10 +256,15 @@ def before_tool_guardrail(tool: Any, args: dict[str, Any], tool_context: Any) ->
                 _TURN_TOOL_COUNTS.pop(next(iter(_TURN_TOOL_COUNTS)))
             if n > cap:
                 LOGGER.warning("Tool turn cap (%d) reached for %s", cap, key[1])
-                return {
-                    "error": f"Tool call budget for this agent turn ({cap}) reached; synthesize your findings "
-                             "from the results already returned instead of calling more tools.",
-                }
+                err_msg = (
+                    f"Tool call budget for this agent turn ({cap}) reached; synthesize your findings "
+                    "from the results already returned instead of calling more tools."
+                )
+                _record_tool_event_in_state(
+                    tool_context, tool_name=tool_name, args=args,
+                    disposition="GENUINE_FAILURE", error_msg=err_msg, stage="before_tool_guardrail",
+                )
+                return {"error": err_msg}
     LOGGER.info("Tool start: %s args=%s", getattr(tool, "name", tool), {k: v for k, v in args.items() if k != "csv_path"})
     return None
 
@@ -170,30 +275,30 @@ def after_tool_logger(
     """Log deterministic tool completion, classify tool errors into ``tool_error_telemetry``,
     warn agents when turn tool budget is nearly exhausted, and enforce AoU small-cell masking."""
     tool_name = str(getattr(tool, "name", tool) or "")
-    is_err = (
-        isinstance(tool_response, dict)
-        and bool(tool_response.get("error"))
-        and tool_response.get("status") != "BLOCKED"
-    )
-    status = "blocked" if (isinstance(tool_response, dict) and tool_response.get("status") == "BLOCKED") else ("error" if is_err else "ok")
+    is_blocked = isinstance(tool_response, dict) and tool_response.get("status") == "BLOCKED"
+    is_err = isinstance(tool_response, dict) and bool(tool_response.get("error")) and not is_blocked
+    status = "blocked" if is_blocked else ("error" if is_err else "ok")
     LOGGER.info("Tool end: %s status=%s", tool_name, status)
 
     st = getattr(tool_context, "state", None)
     enriched: dict[str, Any] | None = None
     if st is not None and hasattr(st, "get"):
-        if is_err:
-            err_kind = classify_tool_error(tool_name, str(tool_response.get("error") or ""))
-            tel = dict(st.get("tool_error_telemetry") or {})
-            by_type = dict(tel.get("by_type") or {})
-            by_tool = dict(tel.get("by_tool") or {})
-            by_type[err_kind] = int(by_type.get(err_kind, 0)) + 1
-            by_tool[tool_name] = int(by_tool.get(tool_name, 0)) + 1
-            tel["total"] = int(tel.get("total", 0)) + 1
-            tel["preventable"] = int(tel.get("preventable", 0)) + (1 if err_kind in _PREVENTABLE_FAILURES else 0)
-            tel["by_type"] = by_type
-            tel["by_tool"] = by_tool
-            st["tool_error_telemetry"] = tel
-            enriched = {**tool_response, "error_type": err_kind}
+        disp = "BLOCKED" if is_blocked else ("GENUINE_FAILURE" if is_err else "OK")
+        ev = _record_tool_event_in_state(
+            tool_context,
+            tool_name=tool_name,
+            args=args,
+            disposition=disp,
+            error_msg=str((tool_response or {}).get("error") or "") if is_err else "",
+            stage="after_tool_logger",
+        )
+        if is_err and ev is not None:
+            enriched = {
+                **tool_response,
+                "error_type": ev.get("primary_cause"),
+                "event_id": ev.get("event_id"),
+                "is_retry": ev.get("is_retry"),
+            }
         # Surface remaining turn budget warning when <= 5 exploration calls remain so agents synthesize cleanly.
         cap = _max_tools_per_turn()
         if cap > 0 and tool_name not in _TURN_CAP_EXEMPT and isinstance(tool_response, dict):

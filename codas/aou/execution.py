@@ -235,12 +235,30 @@ class ExecutionPlugin(BasePlugin):
     @_quietly
     async def after_tool_callback(self, *, tool: Any, tool_args: dict[str, Any], tool_context: Any,
                                   result: dict[str, Any]) -> None:
-        self.calls.append(self._tool_record(tool, tool_context, bool(isinstance(result, dict) and result.get("error"))))
+        is_blocked = isinstance(result, dict) and result.get("status") == "BLOCKED"
+        is_error = bool(isinstance(result, dict) and result.get("error") and not is_blocked)
+        rec = self._tool_record(tool, tool_context, is_error)
+        rec["event_id"] = getattr(tool_context, "function_call_id", None)
+        rec["blocked"] = is_blocked
+        self.calls.append(rec)
 
     @_quietly
     async def on_tool_error_callback(self, *, tool: Any, tool_args: dict[str, Any], tool_context: Any,
                                      error: Exception) -> None:
-        self.calls.append(self._tool_record(tool, tool_context, _error_text(error)))
+        from codas.agents.callbacks import _record_tool_event_in_state
+
+        err_txt = _error_text(error)
+        _record_tool_event_in_state(
+            tool_context,
+            tool_name=str(getattr(tool, "name", tool) or ""),
+            args=tool_args,
+            disposition="GENUINE_FAILURE",
+            error_msg=err_txt,
+            stage="on_tool_error_exception",
+        )
+        rec = self._tool_record(tool, tool_context, err_txt)
+        rec["event_id"] = getattr(tool_context, "function_call_id", None)
+        self.calls.append(rec)
 
     # --- shared-memory writes ------------------------------------------------------------------
     @_quietly
