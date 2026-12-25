@@ -225,6 +225,11 @@ def run_reassessment(run_dir: Path) -> dict[str, Any]:
             sub_t = panel_df[["person_index", "days_from_start", target]].apply(pd.to_numeric, errors="coerce").dropna()
             cnts = sub_t.groupby("person_index")[target].transform("size")
             sub6 = sub_t.loc[cnts >= 6]
+            uniq_p6 = np.sort(sub6["person_index"].unique())
+            if len(uniq_p6) > 600:
+                rng_p = np.random.default_rng(42)
+                sampled_p6 = set(rng_p.choice(uniq_p6, size=600, replace=False).tolist())
+                sub6 = sub6.loc[sub6["person_index"].isin(sampled_p6)]
             regime_counts = {"no_change": 0, "gradual_drift": 0, "changepoint_transition": 0}
             n_eval = 0
             for _, g in sub6.groupby("person_index"):

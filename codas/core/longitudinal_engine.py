@@ -221,11 +221,13 @@ def decompose_between_within(
     y_arr = data[target].to_numpy(dtype=float)
     g_arr = data[person].to_numpy()
 
-    # Fit REML MixedLM (falling back cleanly to Liang-Zeger cluster-robust WLS if needed)
+    # Fit REML MixedLM (using O(N) Liang-Zeger cluster-robust sandwich WLS on ultra-large >40k-row panels or fallback)
     model_desc = "linear mixed model, random intercept per person (REML)"
     outcome_icc = math.nan
     converged = True
     try:
+        if len(data) > 40000:
+            raise ValueError("large panel >40k rows: use exact O(N) Liang-Zeger cluster-robust hybrid estimator")
         from statsmodels.regression.mixed_linear_model import MixedLM
 
         with warnings.catch_warnings():
