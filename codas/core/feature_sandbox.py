@@ -130,14 +130,20 @@ def validate_code(code: str) -> list[str]:
     return list(dict.fromkeys(problems))
 
 
-def _num_helper(df_or_s: Any, col: str | None = None) -> np.ndarray:
-    """Safe float64 extractor injected into feature_sandbox & CodeAct (`num(df, 'col')` or `num(series)`)."""
+def _num_helper(df_or_s: Any, col: str | None = None) -> pd.Series:
+    """Safe float64 Series extractor injected into feature_sandbox & CodeAct (`num(df, 'col')` or `num(series)`).
+
+    Returns a ``pd.Series`` (float64, preserving index) so BOTH pandas Series methods (``.notna()``,
+    ``.where()``, ``.reindex()``, ``.clip()``, ``.fillna()``) AND NumPy/SciPy array functions work cleanly.
+    """
     if col is not None:
         if not isinstance(df_or_s, pd.DataFrame) or col not in df_or_s.columns:
             avail = list(df_or_s.columns)[:25] if isinstance(df_or_s, pd.DataFrame) else []
             raise KeyError(f"Column {col!r} not in DataFrame; sample available columns: {avail}")
-        return pd.to_numeric(df_or_s[col], errors="coerce").to_numpy(dtype=float)
-    return pd.to_numeric(df_or_s, errors="coerce").to_numpy(dtype=float)
+        return pd.to_numeric(df_or_s[col], errors="coerce").astype(float)
+    if isinstance(df_or_s, pd.Series):
+        return pd.to_numeric(df_or_s, errors="coerce").astype(float)
+    return pd.Series(pd.to_numeric(df_or_s, errors="coerce"), dtype=float)
 
 
 def _exec_in_namespace(code: str, days: pd.DataFrame) -> pd.Series:
@@ -596,9 +602,12 @@ def evolution_fitness(series: pd.Series, frame: pd.DataFrame, target: str, confo
 
 # --- General Analytical CodeAct Sandbox (aggregate-only, zero participant-row leakage) ----------
 
-_MAX_ANALYSIS_SCALARS = 60
-_MAX_ANALYSIS_LIST = 20
+_MAX_ANALYSIS_SCALARS = 120
+_MAX_ANALYSIS_LIST = 25
 _MAX_ANALYSIS_STR = 240
+_MAX_ANALYSIS_DICT_KEYS = 80
+MAX_ANALYSIS_CODE_CHARS = 16000
+MAX_ANALYSIS_AST_NODES = 3000
 
 
 def validate_analysis_code(code: str) -> list[str]:
@@ -606,8 +615,8 @@ def validate_analysis_code(code: str) -> list[str]:
     text = normalize_code(code)
     if not text:
         return ["code is empty"]
-    if len(text) > MAX_CODE_CHARS:
-        return [f"code exceeds {MAX_CODE_CHARS} characters"]
+    if len(text) > MAX_ANALYSIS_CODE_CHARS:
+        return [f"code exceeds {MAX_ANALYSIS_CODE_CHARS} characters"]
     try:
         tree = ast.parse(text, mode="exec")
     except SyntaxError as exc:
@@ -615,8 +624,8 @@ def validate_analysis_code(code: str) -> list[str]:
 
     problems: list[str] = []
     nodes = list(ast.walk(tree))
-    if len(nodes) > MAX_AST_NODES:
-        problems.append(f"code has {len(nodes)} AST nodes (max {MAX_AST_NODES})")
+    if len(nodes) > MAX_ANALYSIS_AST_NODES:
+        problems.append(f"code has {len(nodes)} AST nodes (max {MAX_ANALYSIS_AST_NODES})")
 
     has_analyze = False
     for node in tree.body:
@@ -672,8 +681,8 @@ def _sanitize_aggregate_output(obj: Any, *, _depth: int = 0, _budget: list[int] 
             raise SandboxError(f"analyze(df) list length {len(obj)} exceeds aggregate limit ({_MAX_ANALYSIS_LIST})")
         return [_sanitize_aggregate_output(x, _depth=_depth + 1, _budget=_budget) for x in obj]
     if isinstance(obj, dict):
-        if len(obj) > 30:
-            raise SandboxError("analyze(df) dict exceeds max 30 keys")
+        if len(obj) > _MAX_ANALYSIS_DICT_KEYS:
+            raise SandboxError(f"analyze(df) dict exceeds max {_MAX_ANALYSIS_DICT_KEYS} keys")
         return {str(k)[:60]: _sanitize_aggregate_output(v, _depth=_depth + 1, _budget=_budget) for k, v in obj.items()}
     raise SandboxError(f"analyze(df) returned disallowed type {type(obj).__name__}; return compact dict of aggregates")
 

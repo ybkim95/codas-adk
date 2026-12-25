@@ -24,6 +24,10 @@ _OVERCLAIM_PATTERNS = (
     (re.compile(r"\bdefinitively\s+(?:causes?|prevents?|treats?|cures?)\b", re.I), "unhedged definitive causal claim"),
     (re.compile(r"\bshould\s+be\s+used\s+(?:now\s+)?(?:to\s+diagnose|for\s+clinical\s+screening)\b", re.I),
      "premature clinical screening directive"),
+    (re.compile(r"\b(?:primary\s+)?validated\s+mechanistic\s+biomarkers?\b", re.I),
+     "claims validated mechanistic biomarker from observational data without mechanistic proof"),
+    (re.compile(r"\bmechanistically\s+validated\s+biomarkers?\b", re.I),
+     "claims mechanistic validation without experimental/physiological/genetic proof"),
 )
 
 # Minimum TRIPOD+AI / STROBE reporting sections checked deterministically in the final report.

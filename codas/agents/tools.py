@@ -1126,15 +1126,34 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
       (e.g. ``allometric_dispersion``, ``orthogonalize_volume``) that replays on BOTH baseline cohorts AND
       repeated-measures ``panel.csv`` for longitudinal within-person health-change testing!
     Also pre-injected: ``np``, ``pd``, ``math``, ``scipy_stats``, ``num(df, 'col')``. Pass ``parent_column`` when evolving Gen-1/Gen-2."""
-    from codas.core import claim_adjudicator
+    from codas.core import claim_adjudicator, provenance
 
     state = tool_context.state
     panel_kind = (panel or "day").strip().lower()
+    author_agent = str(getattr(tool_context, "agent_name", "") or "hypotheses_agent")
+    data_scope = (
+        "outcome_blind_phase_a"
+        if registration_open(state)
+        else f"discovery_round_{len(state.get('rounds') or [])}"
+    )
     if panel_kind not in ("day", "hour", "period"):
         return {"error": f"panel must be 'day', 'hour', or 'period', got {panel!r}."}
     path = _resolve_csv_path(state.get("csv_path"), "")
     if path is None or not path.exists():
         return {"error": "No dataset in memory yet: call set_target first."}
+
+    def _log_rejected_mutation(err_msg: str) -> None:
+        with _LOCK:
+            state["hypothesis_provenance_ledger"] = provenance.record_failed_variant(
+                state.get("hypothesis_provenance_ledger"),
+                name=name,
+                formula=code,
+                failure_reason=err_msg,
+                data_access_scope=data_scope,
+                panel=panel_kind,
+                parent_feature=(parent_column or "").strip() or None,
+                author_agent=author_agent,
+            )
 
     if panel_kind == "period":
         base_df = _read_csv_cached(path)
@@ -1155,6 +1174,7 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
                 name, code, base_df, allowed_columns=sig_cols, panel_df=p_df,
             )
         except feature_sandbox.SandboxError as exc:
+            _log_rejected_mutation(str(exc))
             return {"error": f"Synthesized period phenotype rejected: {exc}",
                     "panel": panel_kind, "available_signals": sig_cols}
     elif panel_kind == "hour":
@@ -1165,6 +1185,7 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
         try:
             series, meta = feature_sandbox.verify_and_compute(name, code, panel_df)
         except feature_sandbox.SandboxError as exc:
+            _log_rejected_mutation(str(exc))
             return {"error": f"Synthesized phenotype rejected: {exc}",
                     "panel": panel_kind, "available_signals": sig_cols}
     else:
@@ -1175,6 +1196,7 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
         try:
             series, meta = feature_sandbox.verify_and_compute(name, code, panel_df)
         except feature_sandbox.SandboxError as exc:
+            _log_rejected_mutation(str(exc))
             return {"error": f"Synthesized phenotype rejected: {exc}",
                     "panel": panel_kind, "available_signals": sig_cols}
 
@@ -1280,6 +1302,19 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
                            "in the next discovery round; evolve further via parent_column if fitness or ICC can improve.")
 
         state["synthesized_phenotypes"] = existing + [record]
+        state["hypothesis_provenance_ledger"] = provenance.record_provenance_entry(
+            state.get("hypothesis_provenance_ledger"),
+            feature=col,
+            origin=provenance.ProvenanceOrigin.AI_AUTONOMOUS,
+            data_access_scope=data_scope,
+            formula=code,
+            panel=panel_kind,
+            rationale=rationale,
+            prior_literature=sorted((state.get("literature_store") or {}).keys())[:20],
+            parent_feature=record["parent_column"],
+            generation=int(record["generation"]),
+            author_agent=author_agent,
+        )
         evo_log = list(state.get("feature_evolution") or [])
         evo_log.append({"column": col, "name": record["name"], "parent": record["parent_column"],
                         "generation": record["generation"], "icc": record["reliability_icc"],
@@ -1487,10 +1522,18 @@ def _covariate(frame: pd.DataFrame, design: dict[str, Any], name: str) -> str:
 
 
 def _record(tool_context: ToolContext, tool: str, args: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    import hashlib
+
     result = _json_safe(_sig(result))
+    res_sha = hashlib.sha256(json.dumps(result, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
     with _LOCK:
-        tool_context.state["analyses"] = list(tool_context.state.get("analyses") or []) + [
-            {"tool": tool, "args": args, "result": result,
+        prev = list(tool_context.state.get("analyses") or [])
+        anl_id = f"ANL-{len(prev) + 1:04d}"
+        if isinstance(result, dict):
+            result = {**result, "analysis_id": anl_id, "result_sha256": res_sha}
+        tool_context.state["analyses"] = prev + [
+            {"analysis_id": anl_id, "result_sha256": res_sha, "tool": tool, "args": args, "result": result,
+             "round": max(len(tool_context.state.get("rounds") or []) - 1, 0),
              "confounders": list(tool_context.state.get("confounder_columns") or [])}]
         tool_context.state["analyses_counts"] = analyses_counts(tool_context.state["analyses"])
         digest = analyses_digest(tool_context.state["analyses"])
@@ -1530,7 +1573,11 @@ def run_survival_screen(tool_context: ToolContext, features_csv: str = "") -> di
     treats the event as binary and ignores follow-up time). Defaults to the latest round's candidates."""
     def body(frame, design):
         if not design["time"]:
-            raise _Refused("This outcome has no follow-up time; use the discovery round's rank statistics instead.")
+            return {
+                "status": "BLOCKED",
+                "evidence_grade": "BLOCKED",
+                "reason": "This outcome has no survival follow-up time column; use partial correlation / OLS / repeated-measures panel decomposition instead.",
+            }
         names = _split_csv(features_csv) or design["candidates"]
         data = _with_features(frame, design, names)
         from codas.core.analyses import survival_screen
@@ -1611,11 +1658,16 @@ def run_mixed_model(feature: str, tool_context: ToolContext) -> dict[str, Any]:
     socioeconomic position cannot produce it) and a between-person part. A feature that only tracks a
     stable trait shows a between-person effect and a within-person effect near zero."""
     def body(frame, design):
+        name = feature.strip()
         path = str(tool_context.state.get("panel_csv_path") or "")
         if not path or not Path(path).exists():
-            raise _Refused("No repeated-measures panel is available for this outcome.")
+            return {
+                "feature": name,
+                "status": "BLOCKED",
+                "evidence_grade": "BLOCKED",
+                "reason": "No repeated-measures panel is available for this outcome.",
+            }
         panel = read_csv_dataset(Path(path))
-        name = feature.strip()
         if name in design["blocked_features"]:
             raise _Refused(f"{name} is the target or an adjustment-only column, not a candidate feature.")
         from codas.core.analyses import rebuild_feature
@@ -1623,10 +1675,21 @@ def run_mixed_model(feature: str, tool_context: ToolContext) -> dict[str, Any]:
 
         series = rebuild_feature(panel, name, design["definitions"].get(name))
         if series is None:
-            raise _Refused(f"{name} cannot be built from the panel's columns (period means and SDs of the daily sources).")
+            avail_p = [c for c in panel.columns if c not in ("person_index", "days_from_start", design["target"])][:25]
+            return {
+                "feature": name,
+                "status": "BLOCKED",
+                "evidence_grade": "BLOCKED",
+                "reason": (
+                    f"{name} depends on intraday or daily sequence stores not materialized in the 90-day period "
+                    "panel.csv; within-person tracking is BLOCKED for this feature (do not retry; use panel='period' "
+                    "constructs or period summary columns for longitudinal decomposition)."
+                ),
+                "panel_available_columns": avail_p,
+            }
         panel = panel.assign(**{name: series})
         return mixed_model(panel, name, design["target"], [c for c in ("age", "days_from_start") if c in panel.columns])
-    return _run_analysis(tool_context, "mixed_model", {"feature": feature}, body)
+    return _run_analysis(tool_context, "mixed_model", {"feature": feature.strip()}, body)
 
 
 def run_within_between_decomposition(feature: str, tool_context: ToolContext) -> dict[str, Any]:
@@ -1634,28 +1697,94 @@ def run_within_between_decomposition(feature: str, tool_context: ToolContext) ->
     decomposes ``feature -> target`` into standardized within-person change tracking (``within_std_beta``,
     ``within`` per-SD slope, ``tracks_individual_change``) versus between-person chronic trait differences
     (``between_std_beta``, ``between`` per-SD slope), plus longitudinal ``exposure_icc``,
-    ``raw_within_to_between_slope_ratio``, and ``tracking_regime`` (``WITHIN_AND_BETWEEN_TRACKER``,
+    ``raw_within_to_between_slope_ratio``, ``common_unit_slope_diff`` (D = beta_W_raw - beta_B_raw),
+    Griliches-Hausman reliability-deattenuated slopes, and ``tracking_regime`` (``WITHIN_AND_BETWEEN_TRACKER``,
     ``PURE_WITHIN_PERSON_SENSOR``, ``STABLE_TRAIT_BETWEEN_ONLY``). Supports standard features, ``propose_feature``
     ratios, AND ``synthesize_phenotype(..., panel='period')`` longitudinal constructs."""
     def body(frame, design):
+        name = feature.strip()
         path = str(tool_context.state.get("panel_csv_path") or "")
         if not path or not Path(path).exists():
-            raise _Refused("No repeated-measures panel is available for this outcome.")
+            return {
+                "feature": name,
+                "status": "BLOCKED",
+                "evidence_grade": "BLOCKED",
+                "reason": "No repeated-measures panel is available for this outcome.",
+            }
         panel = read_csv_dataset(Path(path))
-        name = feature.strip()
         if name in design["blocked_features"]:
             raise _Refused(f"{name} is the target or an adjustment-only column, not a candidate feature.")
         from codas.core.longitudinal_engine import decompose_between_within
 
+        qc_rel = ((tool_context.state.get("extraction_qc") or {}).get("reliability") or {}).get(name)
+        win_rel = qc_rel.get("spearman_brown") if isinstance(qc_rel, dict) else (qc_rel if isinstance(qc_rel, (int, float)) else None)
         res = decompose_between_within(
             panel, name, design["target"],
             covariates=[c for c in ("age", "days_from_start") if c in panel.columns],
             definition=design["definitions"].get(name),
+            window_reliability=float(win_rel) if isinstance(win_rel, (int, float)) else None,
         )
         if "error" in res:
-            raise _Refused(str(res["error"]))
+            err_str = str(res["error"])
+            if "cannot be built" in err_str.lower() or "missing required panel" in err_str.lower():
+                avail_p = [c for c in panel.columns if c not in ("person_index", "days_from_start", design["target"])][:25]
+                return {
+                    "feature": name,
+                    "status": "BLOCKED",
+                    "evidence_grade": "BLOCKED",
+                    "reason": (
+                        f"{name} cannot be reconstructed on the 90-day period panel.csv (intraday/day-sequence store "
+                        "not present in period panel). Within-person tracking is BLOCKED; do not retry this feature."
+                    ),
+                    "panel_available_columns": avail_p,
+                }
+            if "too few people" in err_str.lower():
+                return {
+                    "feature": name,
+                    "status": "BLOCKED",
+                    "evidence_grade": "INCONCLUSIVE",
+                    "reason": err_str,
+                }
+            raise _Refused(err_str)
         return res
     return _run_analysis(tool_context, "within_between_decomposition", {"feature": feature.strip()}, body)
+
+
+def run_preclinical_transition_analysis(feature: str, tool_context: ToolContext) -> dict[str, Any]:
+    """V10-C Prospective Preclinical Transition Test on the repeated-measures panel (for continuous clinical
+    biomarkers such as HbA1c, glucose, blood pressure, lipids): tests whether prior within-person physiological
+    deterioration (``delta_feature_prior`` across earlier -> index windows) predicts FUTURE clinical biomarker
+    shift (``future_target_change``) beyond strong linear AND nonlinear GBDT M1 baselines (clinical covariates +
+    index lab + habitual step volume, intensity, sleep, resting HR, and prior lab trend), including within the
+    habitually stable-activity subgroup."""
+    def body(frame, design):
+        name = feature.strip()
+        path = str(tool_context.state.get("panel_csv_path") or "")
+        if not path or not Path(path).exists():
+            return {
+                "feature": name,
+                "status": "BLOCKED",
+                "evidence_grade": "BLOCKED",
+                "reason": "No repeated-measures panel is available for preclinical transition testing on this outcome.",
+            }
+        panel = read_csv_dataset(Path(path))
+        if name in design["blocked_features"]:
+            raise _Refused(f"{name} is the target or an adjustment-only column, not a candidate feature.")
+        from codas.core.analyses import rebuild_feature
+        from codas.core.transition_engine import evaluate_preclinical_transition
+
+        if name not in panel.columns:
+            ser = rebuild_feature(panel, name, design["definitions"].get(name))
+            if ser is None:
+                return {
+                    "feature": name,
+                    "status": "BLOCKED",
+                    "evidence_grade": "BLOCKED",
+                    "reason": f"{name} cannot be reconstructed on the 90-day period panel.csv for preclinical transition testing.",
+                }
+            panel = panel.assign(**{name: ser})
+        return evaluate_preclinical_transition(panel, feature=name, target=design["target"])
+    return _run_analysis(tool_context, "preclinical_transition", {"feature": feature.strip()}, body)
 
 
 def run_incumbent_benchmark(feature: str, tool_context: ToolContext, incumbents_csv: str = "") -> dict[str, Any]:
@@ -1708,14 +1837,28 @@ def run_trajectory_analysis(feature: str, tool_context: ToolContext) -> dict[str
     or a raw monthly block column (e.g. ``act_steps``). Separates early/persistent risk factors (diverging years
     before diagnosis) from late prodromal reverse-causation signals (diverging only immediately prior to diagnosis)."""
     def body(frame, design):
+        name = feature.strip()
         mpath = str(tool_context.state.get("months_csv_path") or "").strip()
         if not mpath or not Path(mpath).exists():
-            raise _Refused("No discovery-share monthly trajectory table is available for this outcome.")
+            return {
+                "feature": name,
+                "status": "BLOCKED",
+                "evidence_grade": "BLOCKED",
+                "reason": "No discovery-share monthly trajectory table is available for this outcome.",
+            }
         if not design["time"]:
-            raise _Refused("Trajectory analysis requires a time-to-event outcome with a follow-up time column.")
+            return {
+                "feature": name,
+                "status": "BLOCKED",
+                "evidence_grade": "BLOCKED",
+                "reason": (
+                    "run_trajectory_analysis applies only to time-to-event survival outcomes; for continuous "
+                    "repeated-measure biomarkers (e.g. glucose, HbA1c, DBP, lipids), use run_within_between_decomposition "
+                    "instead (do not retry run_trajectory_analysis)."
+                ),
+            }
         months = read_csv_dataset(Path(mpath))
         avail_mcols = [c for c in months.columns if c not in ("row", "block", "days")]
-        name = feature.strip()
         if name in avail_mcols:
             # Raw monthly block column passed directly — scale using corresponding baseline *_mean if present.
             baseline_col = f"{name}_mean" if f"{name}_mean" in frame.columns else None
@@ -1739,9 +1882,14 @@ def run_ph_diagnostics(feature: str, tool_context: ToolContext) -> dict[str, Any
     correlation with event time (linear and log-time) and splits follow-up at the median event time to compare
     early vs late Cox hazard ratios. Essential for detecting time-varying hazards and reverse causation."""
     def body(frame, design):
-        if not design["time"]:
-            raise _Refused("Proportional hazards diagnostics require a time-to-event outcome.")
         name = feature.strip()
+        if not design["time"]:
+            return {
+                "feature": name,
+                "status": "BLOCKED",
+                "evidence_grade": "BLOCKED",
+                "reason": "Proportional hazards diagnostics apply only to time-to-event survival outcomes.",
+            }
         data = _with_features(frame, design, [name])
         return clinical_eval.ph_diagnostics(data, name, design["target"], design["time"], design["confounders"])
     return _run_analysis(tool_context, "ph_diagnostics", {"feature": feature.strip()}, body)
@@ -1783,12 +1931,22 @@ def run_competing_risk_analysis(feature: str, tool_context: ToolContext,
     (CIF) compared directly against cause-specific Cox HR when a competing event (e.g., all-cause mortality)
     is present. Flags competing-risk bias if Fine-Gray sHR diverges materially from cause-specific HR."""
     def body(frame, design):
+        name = feature.strip()
         if not design["time"]:
-            raise _Refused("Competing-risk analysis requires a time-to-event outcome.")
+            return {
+                "feature": name,
+                "status": "BLOCKED",
+                "evidence_grade": "BLOCKED",
+                "reason": "Competing-risk analysis applies only to time-to-event survival outcomes.",
+            }
         comp_col = competing_column.strip() or design.get("competing") or ""
         if not comp_col or comp_col not in frame.columns:
-            raise _Refused("No competing-event column (e.g., competing_death) is present in this dataset.")
-        name = feature.strip()
+            return {
+                "feature": name,
+                "status": "BLOCKED",
+                "evidence_grade": "BLOCKED",
+                "reason": "No competing-event column (e.g., competing_death) is present in this dataset.",
+            }
         data = _with_features(frame, design, [name])
         return clinical_eval.competing_risk_analysis(
             data, name, design["target"], design["time"], competing_col=comp_col,
@@ -2041,7 +2199,8 @@ def resolve_conflict(
 
 
 ANALYSIS_TOOLS = [run_survival_screen, run_subgroup_analysis, run_multivariable_model, run_nonlinear_model,
-                  run_dose_response, run_mixed_model, run_within_between_decomposition, run_incumbent_benchmark,
+                  run_dose_response, run_mixed_model, run_within_between_decomposition,
+                  run_preclinical_transition_analysis, run_incumbent_benchmark,
                   run_sensitivity_battery, run_trajectory_analysis, run_ph_diagnostics, run_missingness_audit,
                   run_equity_audit, run_competing_risk_analysis, run_codeact_analysis]
 

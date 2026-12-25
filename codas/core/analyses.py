@@ -517,6 +517,9 @@ def headline(tool: str, result: dict[str, Any]) -> str:
     """A one-line reading of an analysis result, for reports and notebook tables."""
     if "error" in result:
         return f"not run: {result['error']}"
+    if result.get("status") == "BLOCKED":
+        feat_lbl = f"{result['feature']}: " if result.get("feature") else ""
+        return f"{feat_lbl}BLOCKED ({result.get('reason', 'not applicable for this outcome design')})"
     if tool == "survival_screen":
         top = result.get("results") or []
         return "; ".join(f"{r['feature']}: {_effect(r)}, q {_g(r.get('q'))}" for r in top[:4])
@@ -542,6 +545,24 @@ def headline(tool: str, result: dict[str, Any]) -> str:
         return (f"within-person {_g(w.get('estimate'))} ({_g(wci[0])} to {_g(wci[1])}), p {_g(w.get('p'))}; "
                 f"between-person {_g(b.get('estimate'))}, p {_g(b.get('p'))}; {result.get('persons_with_repeats')} "
                 "people with repeats")
+    if tool == "within_between_decomposition":
+        w, b = result.get("within") or {}, result.get("between") or {}
+        diff = result.get("common_unit_slope_diff") or {}
+        return (
+            f"{result.get('feature')}: regime={result.get('tracking_regime')}; "
+            f"within/SD={_g(w.get('estimate'))} (p={_g(w.get('p'))}), "
+            f"between/SD={_g(b.get('estimate'))} (p={_g(b.get('p'))}); "
+            f"raw W/B ratio={_g(result.get('raw_within_to_between_slope_ratio'))}, "
+            f"D(W-B raw)={_g(diff.get('estimate'))} (p={_g(diff.get('p'))})"
+        )
+    if tool == "preclinical_transition":
+        ci = result.get("delta_r2_ci95") or [math.nan, math.nan]
+        return (
+            f"{result.get('feature')} -> future Δ{result.get('target')}: status={result.get('status')}; "
+            f"ΔR² over best M1={_g(result.get('delta_r2_over_best_m1'))} ({_g(ci[0])} to {_g(ci[1])}); "
+            f"partial rho={_g(result.get('prior_delta_to_future_change_partial_rho'))} "
+            f"(p={_g(result.get('prior_delta_to_future_change_p'))}, {result.get('n_triplets')} triplets)"
+        )
     if tool == "dose_response":
         curve = result.get("curve") or []
         end = curve[-1] if curve else {}

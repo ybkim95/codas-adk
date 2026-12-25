@@ -600,7 +600,17 @@ def activity_persistence_vs_sedentary_break(
     return orthogonalize_volume(agg["metric"], agg[steps_c], degree=2)
 
 
+def positive(x: pd.Series | np.ndarray, lower: float = 0.0, eps: float = 0.0) -> pd.Series:
+    """Safe positive/non-negative numeric Series helper accepting ``lower=...`` or ``eps=...``."""
+    floor = max(float(lower), float(eps))
+    s = pd.to_numeric(x, errors="coerce")
+    if isinstance(s, pd.Series):
+        return s.clip(lower=floor).astype(float)
+    return pd.Series(np.clip(np.asarray(s, dtype=float), floor, None), dtype=float)
+
+
 SANDBOX_PRIMITIVES: dict[str, object] = {
+    "positive": positive,
     "personal_zscore": personal_zscore,
     "event_recovery_rate": event_recovery_rate,
     "cross_modal_coupling": cross_modal_coupling,

@@ -115,6 +115,27 @@ def _is_allowed_path(value: str) -> bool:
     return any(path == root or root in path.parents for root in ALLOWED_DATA_ROOTS)
 
 
+def _turn_budget_key(tool_context: Any) -> tuple[str, str, str, int, str] | None:
+    """Build a consistent per-(invocation, agent, branch, round, debate_candidate) budget key.
+
+    Uses ``hasattr(st, 'get')`` rather than ``isinstance(st, dict)`` because ``google.adk.sessions.State``
+    is a mapping wrapper rather than a built-in ``dict``; guarantees ``before_tool_guardrail`` and
+    ``after_tool_logger`` share the exact same key and reset cleanly across discovery rounds and debates.
+    """
+    if tool_context is None:
+        return None
+    inv = str(getattr(tool_context, "invocation_id", "") or "")
+    agent_name = str(getattr(tool_context, "agent_name", "") or "")
+    if not (inv and agent_name):
+        return None
+    branch = str(getattr(tool_context, "branch", "") or "")
+    st = getattr(tool_context, "state", None)
+    has_st = st is not None and hasattr(st, "get")
+    round_no = len(st.get("rounds") or []) if has_st else 0
+    debate_cand = str((st.get("debate_candidate") or {}).get("feature") or "") if has_st else ""
+    return (inv, agent_name, branch, round_no, debate_cand)
+
+
 def before_tool_guardrail(tool: Any, args: dict[str, Any], tool_context: Any) -> dict[str, Any] | None:
     """Prevent ADK tools from reading arbitrary local files and cap runaway tool-call loops per turn."""
     csv_path = args.get("csv_path")
@@ -127,19 +148,14 @@ def before_tool_guardrail(tool: Any, args: dict[str, Any], tool_context: Any) ->
     cap = _max_tools_per_turn()
     tool_name = str(getattr(tool, "name", "") or "")
     if cap > 0 and tool_context is not None and tool_name not in _TURN_CAP_EXEMPT:
-        inv = str(getattr(tool_context, "invocation_id", "") or "")
-        agent_name = str(getattr(tool_context, "agent_name", "") or "")
-        branch = str(getattr(tool_context, "branch", "") or "")
-        st = getattr(tool_context, "state", None)
-        round_no = len(st.get("rounds") or []) if isinstance(st, dict) else 0
-        if inv and agent_name:
-            key = (inv, agent_name, branch, round_no)
+        key = _turn_budget_key(tool_context)
+        if key is not None:
             n = _TURN_TOOL_COUNTS.get(key, 0) + 1
             _TURN_TOOL_COUNTS[key] = n
             if len(_TURN_TOOL_COUNTS) > _MAX_TRACKED_TURNS:
                 _TURN_TOOL_COUNTS.pop(next(iter(_TURN_TOOL_COUNTS)))
             if n > cap:
-                LOGGER.warning("Tool turn cap (%d) reached for %s", cap, agent_name)
+                LOGGER.warning("Tool turn cap (%d) reached for %s", cap, key[1])
                 return {
                     "error": f"Tool call budget for this agent turn ({cap}) reached; synthesize your findings "
                              "from the results already returned instead of calling more tools.",
@@ -154,8 +170,12 @@ def after_tool_logger(
     """Log deterministic tool completion, classify tool errors into ``tool_error_telemetry``,
     warn agents when turn tool budget is nearly exhausted, and enforce AoU small-cell masking."""
     tool_name = str(getattr(tool, "name", tool) or "")
-    is_err = isinstance(tool_response, dict) and bool(tool_response.get("error"))
-    status = "error" if is_err else "ok"
+    is_err = (
+        isinstance(tool_response, dict)
+        and bool(tool_response.get("error"))
+        and tool_response.get("status") != "BLOCKED"
+    )
+    status = "blocked" if (isinstance(tool_response, dict) and tool_response.get("status") == "BLOCKED") else ("error" if is_err else "ok")
     LOGGER.info("Tool end: %s status=%s", tool_name, status)
 
     st = getattr(tool_context, "state", None)
@@ -177,13 +197,10 @@ def after_tool_logger(
         # Surface remaining turn budget warning when <= 5 exploration calls remain so agents synthesize cleanly.
         cap = _max_tools_per_turn()
         if cap > 0 and tool_name not in _TURN_CAP_EXEMPT and isinstance(tool_response, dict):
-            inv = str(getattr(tool_context, "invocation_id", "") or "")
-            agent_name = str(getattr(tool_context, "agent_name", "") or "")
-            branch = str(getattr(tool_context, "branch", "") or "")
-            round_no = len(st.get("rounds") or [])
-            used = _TURN_TOOL_COUNTS.get((inv, agent_name, branch, round_no), 0)
+            key = _turn_budget_key(tool_context)
+            used = _TURN_TOOL_COUNTS.get(key, 0) if key is not None else 0
             rem = max(0, cap - used)
-            if 0 < rem <= 5:
+            if 0 <= rem <= 5:
                 enriched = {**(enriched or tool_response),
                             "_budget_notice": f"{rem} exploration tool call(s) remaining in this turn; synthesize findings soon."}
 
