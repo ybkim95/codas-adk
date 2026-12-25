@@ -23,6 +23,8 @@ git ls-files | grep -Ei '\.(csv|tsv|parquet|json|xlsx|pkl|npy)$'
 | `scripts/aou/feature_definitions.json` | config | Hash of each feature-column prefix's definition (settings and SQL), so a changed definition must take a new prefix | **None** |
 | `scripts/aou/literature_terms.json` | config | Versioned catalog of the constructs wearable features measure and the outcomes' names, with the synonyms the literature counts search | **None** |
 | `scripts/aou/gwas_instruments_wearables.csv` | 2,096 variants | Public NHGRI-EBI GWAS Catalog genome-wide significant wearable trait instruments enriched with GRCh38 `(chrom, pos)` coordinates for offline AoU Controlled Tier Mendelian Randomization | **None** |
+| `protocols/v10_1_to_v10_3_discovery_plan.json` | protocol | Timestamped V10.1–V10.3 discovery-only statistical analysis plan, justified TOST equivalence margins, multiplicity families, and candidate registry | **None** |
+| `protocols/historical_exposure_map.json` | protocol | Historical V7–V10 outcome/holdout exposure classification built strictly from source code and public metadata (zero protected file reads) | **None** |
 | `scripts/paper_cohorts.example.json` | config | Example cohort config with placeholder paths and the published reference effect sizes | **None** |
 | `paper_artifacts/dwb/validated_candidates.json` | 33 candidates | Candidates with verdicts, reasons and per-test results, Digital Wellbeing run | **None**, per-candidate |
 | `paper_artifacts/dwb/biomarker_proofs.json` | 33 candidates | Per-candidate evidence behind each verdict | **None**, per-candidate |

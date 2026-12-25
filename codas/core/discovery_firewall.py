@@ -391,9 +391,17 @@ class DiscoveryOnlyPolicy:
         if hit_abs:
             self._reject(f"{via}_protected", abs_p, hit_abs)
 
+        is_ancestor_of_approved = (
+            self._is_under(self._output_root, abs_p)
+            or any(self._is_under(f, abs_p) for f in self._approved_files)
+            or any(self._is_under(d, abs_p) for d in self._approved_public_dirs)
+            or any(self._is_under(d, abs_p) for d in self._approved_synthetic_dirs)
+            or any(self._is_under(d, abs_p) for d in self._approved_code_dirs)
+            or any(self._is_under(d, abs_p) for d in self._python_runtime_dirs)
+        )
         allowed_meta = (
             abs_p in self._approved_files
-            or any(self._is_under(os.path.dirname(f), abs_p) and abs_p == os.path.dirname(f) for f in self._approved_files)
+            or is_ancestor_of_approved
             or self._is_under(abs_p, self._output_root)
             or any(self._is_under(abs_p, d) for d in self._approved_public_dirs)
             or any(self._is_under(abs_p, d) for d in self._approved_synthetic_dirs)
@@ -578,6 +586,44 @@ class DiscoveryOnlyPolicy:
     def block_entrypoint(self, entrypoint_name: str, detail: str = "") -> None:
         """Unconditionally reject confirmation, unsealing, ledger-read, and auto-resume entrypoints."""
         self._reject("blocked_entrypoint", entrypoint_name, detail or "forbidden_in_discovery_only_mode")
+
+    def summary(self) -> dict[str, Any]:
+        """Return an aggregate summary of all allowed and denied events recorded in ``audit_log_path``."""
+        total = 0
+        allowed = 0
+        denied = 0
+        by_action: dict[str, int] = {}
+        prev = getattr(_TLS, "in_guard", False)
+        _TLS.in_guard = True
+        try:
+            with self._lock:
+                if os.path.exists(self._audit_path):
+                    with _ORIG_OPEN(self._audit_path, "r", encoding="utf-8") as fh:
+                        for ln in fh:
+                            s = ln.strip()
+                            if not s:
+                                continue
+                            rec = json.loads(s)
+                            total += 1
+                            if rec.get("allowed"):
+                                allowed += 1
+                            else:
+                                denied += 1
+                            act = str(rec.get("action") or "unknown")
+                            by_action[act] = by_action.get(act, 0) + 1
+        finally:
+            _TLS.in_guard = prev
+        return {
+            "run_id": self.manifest.run_id,
+            "audit_log_path": self._audit_path,
+            "quarantined": self.quarantined,
+            "quarantine_reason": self.quarantine_reason,
+            "total_events": total,
+            "allowed_events": allowed,
+            "denied_events": denied,
+            "cumulative_bq_bytes": self._cumulative_bq_bytes,
+            "events_by_action": by_action,
+        }
 
 
 # Original unpatched OS / builtin functions preserved exclusively for internal audit writer & teardown.

@@ -844,40 +844,90 @@ def _block_bootstrap_reliability_and_slopes(
         return {"bootstrapped": False}
 
     rng = np.random.default_rng(seed)
-    uniq_p, inv_p = np.unique(data[person].to_numpy(), return_inverse=True)
+    # Sort once by (person, time_col) and precompute exact per-row & per-participant arrays (ZERO DataFrames in loop!)
+    ord_cols = [person, time_col] if time_col in data.columns else [person]
+    ord_df = data.sort_values(ord_cols).reset_index(drop=True)
+    g_vals = ord_df[person].to_numpy()
+    uniq_p, inv_p, p_cnts = np.unique(g_vals, return_inverse=True, return_counts=True)
     p_indices = [np.where(inv_p == i)[0] for i in range(len(uniq_p))]
     n_p = len(uniq_p)
     base_r_win = float(base_rel_info.get("window_reliability") or 1.0)
     is_panel_gap_est = base_rel_info.get("noise_source") == "disjoint_occasion_gap_drift_separated_reliability"
 
+    x_phys_all = ord_df[feature].to_numpy(dtype=float) / unit_scale
+    y_all = ord_df[target].to_numpy(dtype=float)
+    p_x_mean_by_g = np.bincount(inv_p, weights=x_phys_all, minlength=n_p) / np.maximum(p_cnts, 1)
+    p_mean_all = p_x_mean_by_g[inv_p]
+    x_w_all = x_phys_all - p_mean_all
+    cnt_all = p_cnts[inv_p].astype(float)
+
+    cov_w_all: list[np.ndarray] = []
+    cov_m_all: list[np.ndarray] = []
+    for c in covs:
+        c_arr = ord_df[c].to_numpy(dtype=float)
+        cm_by_g = np.bincount(inv_p, weights=c_arr, minlength=n_p) / np.maximum(p_cnts, 1)
+        cm_row = cm_by_g[inv_p]
+        cov_w_all.append(c_arr - cm_row)
+        cov_m_all.append(cm_row)
+
+    has_time = time_col in ord_df.columns
+    t_all = ord_df[time_col].to_numpy(dtype=float) if has_time else np.zeros(len(ord_df), dtype=float)
+    sin_all = np.sin(2.0 * np.pi * t_all / 365.25) if (adjust_periodicity and has_time) else None
+    cos_all = np.cos(2.0 * np.pi * t_all / 365.25) if (adjust_periodicity and has_time) else None
+
+    # Precompute each participant's non-overlapping consecutive squared diffs (in physical units^2)
+    p_short_sq: list[np.ndarray] = [np.empty(0, dtype=float) for _ in range(n_p)]
+    p_mid_sq: list[np.ndarray] = [np.empty(0, dtype=float) for _ in range(n_p)]
+    p_long_sq: list[np.ndarray] = [np.empty(0, dtype=float) for _ in range(n_p)]
+    if is_panel_gap_est and has_time:
+        for gi, idxs in enumerate(p_indices):
+            if len(idxs) < 2:
+                continue
+            dt_g = np.diff(t_all[idxs])
+            dx2_g = np.diff(x_phys_all[idxs]) ** 2
+            ok_g = np.isfinite(dt_g) & np.isfinite(dx2_g) & (dt_g > 0)
+            p_short_sq[gi] = dx2_g[ok_g & (dt_g >= 90.0) & (dt_g <= 210.0)]
+            p_mid_sq[gi] = dx2_g[ok_g & (dt_g > 210.0) & (dt_g <= 365.0)]
+            p_long_sq[gi] = dx2_g[ok_g & (dt_g > 365.0)]
+
     bw_adj_list, bb_adj_list, diff_adj_list, lw_list = [], [], [], []
     for _ in range(int(n_boot)):
         draw = rng.integers(0, n_p, n_p)
-        chunks = []
-        for new_pid, k in enumerate(draw):
-            c_df = data.iloc[p_indices[k]].copy()
-            c_df[person] = new_pid
-            chunks.append(c_df)
-        bdf = pd.concat(chunks, ignore_index=True)
-        cnt_b = bdf.groupby(person)[target].transform("size").to_numpy(dtype=float)
+        b_idx = np.concatenate([p_indices[k] for k in draw])
+        cnt_b = cnt_all[b_idx]
         if int(np.sum(cnt_b >= 2)) < 30:
             continue
 
-        x_phys = bdf[feature].to_numpy(dtype=float) / unit_scale
-        p_mean = bdf.groupby(person)[feature].transform("mean").to_numpy(dtype=float) / unit_scale
-        x_w = x_phys - p_mean
+        x_phys = x_phys_all[b_idx]
+        p_mean = p_mean_all[b_idx]
+        x_w = x_w_all[b_idx]
         sd_w_p = float(np.std(x_w))
         sd_b_p = float(np.std(p_mean))
         tot_var_p = float(np.var(x_phys))
         if sd_w_p <= 1e-12 or sd_b_p <= 1e-12:
             continue
 
-        # Refit reliability inside bootstrap replicate!
-        if is_panel_gap_est and time_col in bdf.columns:
-            rel_b = estimate_feature_reliability_from_days_and_panel(bdf, feature, person=person, time_col=time_col)
-            sigma_eta2_p = float(rel_b.get("sigma_eta2_raw", 0.0)) / (unit_scale ** 2)
+        if is_panel_gap_est and has_time:
+            sh_chunks = [p_short_sq[k] for k in draw if len(p_short_sq[k]) > 0]
+            arr_s = np.concatenate(sh_chunks) if sh_chunks else np.empty(0, dtype=float)
+            if len(arr_s) >= 40:
+                v_short = 0.5 * float(np.mean(np.minimum(arr_s, float(np.percentile(arr_s, 98)))))
+                md_chunks = [p_mid_sq[k] for k in draw if len(p_mid_sq[k]) > 0]
+                arr_m = np.concatenate(md_chunks) if md_chunks else np.empty(0, dtype=float)
+                lg_chunks = [p_long_sq[k] for k in draw if len(p_long_sq[k]) > 0]
+                arr_l = np.concatenate(lg_chunks) if lg_chunks else np.empty(0, dtype=float)
+                v_mid = (0.5 * float(np.mean(np.minimum(arr_m, float(np.percentile(arr_m, 98)))))) if len(arr_m) >= 30 else None
+                v_long = (0.5 * float(np.mean(np.minimum(arr_l, float(np.percentile(arr_l, 98)))))) if len(arr_l) >= 30 else None
+                if v_mid is not None and v_mid > v_short:
+                    sigma_eta2_p = max(0.02 * tot_var_p, v_short - ((v_mid - v_short) / 140.0) * 90.0)
+                elif v_long is not None and v_long > v_short:
+                    sigma_eta2_p = max(0.02 * tot_var_p, v_short - ((v_long - v_short) / 360.0) * 90.0)
+                else:
+                    sigma_eta2_p = min(v_short, 0.85 * tot_var_p)
+                sigma_eta2_p = float(np.clip(sigma_eta2_p, 0.01 * tot_var_p, 0.85 * tot_var_p))
+            else:
+                sigma_eta2_p = float(base_rel_info.get("sigma_eta2_raw", 0.0)) / (unit_scale ** 2)
         else:
-            # Binomial/Fisher-z sampling perturbation around empirical split-half reliability when days_df/qc used
             n_rel = max(int(base_rel_info.get("n_split_half_participants") or n_p), 50)
             z_f = 0.5 * math.log((1.0 + min(base_r_win, 0.995)) / max(1.0 - min(base_r_win, 0.995), 1e-4))
             z_draw = float(rng.normal(z_f, 1.0 / math.sqrt(max(n_rel - 3, 10))))
@@ -889,22 +939,21 @@ def _block_bootstrap_reliability_and_slopes(
         lam_w = float(np.clip(1.0 - (c_w * sigma_eta2_p) / max(sd_w_p ** 2, 1e-18), 0.15, 1.0))
         lam_b = float(np.clip(1.0 - (c_b * sigma_eta2_p) / max(sd_b_p ** 2, 1e-18), 0.15, 1.0))
 
-        cols_b = [np.ones(len(bdf)), x_w, p_mean - float(np.mean(p_mean))]
-        for c in covs:
-            cm = bdf.groupby(person)[c].transform("mean").to_numpy(dtype=float)
-            cw = bdf[c].to_numpy(dtype=float) - cm
-            if float(np.std(cw)) > 1e-10:
-                cols_b.append(cw)
-            if float(np.std(cm)) > 1e-10:
-                cols_b.append(cm - float(np.mean(cm)))
-        if adjust_periodicity and time_col in bdf.columns:
-            d_span = float(bdf[time_col].max() - bdf[time_col].min())
-            if d_span >= 180.0:
-                ang = 2.0 * np.pi * bdf[time_col].to_numpy(dtype=float) / 365.25
-                cols_b.extend([np.sin(ang), np.cos(ang)])
+        cols_b = [np.ones(len(b_idx), dtype=float), x_w, p_mean - float(np.mean(p_mean))]
+        for cw_arr, cm_arr in zip(cov_w_all, cov_m_all):
+            cw_b = cw_arr[b_idx]
+            cm_b = cm_arr[b_idx]
+            if float(np.std(cw_b)) > 1e-10:
+                cols_b.append(cw_b)
+            if float(np.std(cm_b)) > 1e-10:
+                cols_b.append(cm_b - float(np.mean(cm_b)))
+        if sin_all is not None and cos_all is not None:
+            tb = t_all[b_idx]
+            if float(np.max(tb) - np.min(tb)) >= 180.0:
+                cols_b.extend([sin_all[b_idx], cos_all[b_idx]])
 
         Xb = np.column_stack(cols_b)
-        yb = bdf[target].to_numpy(dtype=float)
+        yb = y_all[b_idx]
         beta_b, *_ = np.linalg.lstsq(Xb, yb, rcond=None)
         bw_adj = float(beta_b[1]) / lam_w
         bb_adj = float(beta_b[2]) / lam_b
@@ -1274,6 +1323,7 @@ def decompose_between_within(
     physical_unit_scale: float | None = None,
     equivalence_margin_phys: float | None = None,
     n_boot_reliability: int = 0,
+    fit_reml_icc: bool = True,
     seed: int = 42,
 ) -> dict[str, Any]:
     """V10.1 Correlated Random Effects (Mundlak) + Person Fixed Effects Longitudinal Decomposition."""
@@ -1363,7 +1413,7 @@ def decompose_between_within(
     outcome_icc = math.nan
     converged = True
     model_desc = "correlated random-effects (Mundlak) model with person-clustered sandwich SE"
-    if len(data) <= 40000:
+    if fit_reml_icc and len(data) <= 40000:
         try:
             from statsmodels.regression.mixed_linear_model import MixedLM
 
@@ -1716,7 +1766,7 @@ def audit_hr_zone_construct_variants(
     ):
         if col not in df.columns or df[col].notna().sum() < 80:
             continue
-        r = decompose_between_within(df, col, target, person=person)
+        r = decompose_between_within(df, col, target, person=person, fit_reml_icc=False)
         if "error" not in r:
             variants[label] = {
                 "within_phys": r["within_physical"],
@@ -1913,9 +1963,9 @@ def audit_sleep_nonlinear_and_fragmentation(
         df_f["_frag_ratio"] = awk / bed
         df_f["_log_awake"] = np.log1p(awk)
         df_f["_log_bed"] = np.log(bed)
-        num_res = decompose_between_within(df_f, "mainsleep_minute_awake_mean", target, person=person)
-        den_res = decompose_between_within(df_f, "mainsleep_minute_in_bed_mean", target, person=person)
-        rat_res = decompose_between_within(df_f, "_frag_ratio", target, person=person, physical_unit_scale=0.05)
+        num_res = decompose_between_within(df_f, "mainsleep_minute_awake_mean", target, person=person, fit_reml_icc=False)
+        den_res = decompose_between_within(df_f, "mainsleep_minute_in_bed_mean", target, person=person, fit_reml_icc=False)
+        rat_res = decompose_between_within(df_f, "_frag_ratio", target, person=person, physical_unit_scale=0.05, fit_reml_icc=False)
 
         sub_fb = df_f[[person, target, "_log_awake", "_log_bed"]].apply(pd.to_numeric, errors="coerce").dropna()
         log_num_adj_den = (
