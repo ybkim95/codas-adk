@@ -65,6 +65,7 @@ import pandas as pd
 from codas.aou import ledger as ledger_book
 from codas.aou.privacy import SMALL_CELL_MAX, mask_identifiers, mask_small_counts
 from codas.core import effects, preprocess
+from codas.core.discovery_firewall import assert_discovery_entrypoint_allowed
 from codas.core.eda import natural_unit
 from codas.core.analyses import rebuild_feature
 from codas.core.imputation import pooled_cox, pooled_partial_spearman_ci
@@ -183,6 +184,7 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
     With ``discovery_csv`` each hypothesis also gets its frozen transform (``codas.core.preprocess``: clipped
     at the discovery 0.5th-99.5th percentiles, logged when strongly skewed, scaled by the discovery SD), so a
     hazard ratio per SD means the same unit on the holdout as on the discovery share."""
+    assert_discovery_entrypoint_allowed("codas.aou.confirm.preregister", "holdout preregistration disabled in discovery-only mode")
     report = state.get("latest_report") or {}
     every = {c["feature"]: c for c in report.get("candidates") or []}
     candidates = [c for c in every.values() if c.get("verdict") == "validated"]
@@ -1193,6 +1195,7 @@ def confirm(prereg: dict[str, Any], holdout_csv: Path, out_dir: Path, *, ledger_
 
     With ``ledger_key`` (which participants the holdout holds) the hypotheses are appended to the
     holdout ledger and replication is judged on the BH q-value across the whole ledger."""
+    assert_discovery_entrypoint_allowed("codas.aou.confirm.confirm", "holdout confirmation/unsealing disabled in discovery-only mode")
     if prereg.get("sha256") != _digest(prereg):
         raise ValueError("The pre-registration record was modified after it was registered.")
     frame = pd.read_csv(holdout_csv)

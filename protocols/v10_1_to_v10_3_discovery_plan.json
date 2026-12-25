@@ -1,0 +1,215 @@
+{
+  "schema_version": "v10.1-v10.3.discovery_plan.1",
+  "created_at_utc": "2026-12-25T08:50:00Z",
+  "baseline_commit": "f57839f7cfb0c3fba38e7ae0caa463149027030a",
+  "governance_mode": "DISCOVERY_ONLY_HOLDOUT_SEALED",
+  "provenance_classification": {
+    "study_origin": "human_ai_codesigned",
+    "selection_regime": "post_selection_discovery",
+    "disclosure": "V10.1-V10.3 hypotheses, statistical repairs, external validation metrics, and prospective tournament rules were co-designed after prior V7/V8/V9/V10 runs and investigator statistical critique. No hypothesis in V10.1-V10.3 is retrospectively labeled a-priori preregistered."
+  },
+  "scientific_decision_hierarchy": [
+    "1_measurement_validity_and_reliability",
+    "2_within_person_replication_in_development_resampling",
+    "3_incremental_prospective_prediction_beyond_M0_and_Mraw",
+    "4_external_and_cross_cycle_transportability"
+  ],
+  "outcome_specific_meaningful_margins": {
+    "hba1c": {
+      "unit": "percentage_points (%)",
+      "exposure_scale_steps": "+1000 steps/day",
+      "exposure_scale_sleep": "+30 min/night",
+      "exposure_scale_residual": "+1.0 training-fold SD of activity-adjusted score",
+      "within_between_equivalence_delta_per_unit": {
+        "steps_1000": 0.03,
+        "sleep_30min": 0.03,
+        "residual_1sd": 0.05
+      },
+      "prospective_prediction_min_delta_r2": 0.005,
+      "prospective_prediction_min_delta_mae_pct_pt": 0.01,
+      "justification": "Analytical CV of NGSP HbA1c assays is ~2% (~0.10-0.15 %-pt near 5.7%) and clinical minimal clinically important difference is 0.30-0.50 %-pt; a wearable exposure contrast shifting expected HbA1c by <0.03-0.05 %-pt per 1000 steps/30 min/1 SD is below sub-analytical assay resolution, and prospective R2 gain <0.005 fails to move personalized glycemic risk stratification."
+    },
+    "dbp": {
+      "unit": "mmHg",
+      "within_between_equivalence_delta_per_unit": {
+        "steps_1000": 0.35,
+        "sleep_30min": 0.35,
+        "residual_1sd": 0.50
+      },
+      "prospective_prediction_min_delta_r2": 0.005,
+      "justification": "Cuff DBP single-occasion measurement SD is ~5-7 mmHg; 0.35-0.50 mmHg (<0.10 SD) is a conservative practical equivalence margin below 1 mmHg epidemiological thresholds."
+    },
+    "hdl": {
+      "unit": "mg/dL",
+      "within_between_equivalence_delta_per_unit": {
+        "steps_1000": 0.50,
+        "sleep_30min": 0.50,
+        "residual_1sd": 0.75
+      },
+      "prospective_prediction_min_delta_r2": 0.005,
+      "justification": "Analytical and biological day-to-day HDL variation is ~3-4 mg/dL; <0.50-0.75 mg/dL per standardized contrast represents practical equivalence."
+    },
+    "triglycerides": {
+      "unit": "mg/dL",
+      "within_between_equivalence_delta_per_unit": {
+        "steps_1000": 3.0,
+        "sleep_30min": 3.0,
+        "residual_1sd": 4.5
+      },
+      "prospective_prediction_min_delta_r2": 0.005,
+      "justification": "Within-subject biological CV of triglycerides is ~20% (~20-30 mg/dL); <3.0-4.5 mg/dL per unit contrast is <0.05 outcome SD."
+    },
+    "glucose": {
+      "unit": "mg/dL",
+      "within_between_equivalence_delta_per_unit": {
+        "steps_1000": 0.80,
+        "sleep_30min": 0.80,
+        "residual_1sd": 1.20
+      },
+      "prospective_prediction_min_delta_r2": 0.005,
+      "justification": "Routine random/fasting serum glucose analytical + day-to-day SD is ~8-15 mg/dL; <0.80-1.20 mg/dL per unit contrast represents practical equivalence."
+    },
+    "leukocytes": {
+      "unit": "10^3 cells/uL",
+      "within_between_equivalence_delta_per_unit": {
+        "steps_1000": 0.08,
+        "sleep_30min": 0.08,
+        "residual_1sd": 0.12
+      },
+      "prospective_prediction_min_delta_r2": 0.005,
+      "justification": "Routine diurnal and analytical WBC variation is ~0.5-1.0 x10^3/uL; <0.08-0.12 x10^3/uL per contrast is practical equivalence."
+    },
+    "vo2peak": {
+      "unit": "mL/kg/min",
+      "meaningful_individual_change_delta": 3.5,
+      "equivalence_slope_delta_per_bpm": 0.15,
+      "justification": "1 MET (3.5 mL/kg/min) is the established clinical cardiorespiratory fitness change threshold (AHA scientific statement on CRF as a clinical vital sign)."
+    }
+  },
+  "multiplicity_families": {
+    "F1_v10_1_key_contrasts": {
+      "size_planned": 18,
+      "procedure": "Holm-Bonferroni FWER (alpha=0.05) across predeclared primary constructs (act_steps_mean, v10_activity_conditioned_hr_zone_burden, mainsleep_minute_asleep_mean) x 6 outcomes for direct within-between contrast D = beta_W - beta_B",
+      "reset_on_retry_allowed": false
+    },
+    "F2_v10_1_all_72_exploratory": {
+      "size_planned": 72,
+      "procedure": "Benjamini-Hochberg FDR + Benjamini-Yekutieli arbitrary-dependence sensitivity across all 72 feature x outcome decompositions separately for beta_W, beta_B, and D",
+      "reset_on_retry_allowed": false
+    },
+    "F3_v10_3_primary_prospective_hba1c": {
+      "size_planned": 1,
+      "procedure": "Single primary paired delta-R2 and delta-MAE decision test at 180d +- 30d comparing M2 (working candidate selected prospectively in V10.2) vs training-selected best conventional model including M0 and Mraw",
+      "reset_on_retry_allowed": false
+    },
+    "F4_v10_3_legacy_36_reconciliation": {
+      "size_planned": 36,
+      "procedure": "Holm and BH/BY across all 36 legacy feature x outcome transition combinations using participant-clustered inference",
+      "reset_on_retry_allowed": false
+    }
+  },
+  "candidate_registry": [
+    {
+      "candidate_id": "CAND-01",
+      "name": "matched_load_hr_cost",
+      "role": "v10_2_primary_working_candidate",
+      "origin": "human_ai_codesigned",
+      "selection_status": "post_selection_discovery",
+      "parent_features": ["HR", "load_or_cadence", "pre_exercise_quiet_hr"],
+      "physical_units": "bpm above measured pre-activity quiet HR at supported reference physical load",
+      "formula_summary": "(intercept_i + gain_i * L_ref) - HR_pre_measured_i, evaluated strictly when observed load range covers L_ref",
+      "exposure_window": "CPET single ramp test; AoU minute pilot [-112,-56) and [-56,0) days pre-index",
+      "prediction_time_info": " Strictly <= t_index wearable + clinical history; zero future dates or future wear filter",
+      "target_outcomes": ["vo2peak", "dbp", "hba1c"],
+      "primary_lag_horizon": "180d +- 30d (secondary 90d +- 30d, 365d +- 60d)",
+      "expected_direction_adverse": 1,
+      "comparators": ["No_Change", "Persistence", "M0_clinical", "M1_conventional_wear", "Mraw_zone_and_hr_dist"],
+      "stopping_criteria": "Demote/STOP if out-of-fold repeated-CPET delta-VO2peak prediction fails to beat no-change/resting-HR or if M2 fails to beat both M0 and Mraw with lower 95% CI > 0."
+    },
+    {
+      "candidate_id": "CAND-02",
+      "name": "hr_response_gain",
+      "role": "v10_2_predeclared_challenger",
+      "origin": "human_ai_codesigned",
+      "selection_status": "post_selection_discovery",
+      "parent_features": ["HR", "load_or_cadence"],
+      "physical_units": "bpm per load unit (bpm / (km/h) in CPET; bpm / (10 steps/min) in free-living bouts)",
+      "formula_summary": "Cov_i(load, HR) / Var_i(load) within supported active+quiet load variation",
+      "exposure_window": "CPET single ramp test; AoU minute pilot [-112,-56) and [-56,0) days pre-index",
+      "prediction_time_info": "Strictly <= t_index",
+      "target_outcomes": ["vo2peak", "dbp", "hba1c"],
+      "primary_lag_horizon": "180d +- 30d",
+      "expected_direction_adverse": 1,
+      "comparators": ["No_Change", "Persistence", "M0_clinical", "M1_conventional_wear", "Mraw_zone_and_hr_dist"],
+      "stopping_criteria": "Withhold physiological capacity claim if slope reflects ramp duration/peak speed range restriction rather than cardiorespiratory fitness change."
+    },
+    {
+      "candidate_id": "CAND-03",
+      "name": "hr_at_ref_load",
+      "role": "v10_2_unadjusted_absolute_reference_comparator",
+      "origin": "human_ai_codesigned",
+      "selection_status": "post_selection_discovery",
+      "parent_features": ["HR", "load_or_cadence"],
+      "physical_units": "bpm at supported reference physical load",
+      "formula_summary": "intercept_i + gain_i * L_ref",
+      "exposure_window": "CPET single ramp test; NHANES stage 1-2 submaximal treadmill",
+      "prediction_time_info": "Strictly <= t_index",
+      "target_outcomes": ["vo2peak", "dbp"],
+      "primary_lag_horizon": "cross_sectional_and_repeat_cpet",
+      "expected_direction_adverse": 1,
+      "comparators": ["resting_hr", "exercise_hr"],
+      "stopping_criteria": "Distinguish explicitly from baseline-subtracted matched_load_hr_cost."
+    },
+    {
+      "candidate_id": "CAND-04",
+      "name": "end_hr_conditioned_d2_recovery",
+      "role": "v10_2_retained_falsified_challenger",
+      "origin": "human_ai_codesigned",
+      "selection_status": "post_selection_discovery",
+      "parent_features": ["HR_end", "HR_rec_2m", "HR_pre"],
+      "physical_units": "bpm recovery at +120s residualized on training-fold HR_end and HR_pre",
+      "formula_summary": "(HR_end - HR_rec_2m) - E_train[HR_end - HR_rec_2m | HR_end, HR_pre]",
+      "exposure_window": "Post-termination 0-120s strictly observed without carry-forward",
+      "prediction_time_info": "Strictly <= t_index",
+      "target_outcomes": ["vo2peak", "dbp", "hba1c"],
+      "primary_lag_horizon": "cross_sectional_and_repeat_cpet",
+      "expected_direction_adverse": -1,
+      "comparators": ["raw_d2_recovery", "matched_load_hr_cost", "hr_response_gain"],
+      "stopping_criteria": "Retained visibly as negative/degraded-resolution challenger (1-min downsampling attenuation + repeat-CPET null tracking)."
+    },
+    {
+      "candidate_id": "CAND-05",
+      "name": "v10_activity_adjusted_hr_zone_burden",
+      "role": "v10_1_period_summary_construct",
+      "origin": "human_ai_codesigned",
+      "selection_status": "post_selection_discovery",
+      "parent_features": ["hrfatburn_minute_in_zone_mean", "hrcardio_minute_in_zone_mean", "act_steps_mean", "act_very_active_minutes_mean", "act_fairly_active_minutes_mean", "act_lightly_active_minutes_mean"],
+      "physical_units": "training-fold SD of log1p(fatburn + cardio min/day) residualized on activity volume",
+      "formula_summary": "Training-fold-fitted degree-2 polynomial residual (compared head-to-head against raw components, true-zero vs missing cardio handling, and within-person activity adjustment)",
+      "exposure_window": "90-day pre-lab period (requiring >=30 valid activity days)",
+      "prediction_time_info": "Strictly <= t_index (training-fold residualization only in prospective tournament)",
+      "target_outcomes": ["leukocytes", "hba1c", "triglycerides", "hdl", "dbp", "glucose"],
+      "primary_lag_horizon": "concurrent_90d_panel_and_180d_prospective",
+      "expected_direction_adverse": 1,
+      "comparators": ["hrfatburn_minute_in_zone_mean", "hrcardio_minute_in_zone_mean", "act_steps_mean", "M0_clinical"],
+      "stopping_criteria": "Block stable-sensor claim if jump/device sensitivity or informative visit weighting eliminates within-person contrast; reject prospective utility if M2 <= M0 or M2 <= Mraw."
+    },
+    {
+      "candidate_id": "CAND-06",
+      "name": "mainsleep_minute_asleep_mean",
+      "role": "v10_1_between_vs_within_divergence_probe",
+      "origin": "human_seeded",
+      "selection_status": "post_selection_discovery",
+      "parent_features": ["mainsleep_minute_asleep_mean"],
+      "physical_units": "+30 minutes/night of main sleep (180-960 min valid nights)",
+      "formula_summary": "90-day period mean main-sleep duration scaled per +30 min/night; challenged via within-person RCS nonlinear splines, short/long baseline-sleep strata, and regularity interactions",
+      "exposure_window": "90-day pre-lab period",
+      "prediction_time_info": "Strictly <= t_index",
+      "target_outcomes": ["hba1c", "hdl", "glucose", "leukocytes", "dbp", "triglycerides"],
+      "primary_lag_horizon": "concurrent_90d_panel",
+      "expected_direction_adverse": -1,
+      "comparators": ["v10_sleep_wake_fragmentation", "mainsleep_minute_awake_mean", "mainsleep_minute_in_bed_mean"],
+      "stopping_criteria": "Distinguish absence of linear significance from TOST practical equivalence; retain nonlinear or baseline-stratified effects if present."
+    }
+  ]
+}

@@ -17,6 +17,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from codas.core.discovery_firewall import assert_discovery_entrypoint_allowed
+
 WORLD_MODEL_DB = "world_model.sqlite"
 _SLUG_STOP = frozenset({"syn", "dsl", "log", "pct", "adj", "mean", "sd", "cv", "ratio", "index", "score"})
 
@@ -60,6 +62,7 @@ def construct_key(name: str, definition: dict[str, Any] | None = None) -> str:
 
 
 def _connect(db_path: Path) -> sqlite3.Connection:
+    assert_discovery_entrypoint_allowed("codas.core.world_model._connect", "mixed world_model.sqlite access forbidden in discovery-only mode")
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path), timeout=30.0)
     conn.execute("PRAGMA journal_mode=WAL")

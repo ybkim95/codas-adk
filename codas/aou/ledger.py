@@ -31,12 +31,15 @@ import threading
 from pathlib import Path
 from typing import Any, Iterator
 
+from codas.core.discovery_firewall import assert_discovery_entrypoint_allowed
+
 _THREAD_LOCK = threading.Lock()
 
 
 @contextmanager
 def ledger_lock(out_dir: Path) -> Iterator[None]:
     """Exclusive cross-thread & cross-process lock around holdout ledger read-decide-append."""
+    assert_discovery_entrypoint_allowed("codas.aou.ledger.ledger_lock", "holdout ledger lock forbidden in discovery-only mode")
     lock_path = Path(out_dir) / f"{LEDGER_NAME}.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with _THREAD_LOCK:
@@ -107,6 +110,7 @@ def one_sided_p(p: float, same_direction: bool) -> float:
 
 
 def load(out_dir: Path, key: str) -> list[dict[str, Any]]:
+    assert_discovery_entrypoint_allowed("codas.aou.ledger.load", "holdout ledger read forbidden in discovery-only mode")
     path = Path(out_dir) / LEDGER_NAME
     if not path.exists():
         return []
@@ -185,6 +189,7 @@ def decide(prior: list[dict[str, Any]], prereg: dict[str, Any], rows: list[dict[
 
 
 def append(out_dir: Path, key: str, entries: list[dict[str, Any]]) -> None:
+    assert_discovery_entrypoint_allowed("codas.aou.ledger.append", "holdout ledger append forbidden in discovery-only mode")
     path = Path(out_dir) / LEDGER_NAME
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:

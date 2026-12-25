@@ -101,6 +101,12 @@ def _attach_period_constructs(panel: pd.DataFrame) -> tuple[pd.DataFrame, list[s
 
 
 def run_reassessment(run_dir: Path) -> dict[str, Any]:
+    from codas.core.discovery_firewall import assert_discovery_entrypoint_allowed
+
+    assert_discovery_entrypoint_allowed(
+        "scripts.aou.run_v10_reassessment.run_reassessment",
+        "Legacy reassessment hashes holdout_ledger.jsonl and reads *_state.json; use run_v10_1_discovery_audit.py instead.",
+    )
     ledger_path = run_dir / "holdout_ledger.jsonl"
     sha_before = _sha256(ledger_path)
 

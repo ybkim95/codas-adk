@@ -1,0 +1,52 @@
+{
+  "schema_version": "v10.1.historical_exposure_map.1",
+  "created_at_utc": "2026-12-25T08:50:00Z",
+  "source_basis": "Constructed strictly from supplied investigator prompt metadata and repository source code (codas/aou/cohort.py, scripts/aou/run_discovery.py, scripts/aou/run_v10_reassessment.py) with ZERO reads, stats, or hashes of protected holdout, ledger, state, trace, or confirmation files.",
+  "split_mechanism_in_code": {
+    "source_file": "codas/aou/cohort.py:595-620,1116-1134,1266-1275",
+    "rule": "Deterministic integer hash bucket in 0..999 on person_id with split_salt=0, discovery_share='A', holdout_fraction=0.5 (@holdout_permille=500): bucket < 500 -> sealed holdout; bucket >= 500 -> discovery share.",
+    "cross_outcome_implication": "Because split_salt=0 and discovery_share='A' are shared across outcomes extracted from C2025Q4R6, any given AoU participant has the same discovery/sealed assignment across outcomes, meaning sealed participants overlap across v7/v8/v9 outcomes while discovery participants overlap across discovery *.panel.csv files (though local person_index is outcome-specific DENSE_RANK and therefore unlinked across local CSVs)."
+  },
+  "historical_waves_and_disclosed_aggregates": [
+    {
+      "wave": "V7_and_V8_initial_14_outcomes_plus_V9_wave_5A_2_outcomes",
+      "outcomes_evaluated_historically": {
+        "total_outcomes": 16,
+        "measurement_outcomes_with_90d_panels": [
+          "v7_hba1c",
+          "v7_hdl",
+          "v7_leukocytes",
+          "v7_triglycerides",
+          "v9_dbp",
+          "v9_glucose"
+        ],
+        "other_10_outcomes_in_16_outcome_set": "Incident/condition or cross-sectional cohorts evaluated in V7-V9 (including GERD cited in prompt; exact per-outcome confirmation state files are NOT opened in V10.1-V10.3)."
+      },
+      "disclosed_aggregates_seen_by_investigators_and_agent": [
+        "V10 65-hypothesis claim tier counts across 16 outcomes: TIER_1=0, TIER_2=0, TIER_3=13, TIER_4=17, TIER_5=35",
+        "Legacy cross-outcome per-SD within/between narrative (~18.45% / 18.5%) that motivated V10-A common-unit and reliability decomposition",
+        "GERD candidate downgrade due to failed dose-response and delta-C-index CI spanning zero",
+        "V9 DBP hr10h_sedentary_hr downgrade due to multivariable sign flip and lack of incremental R2",
+        "V10-A discovery 72-combination summary figures (common-unit W/B ratios for steps across 6 panels; HR-zone burden 6/6 device_shift_sensitive flags; sleep fragmentation -> HbA1c D p=0.9862; sleep duration linear within-person p-values)",
+        "V10-B public Malaga CPET (992 tests, 116 repeat participants) and NHANES 1999-2004 (N=7,025 DBP, N=7,513 HbA1c) summary statistics",
+        "V10-C discovery HbA1c 4,619 triplets / 1,440 people summary (M0=0.17018, M1=0.16865, M2=0.16975) and 600-participant trajectory sampling cap"
+      ],
+      "influence_on_v10_1_to_v10_3_design": [
+        "Motivated common-unit + TOST + Fieller reformulation of within/between decomposition (V10.1)",
+        "Motivated feature-specific sub-window reliability estimation and jump/informative-visit audits (V10.1)",
+        "Motivated pivot away from 1-min degraded D2 recovery toward matched-load HR cost and HR response gain (V10.2)",
+        "Motivated removal of dt_future_days leakage, addition of Mraw baseline, clustered inference, and minute-level pre-HbA1c matched-bout design (V10.3)"
+      ]
+    }
+  ],
+  "holdout_independence_assessment": {
+    "existing_sealed_holdout_for_6_measurement_outcomes": {
+      "previously_evaluated_on_baseline_hypotheses": true,
+      "participant_overlap_with_prior_v7_v9_confirmations": "HIGH (identical person_id split_salt=0 bucket < 500 for participants with qualifying HbA1c/HDL/WBC/TG/DBP/Glucose measurements)",
+      "exact_overlap_with_unopened_repeated_panel_holdout_files": "UNKNOWN_WITHOUT_INSPECTING_PROTECTED_FILES (likely substantial participant and outcome overlap with baseline v7/v9 confirmations; filenames containing 'sealed' or 'holdout' do NOT establish an untouched independent sample)",
+      "adaptive_selection_contamination_risk": "MODERATE_TO_HIGH — V7/V9 summaries directly informed V10/V10.1-V10.3 research directions (post-selection adaptive design).",
+      "permitted_action_in_this_task": "KEEP_100_PERCENT_SEALED_DO_NOT_OPEN_OR_STAT",
+      "future_validation_requirement": "Any future confirmatory test requires human PI governance review of prior outcome exposure on C2025Q4R6 Share B, prospective temporal holdout on genuinely post-cutoff CDR releases, or an external cohort with aligned wearable + clinical labs."
+    }
+  }
+}
