@@ -1122,27 +1122,58 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
             feature_sandbox.add_columns(prereg["synthesized_phenotypes"], sealed_hours_df, sealed, panel="hour")
         sealed_panel = holdout_path(cohort.panel_path(csv))
         sealed_months = monthstore.holdout_months_path(csv)
-        result = confirm(prereg, sealed, out, ledger_key=holdout_key(spec, cdr),
+        lkey = holdout_key(spec, cdr)
+        ledger_before = ledger_book.summary(out, lkey).get("hypotheses")
+        result = confirm(prereg, sealed, out, ledger_key=lkey,
                          panel_csv=sealed_panel if sealed_panel.exists() else None,
                          months_csv=sealed_months if sealed_months.exists() else None,
                          genetics=_genetics_inputs(spec, csv, prereg))
+        ledger_after = ledger_book.summary(out, lkey).get("hypotheses")
         # The per-candidate debate next to the holdout result, so a candidate the debate conceded but the
         # holdout replicated (or the reverse) is visible rather than buried in two sections.
-        verdicts = {d["feature"]: d.get("verdict") for d in state.get("candidate_debates") or [] if d.get("feature")}
-        if verdicts:
+        debates_map = {d["feature"]: d for d in state.get("candidate_debates") or [] if d.get("feature")}
+        syn_map = {s["column"]: s for s in state.get("synthesized_phenotypes") or [] if s.get("column")}
+        if debates_map:
+            from codas.core import claim_adjudicator
+
+            tier_counts: dict[str, int] = {}
             for row in result["hypotheses"]:
-                if row["feature"] in verdicts:
-                    row["debate"] = verdicts[row["feature"]]
+                feat = row["feature"]
+                if feat in debates_map:
+                    row["debate"] = debates_map[feat].get("verdict")
+                if "same_direction" in row:
+                    adj = claim_adjudicator.adjudicate_claim(
+                        row, synthesized_record=syn_map.get(feat), debate_record=debates_map.get(feat),
+                    )
+                    row["claim_adjudication"] = adj
+                    t = adj["permitted_claim_tier"]
+                    tier_counts[t] = tier_counts.get(t, 0) + 1
+            result["claim_tiers"] = tier_counts
             (out / f"{spec.name}_confirmation.json").write_text(json.dumps(result, indent=2, default=str),
                                                                 encoding="utf-8")
         state["confirmation"] = result
         engine = {c.get("feature"): c.get("verdict") for c in (state.get("latest_report") or {}).get("candidates") or []}
         state["report"] = (f"{reconciliation_markdown(result, engine)}\n{state.get('report') or ''}\n\n"
                            f"{confirmation_markdown(result)}")
+    else:
+        prereg = None
+        ledger_before = ledger_after = None
     _with_quality(state)
     _with_scorecard(state, is_survival(spec))
     _with_references(state)
     summary = {**save_outputs(state, spec.name, out_dir, recorder), "holdout_tested": tested}
+    try:
+        from codas.aou import manifest as manifest_mod
+
+        man = manifest_mod.build_run_manifest(
+            spec.name, spec.outcome.name, out, state,
+            cdr=resolve_cdr(cdr), code_version=_code_version(), analysis_hash=_analysis_version(),
+            prereg=prereg, ledger_before=ledger_before, ledger_after=ledger_after,
+        )
+        summary.setdefault("files", {})["manifest"] = str(out / f"{spec.name}_manifest.json")
+        summary["harness_version"] = man["harness_version"]
+    except Exception:  # noqa: BLE001
+        pass
     try:
         from codas.core import world_model
 

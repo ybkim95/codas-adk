@@ -412,13 +412,23 @@ class EvolutionGate(BaseAgent):
         ]
         for s in syn:
             ev = s.get("evolution") or {}
+            warns = ", ".join(s.get("code_audit_warnings") or []) or "none"
             lines.append(
                 f"- `{s.get('column')}` (panel={s.get('panel', 'day')}, gen={s.get('generation', 0)}, "
                 f"ICC={s.get('reliability_icc')}, wear_rho={s.get('max_wear_rho')}, "
                 f"inc_rho={s.get('max_incumbent_rho')}, fitness={ev.get('fitness')}, "
-                f"resid_p={ev.get('residual_p')}, half_ok={ev.get('half_split_consistent')}, "
+                f"inc_r2={ev.get('incremental_r2_est')}, resid_p={ev.get('residual_p')}, "
+                f"half_ok={ev.get('half_split_consistent')}, code_warnings={warns}, "
                 f"reason={s.get('fitness_reason')})"
             )
+        lines.append(
+            "Mechanism-preserving mutation guidance: "
+            "(1) if inc_rho >= 0.70, orthogonalize against volume via `orthogonalize_volume(...)` or `activity_persistence_vs_sedentary_break`; "
+            "(2) if `panel='hour'` is available, test 24h date-shift-invariant activity-matched cardiac adaptation (`hour_activity_adjusted_hr_slope`, "
+            "`hour_matched_load_hr_excursion`, `hour_post_peak_cardiac_recovery`, `hour_nonexertional_hr_load`) avoiding `_hr_min` and `is_weekend`; "
+            "(3) if repeated-measures `panel.csv` is available, synthesize at least one `panel='period'` longitudinal construct (e.g. `allometric_dispersion` "
+            "or `orthogonalize_volume` over `*_mean`/`*_sd`) so within-person health-change tracking can be verified."
+        )
         flags = list(state.get("consistency_flags") or [])
         if flags:
             lines.append("Active failure modes / consistency flags to mutate around:")

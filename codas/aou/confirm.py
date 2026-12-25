@@ -218,7 +218,11 @@ def preregister(state: dict[str, Any], out_dir: Path, stem: str, *, survival_tim
             return {"phenotype": defined[name]["definition"]}
         if name in synthesized:  # a custom Python phenotype synthesized in codas.core.feature_sandbox
             s = synthesized[name]
-            return {"synthesized": {"name": s.get("name"), "sha256": s.get("sha256"), "code": s.get("code")}}
+            return {"synthesized": {
+                "name": s.get("name"), "sha256": s.get("sha256"), "code": s.get("code"),
+                "panel": s.get("panel", "day"), "rationale": s.get("rationale"),
+                "reliability_icc": s.get("reliability_icc"),
+            }}
         return {"components": list((every.get(name) or {}).get("components") or [])}
 
     def seen(name: str) -> dict[str, Any]:
@@ -1111,16 +1115,14 @@ def _falsification(row: dict[str, Any]) -> tuple[list[str], list[str]]:
 
 def _within_person(panel: pd.DataFrame, h: dict[str, Any], target: str) -> dict[str, Any]:
     """The pre-registered feature's within- and between-person effects on the sealed repeated measurements."""
-    from codas.core.mixed import mixed_model
+    from codas.core.longitudinal_engine import decompose_between_within
 
-    x = _feature(panel, h)
-    if x is None:
-        return {"error": "the feature cannot be built from the panel's period summaries"}
-    data = panel.assign(**{h["feature"]: x})
-    fit = mixed_model(data, h["feature"], target, [c for c in ("age", "days_from_start") if c in data.columns])
-    if "error" not in fit:
-        fit["same_direction"] = bool(np.sign(fit["within"]["estimate"]) == h["direction"])
-    return fit
+    return decompose_between_within(
+        panel, h["feature"], target,
+        covariates=[c for c in ("age", "days_from_start") if c in panel.columns],
+        definition=h.get("definition"),
+        direction=h.get("direction"),
+    )
 
 
 def audit(result: dict[str, Any]) -> list[str]:
@@ -1262,6 +1264,10 @@ def confirm(prereg: dict[str, Any], holdout_csv: Path, out_dir: Path, *, ledger_
         entries = ledger_book.decide([], prereg, rows, prereg.get("outcome"))
         ledger = None
 
+    from codas.core import claim_adjudicator
+
+    syn_by_col = {s.get("column"): s for s in (prereg.get("synthesized_phenotypes") or []) if isinstance(s, dict) and s.get("column")}
+    tier_counts: dict[str, int] = {}
     for row, entry in zip(rows, entries):
         if "same_direction" not in row:
             continue
@@ -1279,6 +1285,10 @@ def confirm(prereg: dict[str, Any], holdout_csv: Path, out_dir: Path, *, ledger_
         row["falsification_passed"], row["falsification_failed"] = passed, failed
         # Robust needs at least one falsification test that actually ran, and none that failed.
         row["robust"] = bool((row["replicated"] or row["reproduced"]) and passed and not failed)
+        adj = claim_adjudicator.adjudicate_claim(row, synthesized_record=syn_by_col.get(row["feature"]))
+        row["claim_adjudication"] = adj
+        tier = adj["permitted_claim_tier"]
+        tier_counts[tier] = tier_counts.get(tier, 0) + 1
 
     positive = []
     for column in prereg.get("positive_controls") or []:
@@ -1318,6 +1328,7 @@ def confirm(prereg: dict[str, Any], holdout_csv: Path, out_dir: Path, *, ledger_
                       "reproduced": sum(1 for r in rows if r.get("reproduced")),
                       "robust": sum(1 for r in rows if r.get("robust") and r.get("role") == ledger_book.REFERENCE)},
         "non_confirmatory": sum(1 for r in rows if r.get("role") == ledger_book.NON_CONFIRMATORY),
+        "claim_tiers": tier_counts,
         "predictions": {"met": sum(r["scorecard"]["met"] for r in rows if r.get("scorecard")),
                         "testable": sum(r["scorecard"]["testable"] for r in rows if r.get("scorecard"))}})
     result["audit"] = audit(result)
@@ -1578,6 +1589,19 @@ def confirmation_markdown(result: dict[str, Any]) -> str:
             lines.append(f"| {r['feature']} | {r.get('family', 'exploratory').replace('_', '-')} | {_discovery_text(r)} | "
                          f"{effect} | {ci} | {_test_text(r)} | {ev} | {status} | {dose_text} | "
                          f"{', '.join(r.get('falsification_failed') or []) or '-'} |")
+        lines.append("")
+    adjudicated = [r for r in result["hypotheses"] if r.get("claim_adjudication")]
+    if adjudicated:
+        lines += ["**Scientific claim adjudication** (decoupling statistical online-FDR replication from permitted "
+                  "biomarker claims across measurement validity, literature novelty, incremental gain beyond "
+                  "established markers, and temporal/within-person tracking):", "",
+                  "| feature | statistical status | novelty | incremental value | temporal validity | permitted claim tier | caveats / audit |",
+                  "|---|---|---|---|---|---|---|"]
+        for r in adjudicated:
+            ca = r["claim_adjudication"]
+            cav = "; ".join(ca.get("unresolved_contradictions") or []) or "-"
+            lines.append(f"| {r['feature']} | {ca['statistical_replication']} | {ca['literature_novelty']} | "
+                         f"{ca['incremental_value']} | {ca['temporal_validity']} | {ca['permitted_claim_tier']} | {cav} |")
         lines.append("")
     sized = [r for r in result["hypotheses"] if r.get("effect_sizes") and "same_direction" in r]
     if sized:

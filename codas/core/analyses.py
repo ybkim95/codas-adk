@@ -45,8 +45,9 @@ _OPS = {"ratio": lambda a, b: a / b.replace(0.0, np.nan), "product": lambda a, b
 
 
 def rebuild_feature(frame: pd.DataFrame, name: str, definition: dict[str, Any] | None = None) -> pd.Series | None:
-    """A feature as a column of ``frame``: a raw column, a proposed ``{op, a, b}`` feature, or an engine
-    ratio (``<a>_over_<b>``) or standardised product (``<a>_x_<b>``) of two ``components``."""
+    """A feature as a column of ``frame``: a raw column, a proposed ``{op, a, b}`` feature, a ``panel='period'``
+    synthesized construct over period-summary wearable columns, or an engine ratio (``<a>_over_<b>``) or
+    standardised product (``<a>_x_<b>``) of two ``components``."""
     definition = definition or {}
     num = lambda col: pd.to_numeric(frame[col], errors="coerce")  # noqa: E731
     if "op" in definition:
@@ -55,6 +56,14 @@ def rebuild_feature(frame: pd.DataFrame, name: str, definition: dict[str, Any] |
         return None
     if name in frame.columns:
         return num(name)
+    syn = definition.get("synthesized")
+    if isinstance(syn, dict) and syn.get("panel") == "period" and syn.get("code"):
+        from . import feature_sandbox
+
+        try:
+            return feature_sandbox.execute_period(str(syn["code"]), frame, use_subprocess=False)
+        except Exception:  # noqa: BLE001
+            return None
     parts = definition.get("components") or []
     if len(parts) == 2 and set(parts) <= set(frame.columns):
         a, b = num(parts[0]), num(parts[1])

@@ -65,12 +65,13 @@ def _run_one_outcome(
     out_dir: Path,
     client: Any,
     scan_profile: dict[str, dict[str, Any]] | None = None,
+    prefix: str = "v9",
 ) -> dict[str, Any]:
-    spec = feas.spec_for(outcome, base, prefix="v7")
+    spec = feas.spec_for(outcome, base, prefix=prefix)
     # Remove any covariate whose name is identical to the outcome
     spec = replace(spec, covariates=[c for c in spec.covariates if c.name != spec.outcome.name])
     t0 = time.monotonic()
-    print(f"\n=== [{outcome.name}] STARTING CoDaS v7 E2E ({outcome.label}) ===", flush=True)
+    print(f"\n=== [{outcome.name}] STARTING CoDaS {prefix} E2E ({outcome.label}) ===", flush=True)
 
     def _on_agent(name: str, phase: str = "") -> None:
         dt = time.monotonic() - t0
@@ -98,15 +99,18 @@ def _run_one_outcome(
     return summary
 
 
-def forensic_audit(out_dir: Path, outcome_names: list[str]) -> list[dict[str, Any]]:
+def forensic_audit(out_dir: Path, outcome_names: list[str], *, prefix: str = "v9") -> list[dict[str, Any]]:
     """Print strictly masked forensic diagnostics for each completed outcome."""
     results: list[dict[str, Any]] = []
     for name in outcome_names:
-        stem = f"v7_{name}"
+        stem = name if (out_dir / f"{name}_state.json").exists() else f"{prefix}_{name}"
+        if not (out_dir / f"{stem}_state.json").exists() and (out_dir / f"v7_{name}_state.json").exists():
+            stem = f"v7_{name}"
         state_p = out_dir / f"{stem}_state.json"
         trace_p = out_dir / f"{stem}_trace.jsonl"
         checklist_p = out_dir / f"{stem}_tripod_strobe_checklist.md"
         fig_audit_p = out_dir / f"{stem}_figures_audit.json"
+        manifest_p = out_dir / f"{stem}_manifest.json"
         if not state_p.exists():
             print(f"\n[{stem}] NOT FOUND at {state_p}")
             continue
@@ -157,12 +161,21 @@ def forensic_audit(out_dir: Path, outcome_names: list[str]) -> list[dict[str, An
                 "replicated": h.get("replicated"),
                 "reproduced": h.get("reproduced"),
                 "robust": h.get("robust"),
-                "effect": h.get("effect"),
+                "effect": h.get("hr_per_sd") if "hr_per_sd" in h else h.get("rho"),
                 "ci95": h.get("ci95"),
-                "p": h.get("p"),
-                "alpha": h.get("alpha"),
-                "incumbent": h.get("incumbent"),
-                "debate": h.get("debate_verdict"),
+                "p_one_sided": h.get("p_one_sided"),
+                "test_level": h.get("test_level"),
+                "incumbent_attenuation": (h.get("incumbent_adjusted") or {}).get("attenuation"),
+                "gain_beyond_strong": (((h.get("effect_sizes") or {}).get("prediction") or {}).get("gain_beyond_strong")),
+                "gain_beyond_strong_ci95": (((h.get("effect_sizes") or {}).get("prediction") or {}).get("gain_beyond_strong_ci95")),
+                "within_person_p": (((h.get("within_person") or {}).get("within") or {}).get("p")
+                                    if isinstance((h.get("within_person") or {}).get("within"), dict) else None),
+                "tracking_regime": (h.get("within_person") or {}).get("tracking_regime") if isinstance(h.get("within_person"), dict) else None,
+                "debate": h.get("debate"),
+                "permitted_claim_tier": (h.get("claim_adjudication") or {}).get("permitted_claim_tier"),
+                "incremental_value": (h.get("claim_adjudication") or {}).get("incremental_value"),
+                "temporal_validity": (h.get("claim_adjudication") or {}).get("temporal_validity"),
+                "code_warnings": ((h.get("claim_adjudication") or {}).get("code_ast_audit") or {}).get("warnings"),
             }
             for h in (conf.get("hypotheses") or [])
             if h.get("replicated") or h.get("reproduced")
@@ -212,10 +225,13 @@ def forensic_audit(out_dir: Path, outcome_names: list[str]) -> list[dict[str, An
             "holdout_confirmation": {
                 "tested": conf.get("tested"),
                 "replicated": conf.get("replicated"),
+                "robust": conf.get("robust"),
+                "claim_tiers": conf.get("claim_tiers"),
                 "replicated_details": replicated_list,
                 "positive_controls": conf.get("positive_controls"),
                 "genetics_status": (conf.get("genetics") or {}).get("status") if isinstance(conf.get("genetics"), dict) else None,
             },
+            "manifest": json.loads(manifest_p.read_text()) if manifest_p.exists() else None,
             "checklist_exists": checklist_p.exists(),
             "figures_audit": json.loads(fig_audit_p.read_text()) if fig_audit_p.exists() else None,
         })
@@ -226,8 +242,9 @@ def forensic_audit(out_dir: Path, outcome_names: list[str]) -> list[dict[str, An
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="All of Us CoDaS v7 Discovery Runner & Forensic Auditor")
+    parser = argparse.ArgumentParser(description="All of Us CoDaS v9 Discovery Runner & Forensic Auditor")
     parser.add_argument("--mode", choices=("daily", "intraday"), default="daily")
+    parser.add_argument("--prefix", default="v9", help="Run stem prefix (default: v9)")
     parser.add_argument("--spec", default="scripts/aou/hba1c_fitbit.example.json")
     parser.add_argument("--catalog", default="scripts/aou/outcomes_catalog.json")
     parser.add_argument("--outcomes", default="", help="Comma-separated catalog outcome names")
@@ -236,6 +253,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scan-json", default=".codas_runs/preflight_c2025q4r6/phenome_scan.json")
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--audit", action="store_true", help="Run offline masked forensic audit only")
+    parser.add_argument("--adjudicate", action="store_true",
+                        help="Retrospectively adjudicate claim tiers & OutcomeSemantics synthesis across saved runs (0 BQ, 0 holdout re-test)")
     parser.add_argument("--synthesize", action="store_true", help="Ingest all states into World Model & run cross-outcome synthesis")
     args = parser.parse_args(argv)
 
@@ -243,18 +262,30 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     names = [n.strip() for n in args.outcomes.split(",") if n.strip()]
 
+    if args.adjudicate:
+        from codas.aou import manifest as manifest_mod
+        from codas.core import cross_outcome
+
+        summary = manifest_mod.adjudicate_saved_outcomes(out_dir)
+        print("=== RETROACTIVE CLAIM ADJUDICATION SUMMARY ===", flush=True)
+        print(json.dumps(summary, indent=2, default=str), flush=True)
+        syn_md = out_dir / "cross_outcome_synthesis.md"
+        if syn_md.exists():
+            print("\n" + syn_md.read_text(encoding="utf-8"), flush=True)
+        return 0
+
     if args.synthesize:
         from codas.core import cross_outcome, world_model
 
-        for p in sorted(out_dir.glob("v7_*_state.json")):
+        for p in sorted(out_dir.glob("v*_*_state.json")):
             stem = p.name[: -len("_state.json")]
             world_model.ingest_outcome(out_dir, stem, mask_small_counts(json.loads(p.read_text(encoding="utf-8"))))
-        rep = cross_outcome.synthesize_directory(out_dir, prefix="v7_")
+        rep = cross_outcome.synthesize_directory(out_dir, prefix="")
         print(cross_outcome.synthesis_markdown(rep))
         return 0
 
     if args.audit:
-        forensic_audit(out_dir, names)
+        forensic_audit(out_dir, names, prefix=args.prefix)
         return 0
 
     if not names:
@@ -303,6 +334,7 @@ def main(argv: list[str] | None = None) -> int:
                     _run_one_outcome, o, base, cdr, out_dir,
                     bigquery.Client(project=os.getenv("GOOGLE_CLOUD_PROJECT") or None),
                     phenome.outcome_profile(scan_data, o.name) if scan_data else None,
+                    args.prefix,
                 ): o.name
                 for o in chosen
             }
@@ -318,15 +350,16 @@ def main(argv: list[str] | None = None) -> int:
                 _run_one_outcome(
                     o, base, cdr, out_dir, client,
                     scan_profile=phenome.outcome_profile(scan_data, o.name) if scan_data else None,
+                    prefix=args.prefix,
                 )
             except Exception as exc:  # noqa: BLE001
                 print(f"[ERROR] outcome {o.name} failed: {type(exc).__name__}: {exc}", flush=True)
 
-    forensic_audit(out_dir, names)
+    forensic_audit(out_dir, names, prefix=args.prefix)
     try:
         from codas.core import cross_outcome
 
-        cross_outcome.synthesize_directory(out_dir, prefix="v7_")
+        cross_outcome.synthesize_directory(out_dir, prefix="")
     except Exception:  # noqa: BLE001
         pass
     return 0

@@ -97,6 +97,7 @@ from codas.agents.tools import (
     run_subgroup_analysis,
     run_survival_screen,
     run_trajectory_analysis,
+    run_within_between_decomposition,
     record_data_memo,
     record_debate,
     record_gap_analysis,
@@ -315,6 +316,7 @@ _ASYNC_MULTIVARIABLE = _off_the_loop(run_multivariable_model)
 _ASYNC_NONLINEAR = _off_the_loop(run_nonlinear_model)
 _ASYNC_DOSE_RESPONSE = _off_the_loop(run_dose_response)
 _ASYNC_MIXED = _off_the_loop(run_mixed_model)
+_ASYNC_WITHIN_BETWEEN = _off_the_loop(run_within_between_decomposition)
 _ASYNC_INCUMBENT_BENCHMARK = _off_the_loop(run_incumbent_benchmark)
 _ASYNC_SENSITIVITY_BATTERY = _off_the_loop(run_sensitivity_battery)
 _ASYNC_TRAJECTORY = _off_the_loop(run_trajectory_analysis)
@@ -328,7 +330,7 @@ _ASYNC_CONSULT_ADVISOR = _off_the_loop(consult_advisor)
 _ASYNC_RUN_METHOD = _off_the_loop(run_method)
 _ASYNC_ANALYSIS_TOOLS = [
     _ASYNC_SURVIVAL_SCREEN, _ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE,
-    _ASYNC_NONLINEAR, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED,
+    _ASYNC_NONLINEAR, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED, _ASYNC_WITHIN_BETWEEN,
     _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_TRAJECTORY,
     _ASYNC_PH_DIAGNOSTICS, _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT,
     _ASYNC_COMPETING_RISK, _ASYNC_CODEACT_ANALYSIS,
@@ -464,7 +466,7 @@ statistical_interpreter = _agent(
     thinking="MEDIUM",
     temperature=0.45,  # constructive feature synthesis + disciplined statistical testing
     tools=[_ASYNC_PROPOSE_FEATURE, _ASYNC_DEFINE_PHENOTYPE, _ASYNC_SYNTHESIZE_PHENOTYPE,
-           _ASYNC_SURVIVAL_SCREEN, _ASYNC_SUBGROUP, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED,
+           _ASYNC_SURVIVAL_SCREEN, _ASYNC_SUBGROUP, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED, _ASYNC_WITHIN_BETWEEN,
            _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS, _ASYNC_COMPETING_RISK, _ASYNC_CODEACT_ANALYSIS,
            _ASYNC_STABILITY_AUDIT, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, _ASYNC_CONSULT_ADVISOR,
            update_working_hypothesis, post_agent_message],
@@ -506,7 +508,7 @@ defender_agent = _agent(
     tier="reasoning",
     thinking="MEDIUM",
     temperature=0.35,
-    tools=[_ASYNC_SURVIVAL_SCREEN, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED, _ASYNC_MULTIVARIABLE,
+    tools=[_ASYNC_SURVIVAL_SCREEN, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED, _ASYNC_WITHIN_BETWEEN, _ASYNC_MULTIVARIABLE,
            _ASYNC_NONLINEAR, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_CODEACT_ANALYSIS,
            _ASYNC_RUN_METHOD, _ASYNC_CONSULT_ADVISOR, update_working_hypothesis, resolve_conflict, post_agent_message],
     output_key="defense",
@@ -553,22 +555,26 @@ gapcheck_agent = GapCheckRunner(
 )
 phenotype_evolver = _agent(
     "phenotype_evolver",
-    "Dedicated Gen-1/Gen-2 phenotype evolution specialist inventing dynamical resilience, decoupling, and drift biomarkers.",
+    "Dedicated Gen-1/Gen-2 phenotype evolution specialist inventing activity-matched cardiac, volume-orthogonal, and longitudinal biomarkers.",
     "You are the Autonomous Phenotype Evolver dispatched by EvolutionGate.\n"
     "Review the evolution brief ({evolution_brief?}), prior cross-outcome registry ({prior_cross_outcome_memory?}), "
     "and surprise anomalies ({surprise_board?}).\n"
     "Your goal is to evolve 1 to 2 distinct Gen-1/Gen-2 descendant phenotypes via `synthesize_phenotype(..., parent_column=...)` "
-    "that directly overcome diagnosed failure modes (incumbent_collapse -> orthogonalize; missingness_bias/wear_rho -> wear-normalize; "
-    "weak fitness -> pivot to dynamical constructs using the pre-injected Temporal Resilience Grammar: "
-    "`event_recovery_rate`, `cross_modal_coupling`, `baseline_drift_slope`, `lagged_autocorr`, `state_transition_rate`, "
-    "`personal_zscore`, OR 48-bin `panel='hour'` circadian/autonomic dynamics).\n"
-    "After synthesizing each descendant, check its `evolution.fitness`, `reliability_icc`, and optionally run "
-    "`run_discovery_stability_audit` on the top descendant to confirm sign_consistency >= 0.85. "
-    "Avoid repeating constructs already explored in other outcomes unless explicitly testing generalization or a new temporal scale.",
+    "that achieve genuine incremental ΔR² / ΔC-index beyond standard step count and resting HR (`max_incumbent_rho < 0.70`) "
+    "and pass AST code-audit cleanly (exact comment-to-code quantile match, zero raw `_hr_min` extreme-value bias, 24h profile invariance):\n"
+    "- Track A (`panel='hour'` when hour_store is available): use `hour_activity_adjusted_hr_slope(hours)`, "
+    "`hour_matched_load_hr_excursion(hours, ref_steps=8.0)`, `hour_post_peak_cardiac_recovery(hours)`, or `hour_nonexertional_hr_load(hours)`.\n"
+    "- Track B (`panel='day'`): use `activity_persistence_vs_sedentary_break(days, mode='persistence'|'sedentary_break')`, "
+    "`orthogonalize_volume(...)`, `event_recovery_rate`, `cross_modal_coupling`, `baseline_drift_slope`, or `lagged_autocorr`.\n"
+    "- Track C (`panel='period'` when repeated-measures panel is available): synthesize a period-summary construct using "
+    "`allometric_dispersion` or `orthogonalize_volume` over wearable `*_mean`/`*_sd` columns and verify individual health-change "
+    "tracking via `run_within_between_decomposition`!\n"
+    "Check `evolution.fitness`, `reliability_icc`, `code_audit_warnings`, and `run_incumbent_benchmark` / `run_discovery_stability_audit`.",
     tier="reasoning",
     thinking="MEDIUM",
     temperature=0.4,
-    tools=[_ASYNC_SYNTHESIZE_PHENOTYPE, _ASYNC_STABILITY_AUDIT, _ASYNC_INCUMBENT_BENCHMARK, post_agent_message],
+    tools=[_ASYNC_SYNTHESIZE_PHENOTYPE, _ASYNC_STABILITY_AUDIT, _ASYNC_INCUMBENT_BENCHMARK,
+           _ASYNC_WITHIN_BETWEEN, post_agent_message],
     output_key="evolution_summary",
 )
 evolution_gate = EvolutionGate(
@@ -605,7 +611,7 @@ candidate_defender = _agent(
     tier="reasoning",
     thinking="MEDIUM",
     temperature=0.35,
-    tools=[_ASYNC_SURVIVAL_SCREEN, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED, _ASYNC_MULTIVARIABLE,
+    tools=[_ASYNC_SURVIVAL_SCREEN, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED, _ASYNC_WITHIN_BETWEEN, _ASYNC_MULTIVARIABLE,
            _ASYNC_NONLINEAR, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_RUN_METHOD,
            update_working_hypothesis, post_agent_message],
     output_key="candidate_defense",

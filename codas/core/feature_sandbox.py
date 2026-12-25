@@ -130,6 +130,16 @@ def validate_code(code: str) -> list[str]:
     return list(dict.fromkeys(problems))
 
 
+def _num_helper(df_or_s: Any, col: str | None = None) -> np.ndarray:
+    """Safe float64 extractor injected into feature_sandbox & CodeAct (`num(df, 'col')` or `num(series)`)."""
+    if col is not None:
+        if not isinstance(df_or_s, pd.DataFrame) or col not in df_or_s.columns:
+            avail = list(df_or_s.columns)[:25] if isinstance(df_or_s, pd.DataFrame) else []
+            raise KeyError(f"Column {col!r} not in DataFrame; sample available columns: {avail}")
+        return pd.to_numeric(df_or_s[col], errors="coerce").to_numpy(dtype=float)
+    return pd.to_numeric(df_or_s, errors="coerce").to_numpy(dtype=float)
+
+
 def _exec_in_namespace(code: str, days: pd.DataFrame) -> pd.Series:
     from codas.core.temporal_grammar import SANDBOX_PRIMITIVES
 
@@ -139,6 +149,7 @@ def _exec_in_namespace(code: str, days: pd.DataFrame) -> pd.Series:
         "pd": pd,
         "math": math,
         "scipy_stats": stats,
+        "num": _num_helper,
         **SANDBOX_PRIMITIVES,
     }
     compiled = compile(normalize_code(code), "<synthesized_phenotype>", "exec")
@@ -300,6 +311,164 @@ def verify_and_compute(name: str, code: str, days: pd.DataFrame, *, min_rows: in
     return series, meta
 
 
+def _exec_period_in_namespace(code: str, frame: pd.DataFrame) -> pd.Series:
+    """Execute ``def compute(df):`` on a period-summary table (1 row per baseline person or repeated occasion)."""
+    from codas.core.temporal_grammar import SANDBOX_PRIMITIVES
+
+    env: dict[str, Any] = {
+        "__builtins__": dict(_SAFE_BUILTINS),
+        "np": np,
+        "pd": pd,
+        "math": math,
+        "scipy_stats": stats,
+        "num": _num_helper,
+        **SANDBOX_PRIMITIVES,
+    }
+    compiled = compile(normalize_code(code), "<synthesized_period_phenotype>", "exec")
+    exec(compiled, env, env)  # noqa: S102
+    fn = env.get("compute")
+    if not callable(fn):
+        raise SandboxError("compute is not callable")
+    work = frame.reset_index(drop=True).copy()
+    raw = fn(work)
+    if isinstance(raw, pd.DataFrame):
+        if raw.shape[1] != 1:
+            raise SandboxError("compute(df) must return a 1D Series, not a multi-column DataFrame")
+        raw = raw.iloc[:, 0]
+    if isinstance(raw, np.ndarray) and raw.ndim == 1 and len(raw) == len(work):
+        raw = pd.Series(raw, index=work.index)
+    if not isinstance(raw, pd.Series):
+        raise SandboxError(f"compute(df) must return a pandas Series aligned to df.index, got {type(raw).__name__}")
+    aligned = pd.to_numeric(raw, errors="coerce").reindex(work.index)
+    arr = aligned.to_numpy(dtype=float)
+    arr = np.where(np.isfinite(arr), arr, np.nan)
+    return pd.Series(arr, index=frame.index, dtype=float)
+
+
+_PERIOD_SUBPROCESS_DRIVER = """
+import pickle, sys
+try:
+    import resource
+    resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
+except Exception:
+    pass
+from codas.core.feature_sandbox import _exec_period_in_namespace
+with open(sys.argv[1], "rb") as fh:
+    code, df = pickle.load(fh)
+try:
+    series = _exec_period_in_namespace(code, df)
+    payload = ("ok", series.to_numpy(dtype=float))
+except Exception as exc:
+    payload = ("err", f"{type(exc).__name__}: {str(exc)[:240]}")
+with open(sys.argv[2], "wb") as fh:
+    pickle.dump(payload, fh, protocol=pickle.HIGHEST_PROTOCOL)
+"""
+
+
+def execute_period(
+    code: str,
+    frame: pd.DataFrame,
+    *,
+    allowed_columns: list[str] | None = None,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
+    use_subprocess: bool = True,
+) -> pd.Series:
+    """Validate and execute ``def compute(df):`` on period-summary wearable columns (``panel='period'``)."""
+    problems = validate_code(code)
+    if problems:
+        raise SandboxError("; ".join(problems))
+    view = frame[[c for c in allowed_columns if c in frame.columns]].copy() if allowed_columns is not None else frame.copy()
+    if view.empty or view.shape[1] == 0:
+        raise SandboxError("no permitted wearable period-summary columns available")
+    if not use_subprocess:
+        return _exec_period_in_namespace(code, view)
+    with tempfile.TemporaryDirectory(prefix="codas_period_") as tmpdir:
+        in_path = Path(tmpdir) / "in.pkl"
+        out_path = Path(tmpdir) / "out.pkl"
+        with in_path.open("wb") as fh:
+            pickle.dump((code, view), fh, protocol=pickle.HIGHEST_PROTOCOL)
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-c", _PERIOD_SUBPROCESS_DRIVER, str(in_path), str(out_path)],
+                capture_output=True, text=True, timeout=timeout_s, check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise SandboxError(f"period phenotype exceeded {timeout_s:g}s timeout") from exc
+        if not out_path.exists():
+            err_tail = (proc.stderr or "").strip().splitlines()[-1:] or [f"exit code {proc.returncode}"]
+            raise SandboxError(f"period sandbox subprocess crashed: {err_tail[0][:200]}")
+        with out_path.open("rb") as fh:
+            status, payload = pickle.load(fh)
+    if status != "ok":
+        raise SandboxError(str(payload))
+    return pd.Series(payload, index=frame.index, dtype=float)
+
+
+def verify_and_compute_period(
+    name: str,
+    code: str,
+    frame: pd.DataFrame,
+    *,
+    allowed_columns: list[str] | None = None,
+    panel_df: pd.DataFrame | None = None,
+    person_col: str = "person_index",
+    min_rows: int = 30,
+    min_coverage: float = 0.20,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
+    use_subprocess: bool = True,
+) -> tuple[pd.Series, dict[str, Any]]:
+    """Verify determinism, non-degeneracy, and longitudinal occasion-to-occasion reliability ICC for ``panel='period'``."""
+    sub = frame.iloc[: min(80, len(frame))]
+    r1 = execute_period(code, sub, allowed_columns=allowed_columns, timeout_s=timeout_s, use_subprocess=use_subprocess)
+    r2 = execute_period(code, sub, allowed_columns=allowed_columns, timeout_s=timeout_s, use_subprocess=use_subprocess)
+    if not np.allclose(r1.to_numpy(dtype=float), r2.to_numpy(dtype=float), equal_nan=True, rtol=1e-7, atol=1e-9):
+        raise SandboxError("compute(df) is non-deterministic; remove randomness")
+
+    series = execute_period(code, frame, allowed_columns=allowed_columns, timeout_s=timeout_s, use_subprocess=use_subprocess)
+    valid = series.dropna()
+    total = len(series)
+    cov = len(valid) / total if total else 0.0
+    if len(valid) < min(min_rows, max(10, total // 2)):
+        raise SandboxError(f"too few valid participants ({len(valid)} of {total}; coverage {cov:.1%})")
+    if cov < min_coverage:
+        raise SandboxError(f"coverage too low ({cov:.1%} < {min_coverage:.0%})")
+    if float(valid.std(ddof=0)) <= 1e-12 or valid.nunique() < 5:
+        raise SandboxError("synthesized period feature is constant or near-constant (< 5 unique values)")
+
+    icc = None
+    if panel_df is not None and person_col in panel_df.columns:
+        try:
+            p_cols = [c for c in (allowed_columns or list(panel_df.columns)) if c in panel_df.columns]
+            if p_cols:
+                p_ser = execute_period(code, panel_df, allowed_columns=p_cols, timeout_s=timeout_s, use_subprocess=use_subprocess)
+                tmp = pd.DataFrame({person_col: panel_df[person_col].to_numpy(), "v": p_ser.to_numpy(dtype=float)}).dropna()
+                cnt = tmp.groupby(person_col)["v"].transform("size")
+                rep = tmp.loc[cnt >= 2].copy()
+                if rep[person_col].nunique() >= 25:
+                    rep["ord"] = rep.groupby(person_col).cumcount()
+                    rep["half"] = (rep["ord"] >= (rep.groupby(person_col)["v"].transform("size") / 2.0)).astype(int)
+                    piv = rep.groupby([person_col, "half"])["v"].mean().unstack("half").dropna()
+                    if 0 in piv.columns and 1 in piv.columns and len(piv) >= 25:
+                        r, _, _ = safe_spearman(piv[0], piv[1])
+                        if math.isfinite(r):
+                            sb = (2.0 * r) / (1.0 + r) if r > 0 else r
+                            icc = round(float(max(-1.0, min(1.0, sb))), 4)
+        except Exception:  # noqa: BLE001
+            icc = None
+
+    col = column_name(name, code)
+    meta = {
+        "name": str(name).strip(),
+        "column": col,
+        "sha256": code_sha256(code),
+        "code": normalize_code(code),
+        "n_valid": int(len(valid)),
+        "coverage": round(float(cov), 4),
+        "reliability_icc": icc,
+    }
+    return series, meta
+
+
 def add_columns(specs: list[dict[str, Any]], days: pd.DataFrame, csv_path: Path, *,
                 use_subprocess: bool = True, panel: str | None = None) -> list[str]:
     """Replay each synthesized feature spec (optionally filtered by ``panel='day'|'hour'``) onto
@@ -396,10 +565,17 @@ def evolution_fitness(series: pd.Series, frame: pd.DataFrame, target: str, confo
     half_consistent = bool(math.isfinite(e1) and math.isfinite(e2) and np.sign(e1) == np.sign(e2) and e1 != 0)
 
     icc_factor = 0.5 + 0.5 * max(0.0, float(reliability_icc)) if reliability_icc is not None else 0.75
-    novelty_factor = max(0.1, 1.0 - 0.6 * max_inc_rho)
+    # Steep collinearity penalty prevents volume-proxy rediscovery (e.g. |rho| >= 0.85 with steps -> 0.08x)
+    if max_inc_rho >= 0.85:
+        novelty_factor = 0.08
+    elif max_inc_rho >= 0.75:
+        novelty_factor = 0.22
+    else:
+        novelty_factor = max(0.25, 1.0 - 0.55 * max_inc_rho)
     wear_factor = 0.4 if max_wear_rho > 0.5 else 1.0
     stab_factor = 1.0 if half_consistent else 0.35
     raw_mag = abs(eff) if math.isfinite(eff) else 0.0
+    inc_r2_est = round(float(eff ** 2), 6) if (t is None and math.isfinite(eff)) else None
     fitness = round(float(raw_mag * novelty_factor * icc_factor * wear_factor * stab_factor), 5)
 
     return {
@@ -407,6 +583,7 @@ def evolution_fitness(series: pd.Series, frame: pd.DataFrame, target: str, confo
         "residual_effect": round(float(eff), 4) if math.isfinite(eff) else None,
         "residual_hr_per_sd": round(float(math.exp(eff)), 4) if (t is not None and math.isfinite(eff)) else None,
         "residual_p": float(f"{pval:.3g}") if math.isfinite(pval) else None,
+        "incremental_r2_est": inc_r2_est,
         "adjusted_for": adj_cols,
         "half_split_consistent": half_consistent,
         "max_incumbent_rho": round(float(max_inc_rho), 4),
@@ -504,6 +681,7 @@ def _sanitize_aggregate_output(obj: Any, *, _depth: int = 0, _budget: list[int] 
 def _exec_analysis_in_namespace(code: str, df: pd.DataFrame) -> dict[str, Any]:
     from codas.core.statistics import partial_spearman
     from codas.core.survival import cox_ph
+    from codas.core.temporal_grammar import SANDBOX_PRIMITIVES
 
     env: dict[str, Any] = {
         "__builtins__": dict(_SAFE_BUILTINS),
@@ -511,9 +689,11 @@ def _exec_analysis_in_namespace(code: str, df: pd.DataFrame) -> dict[str, Any]:
         "pd": pd,
         "math": math,
         "scipy_stats": stats,
+        "num": _num_helper,
         "cox_ph": cox_ph,
         "safe_spearman": safe_spearman,
         "partial_spearman": partial_spearman,
+        **SANDBOX_PRIMITIVES,
     }
     compiled = compile(normalize_code(code), "<codeact_analysis>", "exec")
     exec(compiled, env, env)  # noqa: S102 - gated by validate_analysis_code + isolated subprocess + safe builtins

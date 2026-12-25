@@ -35,10 +35,28 @@ def canonical_ast_hash(code: str) -> str:
 
 
 def semantic_family(name: str) -> str:
-    """Normalize a feature/phenotype column name into a comparable physiological construct family."""
+    """Normalize a feature/phenotype column name into a broad physiological construct family."""
     clean = re.sub(r"_[0-9a-f]{8}$", "", str(name or "").strip().lower())
+    clean = re.sub(r"^(?:syn_|dsl_)+", "", clean)
+    clean = re.sub(r"_v\d+$", "", clean)
     tokens = [t for t in re.split(r"[^a-z0-9]+", clean) if t and t not in _SLUG_STOP and not t.isdigit()]
     return "_".join(tokens[:4]) if tokens else clean
+
+
+def construct_key(name: str, definition: dict[str, Any] | None = None) -> str:
+    """Operator- and statistic-preserving construct key for cross-outcome synthesis.
+
+    Unlike ``semantic_family`` (which groups broad families for duplicate hints), ``construct_key``
+    preserves ``_mean`` vs ``_sd`` and binary operators (``over``, ``minus``, ``x``) so mathematically
+    distinct ratios such as ``steps_mean / light_mean`` and ``steps_mean / light_sd`` are never merged,
+    while stripping random 8-hex synthesis hashes (``syn_<name>_<8hex>`` -> ``syn_<name>``).
+    """
+    defn = definition or {}
+    if isinstance(defn, dict) and defn.get("op") and defn.get("a") and defn.get("b"):
+        return f"{defn['a']}__{defn['op']}__{defn['b']}".lower()
+    clean = re.sub(r"_[0-9a-f]{8}$", "", str(name or "").strip().lower())
+    clean = re.sub(r"^(?:syn_)+", "syn_", clean)
+    return clean
 
 
 def _connect(db_path: Path) -> sqlite3.Connection:
@@ -132,6 +150,7 @@ def ingest_outcome(out_dir: Path, stem: str, state: dict[str, Any]) -> dict[str,
             reproduced = bool(h.get("reproduced"))
             eff = h.get("hr_per_sd") if "hr_per_sd" in h else h.get("rho")
             direction = 1 if (isinstance(eff, (int, float)) and ((eff > 1.0) if "hr_per_sd" in h else (eff > 0.0))) else -1
+            adj = h.get("claim_adjudication") or {}
             payload = {
                 "feature": feat, "role": h.get("role"), "family": h.get("family"),
                 "replicated": replicated, "reproduced": reproduced, "robust": bool(h.get("robust")),
@@ -139,12 +158,31 @@ def ingest_outcome(out_dir: Path, stem: str, state: dict[str, Any]) -> dict[str,
                 "test_level": h.get("test_level"), "direction": direction,
                 "same_direction": h.get("same_direction"), "shrinkage": h.get("shrinkage"),
                 "novelty_status": (h.get("novelty_classification") or {}).get("status"),
+                "permitted_claim_tier": adj.get("permitted_claim_tier"),
+                "incremental_value": adj.get("incremental_value"),
+                "temporal_validity": adj.get("temporal_validity"),
             }
             if replicated or reproduced:
                 cid = f"claim:{stem}:{feat}"
                 _upsert_node(conn, cid, "Claim", stem, feat, payload, family=fam)
                 _upsert_edge(conn, cid, f"pheno:{stem}:{feat}", "REPLICATES", {"role": h.get("role")})
                 counts["claims"] += 1
+                # Record Failure-to-Hypothesis lead when statistical replication passed but incremental value was negligible!
+                inc_val = str(adj.get("incremental_value") or "")
+                if replicated and inc_val in ("REDUNDANT_WITH_INCUMBENT", "NEGLIGIBLE_INCREMENTAL"):
+                    fid = f"fail:{stem}:redundant_replication:{feat}"
+                    _upsert_node(conn, fid, "FailureMemory", stem, f"redundant_replication:{feat}", {
+                        "failure_type": "replicated_but_redundant_with_incumbent",
+                        "feature": feat,
+                        "family": fam,
+                        "replication": "passed",
+                        "incremental_value": inc_val,
+                        "failure_reason": "redundant_with_incumbent",
+                        "observation": "Statistically replicated on holdout, but incremental gain beyond standard volume/HR markers was negligible",
+                        "recommended_operator": "volume_orthogonal_or_activity_matched_construct",
+                        "recommended_diagnostic": "Synthesize volume-orthogonalized (orthogonalize_volume) or activity-matched HR slope (hour_activity_adjusted_hr_slope) construct and verify gain_beyond_strong > 0",
+                    }, family=fam)
+                    counts["failures"] += 1
             else:
                 nid = f"null:{stem}:{feat}"
                 _upsert_node(conn, nid, "NullResult", stem, feat, payload, family=fam)

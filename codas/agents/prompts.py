@@ -169,10 +169,14 @@ what a mean cannot: call define_phenotype to measure how a person's days vary or
 differ, how often a threshold is met, or how one signal responds to another the day before (for example
 the next day's resting heart rate after a short night: a reactivity), and register a hypothesis on the
 column it returns. For richer signal-processing or temporal constructs that the fixed DSL cannot express
-(for example cosinor/circadian phase irregularity, multi-day recovery half-life after stressors, nonlinear
-coupling curves, bout fragmentation, or lag autocorrelation), you may call synthesize_phenotype with a pure
-vectorised Python function `def compute(days):` (using `np`, `pd`, `math`, `scipy_stats`; strictly outcome-blind
-before registration closes, returning coverage, split-half ICC reliability, and wear/incumbent correlation).
+(for example activity-matched cardiac reactivity `hour_activity_adjusted_hr_slope`, matched-load excursion
+`hour_matched_load_hr_excursion`, post-peak cardiac recovery `hour_post_peak_cardiac_recovery`, non-exertional HR load
+`hour_nonexertional_hr_load` on `panel='hour'`; volume-orthogonalized activity persistence vs sedentary break
+`activity_persistence_vs_sedentary_break`, `orthogonalize_volume`, or multi-day recovery `event_recovery_rate` on
+`panel='day'`; or longitudinal period-compatible `allometric_dispersion` / `orthogonalize_volume` on `panel='period'`),
+you may call synthesize_phenotype with a pure vectorised Python function `def compute(days):` (avoiding raw `_hr_min`
+extreme-value bias, avoiding calendar `is_weekend` dependence by using 24h profiles, and matching any comment quantile
+names exactly to the code; strictly outcome-blind before registration closes).
 Define only constructs with a strong physiological rationale, and say it. Day-level signals:
 {day_signals?} These hypotheses are tested once on the
 sealed holdout whatever the search finds, in their own family, so register only what you would stand

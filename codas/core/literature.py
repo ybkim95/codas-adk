@@ -378,22 +378,33 @@ def openalex(query: str, *, page_size: int = 10, sort: str | None = None, review
     return total, [_openalex_paper(w, abstract_chars if abstracts else 0) for w in results]
 
 
+def _is_transient_http(exc_or_msg: Any) -> bool:
+    """True for transient HTTP rate-limit (429) or 5xx errors where the network route itself is alive."""
+    msg = str(exc_or_msg or "").strip()
+    return msg.startswith("HTTP 429") or msg.startswith("HTTP 5")
+
+
 def search(query: str, *, page_size: int = 8, sort: str | None = None, abstracts: bool = True,
            cache: Cache | None = None, opener: Any = None, abstract_chars: int | None = 600
            ) -> tuple[int, list[Paper]]:
-    """Search Europe PMC first, falling back seamlessly to OpenAlex if Europe PMC is unreachable (e.g.
-    blocked/reset by a workspace VPC perimeter)."""
+    """Search Europe PMC first, falling back seamlessly to OpenAlex (and Crossref on HTTP 429/5xx)
+    without permanently disabling Europe PMC on transient rate limits."""
     global _EUROPE_PMC_UNREACHABLE
     if opener is not None or not _EUROPE_PMC_UNREACHABLE:
         try:
             return europe_pmc(query, page_size=page_size, sort=sort, abstracts=abstracts,
                               cache=cache, opener=opener, abstract_chars=abstract_chars)
-        except Unreachable:
-            if opener is None:
+        except Unreachable as exc:
+            if opener is None and not _is_transient_http(exc):
                 _EUROPE_PMC_UNREACHABLE = True
     oa_sort = "cited_by_count:desc" if sort == "CITED desc" else ("publication_year:asc" if sort == "P_PDATE_D asc" else None)
-    return openalex(query, page_size=page_size, sort=oa_sort, abstracts=abstracts,
-                    cache=cache, opener=opener, abstract_chars=abstract_chars)
+    try:
+        return openalex(query, page_size=page_size, sort=oa_sort, abstracts=abstracts,
+                        cache=cache, opener=opener, abstract_chars=abstract_chars)
+    except Unreachable as oa_exc:
+        if _is_transient_http(oa_exc):
+            return crossref(sanitize(query), rows=min(page_size, 10), cache=cache, opener=opener)
+        raise
 
 
 def lookup(key: str, *, cache: Cache | None = None, opener: Any = None) -> Paper | None:
@@ -454,7 +465,7 @@ def evidence(construct: str, synonyms: list[str], outcome_terms: list[str], *, c
                                     page_size=1, cache=cache, opener=opener)
             _, first = europe_pmc(query, page_size=1, sort="P_PDATE_D asc", cache=cache, opener=opener)
     except Unreachable as exc:
-        if opener is None:
+        if opener is None and not _is_transient_http(exc):
             _EUROPE_PMC_UNREACHABLE = True
         plain_query = sanitize(" ".join([terms[0] if terms else construct, outcome[0] if outcome else ""]))
         try:
@@ -466,8 +477,20 @@ def evidence(construct: str, synonyms: list[str], outcome_terms: list[str], *, c
             used_openalex = True
             out["query"] = plain_query
             out["source"] = "OpenAlex"
-        except Unreachable:
-            return {**out, "novelty": NOT_ASSESSED, "error": str(exc)}
+        except Unreachable as oa_exc:
+            if _is_transient_http(exc) or _is_transient_http(oa_exc):
+                try:
+                    total, top = crossref(plain_query, rows=3, cache=cache, opener=opener)
+                    reviews = sum(1 for p in top if any("review" in str(pt).lower() for pt in p.pub_types))
+                    years = [p.year for p in top if p.year is not None]
+                    novelty = ("established" if reviews >= ESTABLISHED_REVIEWS or total >= ESTABLISHED_PAPERS * 3
+                               else "emerging" if total else "unexplored")
+                    return {**out, "query": plain_query, "source": "Crossref", "papers": total, "reviews": reviews,
+                            "earliest_year": min(years) if years else None,
+                            "top_cited": [p.as_dict() for p in top if p.key], "novelty": novelty}
+                except Unreachable:
+                    pass
+            return {**out, "novelty": NOT_ASSESSED, "error": str(oa_exc or exc)}
     novelty = ("established" if reviews >= ESTABLISHED_REVIEWS or total >= ESTABLISHED_PAPERS
                else "emerging" if total else "unexplored")
     return {**out, "papers": total, "reviews": reviews, "earliest_year": first[0].year if first else None,
@@ -561,7 +584,7 @@ def evidence_matrix(constructs: list[str], outcome_terms: list[str], terms: dict
         entry = (terms.get("constructs") or {}).get(construct) or {}
         result = evidence(construct, entry.get("synonyms") or [], outcome_terms, cache=cache, opener=opener)
         out[construct] = result
-        if result["novelty"] == NOT_ASSESSED and len(out) == 1:
+        if result["novelty"] == NOT_ASSESSED and len(out) == 1 and not _is_transient_http(result.get("error")):
             for rest in constructs[1:]:
                 out[rest] = {"construct": rest, "novelty": NOT_ASSESSED, "error": result.get("error")}
             break

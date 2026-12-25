@@ -1109,45 +1109,76 @@ def _select_incumbents(frame: pd.DataFrame, state: Any, exclude_feature: str = "
 
 def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: ToolContext,
                          parent_column: str = "", panel: str = "day") -> dict[str, Any]:
-    """Synthesize a custom temporal or dynamic phenotype from each participant's baseline panel using a
-    sandboxed pure Python function ``def compute(days):`` returning a pandas Series indexed by ``row``.
+    """Synthesize a custom physiological phenotype using a sandboxed pure Python function ``def compute(days):``
+    (or ``def compute(df):`` for ``panel='period'``) returning a pandas Series.
 
-    Set ``panel='day'`` (default) for day-by-day baselines (``row, day, weekday, <signals>``) or
-    ``panel='hour'`` for the 48-bin intraday hour-of-day x weekday/weekend profile store
-    (``row, half, is_weekend, hour, <signals>``; ideal for circadian phase, morning surge, nocturnal
-    dipping, and weekday-vs-weekend shift without scanning terabytes of minute-level data).
-    Pre-injected helpers: ``np``, ``pd``, ``math``, ``scipy_stats``, PLUS structured Temporal Resilience
-    Grammar primitives for ``panel='day'``:
-    - ``event_recovery_rate(days, col, z_thresh=1.0, direction='drop'|'spike', min_events=3)`` (Physiological Resilience)
-    - ``cross_modal_coupling(days, col_x, col_y, lag=0|1)`` (Cross-Modal Decoupling)
-    - ``baseline_drift_slope(days, col)`` (Longitudinal within-person drift in SD/30d)
-    - ``lagged_autocorr(days, col, lag=1)`` (Critical slowing down / physiological inertia)
-    - ``state_transition_rate(days, col)`` (Dynamic regime switching frequency)
-    - ``personal_zscore(days, col)`` (Within-person MAD excursion burden)
-    No imports or file/network access allowed. Pass ``parent_column`` when evolving a Gen-1/Gen-2 descendant."""
+    Supported ``panel`` modes:
+    - ``panel='day'`` (default): day-by-day baselines (``row, day, weekday, <signals>``). Pre-injected primitives:
+      ``event_recovery_rate``, ``cross_modal_coupling``, ``baseline_drift_slope``, ``lagged_autocorr``,
+      ``state_transition_rate``, ``personal_zscore``, ``activity_persistence_vs_sedentary_break(days, mode='persistence'|'sedentary_break')``,
+      ``orthogonalize_volume(target_series, *volume_series)``.
+    - ``panel='hour'``: 48-bin intraday hour-of-day x weekday/weekend profile store (``row, half, is_weekend, hour, <signals>``).
+      Prefer 24h date-shift-invariant, minutes-weighted Track A primitives over raw ``_hr_min`` or ``is_weekend``:
+      ``collapse_24h_profile(hours)``, ``hour_activity_adjusted_hr_slope(hours)``,
+      ``hour_matched_load_hr_excursion(hours, ref_steps=8.0)``, ``hour_post_peak_cardiac_recovery(hours)``,
+      ``hour_nonexertional_hr_load(hours)``.
+    - ``panel='period'``: multi-signal period-summary construct over wearable ``*_mean`` / ``*_sd`` columns
+      (e.g. ``allometric_dispersion``, ``orthogonalize_volume``) that replays on BOTH baseline cohorts AND
+      repeated-measures ``panel.csv`` for longitudinal within-person health-change testing!
+    Also pre-injected: ``np``, ``pd``, ``math``, ``scipy_stats``, ``num(df, 'col')``. Pass ``parent_column`` when evolving Gen-1/Gen-2."""
+    from codas.core import claim_adjudicator
+
     state = tool_context.state
     panel_kind = (panel or "day").strip().lower()
-    if panel_kind not in ("day", "hour"):
-        return {"error": f"panel must be 'day' or 'hour', got {panel!r}."}
-    if panel_kind == "hour":
-        panel_df = _hour_table(state)
-        if panel_df is None:
-            return {"error": "This run has no 48-bin hour-profile store (hour_store); use panel='day' or propose_feature."}
-        sig_cols = [c for c in panel_df.columns if c not in ("row", "half", "is_weekend", "hour")]
-    else:
-        panel_df = _day_table(state)
-        if panel_df is None:
-            return {"error": "This run has no day-by-day baseline (no day_store); use propose_feature instead."}
-        sig_cols = dsl.signal_columns(panel_df)
+    if panel_kind not in ("day", "hour", "period"):
+        return {"error": f"panel must be 'day', 'hour', or 'period', got {panel!r}."}
     path = _resolve_csv_path(state.get("csv_path"), "")
     if path is None or not path.exists():
         return {"error": "No dataset in memory yet: call set_target first."}
-    try:
-        series, meta = feature_sandbox.verify_and_compute(name, code, panel_df)
-    except feature_sandbox.SandboxError as exc:
-        return {"error": f"Synthesized phenotype rejected: {exc}",
-                "panel": panel_kind,
-                "available_signals": sig_cols}
+
+    if panel_kind == "period":
+        base_df = _read_csv_cached(path)
+        sig_cols = [
+            c for c in _candidate_columns(base_df, state)
+            if not c.startswith(("syn_", "phen_", "dsl_")) and c.endswith(("_mean", "_sd"))
+        ]
+        if not sig_cols:
+            sig_cols = [c for c in _candidate_columns(base_df, state) if not c.startswith(("syn_", "phen_", "dsl_"))]
+        p_csv_raw = str(state.get("panel_csv_path") or "").strip()
+        p_df = read_csv_dataset(Path(p_csv_raw)) if (p_csv_raw and Path(p_csv_raw).exists()) else None
+        if p_df is not None:
+            common_sigs = [c for c in sig_cols if c in p_df.columns]
+            if common_sigs:
+                sig_cols = common_sigs
+        try:
+            series, meta = feature_sandbox.verify_and_compute_period(
+                name, code, base_df, allowed_columns=sig_cols, panel_df=p_df,
+            )
+        except feature_sandbox.SandboxError as exc:
+            return {"error": f"Synthesized period phenotype rejected: {exc}",
+                    "panel": panel_kind, "available_signals": sig_cols}
+    elif panel_kind == "hour":
+        panel_df = _hour_table(state)
+        if panel_df is None:
+            return {"error": "This run has no 48-bin hour-profile store (hour_store); use panel='day' or panel='period'."}
+        sig_cols = [c for c in panel_df.columns if c not in ("row", "half", "is_weekend", "hour")]
+        try:
+            series, meta = feature_sandbox.verify_and_compute(name, code, panel_df)
+        except feature_sandbox.SandboxError as exc:
+            return {"error": f"Synthesized phenotype rejected: {exc}",
+                    "panel": panel_kind, "available_signals": sig_cols}
+    else:
+        panel_df = _day_table(state)
+        if panel_df is None:
+            return {"error": "This run has no day-by-day baseline (no day_store); use panel='period' or propose_feature."}
+        sig_cols = dsl.signal_columns(panel_df)
+        try:
+            series, meta = feature_sandbox.verify_and_compute(name, code, panel_df)
+        except feature_sandbox.SandboxError as exc:
+            return {"error": f"Synthesized phenotype rejected: {exc}",
+                    "panel": panel_kind, "available_signals": sig_cols}
+
+    code_audit = claim_adjudicator.audit_synthesized_code(code, rationale)
     col = meta["column"]
     with _LOCK:
         existing = list(state.get("synthesized_phenotypes") or [])
@@ -1207,6 +1238,7 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             "generation": parent_gen + 1 if parent else 0,
             "max_wear_rho": round(max_wear, 4),
             "max_incumbent_rho": round(max_inc, 4),
+            "code_audit_warnings": code_audit["warnings"],
             "cross_outcome_duplicate": dup_info if dup_info.get("is_duplicate") or dup_info.get("empirical_incumbent_duplicate") else None,
         }
 
@@ -1219,6 +1251,7 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             "distribution": summary,
             "max_wear_rho": record["max_wear_rho"],
             "incumbent_correlations": inc_rhos,
+            **({"code_audit_warnings": code_audit["warnings"]} if code_audit["warnings"] else {}),
             **({"cross_outcome_duplicate_warning": dup_info} if record["cross_outcome_duplicate"] else {}),
         }
         target = str(state.get("target_column") or "")
@@ -1421,7 +1454,9 @@ def _analysis_setup(tool_context: ToolContext) -> tuple[pd.DataFrame, dict[str, 
         "definitions": {**{c.get("feature"): {"components": list(c.get("components") or [])}
                            for c in (state.get("latest_report") or {}).get("candidates") or []},
                         **{p.get("name"): {"op": p.get("op"), "a": p.get("a"), "b": p.get("b")}
-                           for p in state.get("proposed_features") or []}},
+                           for p in state.get("proposed_features") or []},
+                        **{s.get("column"): {"synthesized": s}
+                           for s in state.get("synthesized_phenotypes") or [] if s.get("column")}},
         "candidates": [c.get("feature") for c in (state.get("latest_report") or {}).get("candidates") or []
                        if c.get("verdict") in {"validated", "conditional"}],
     }
@@ -1594,6 +1629,35 @@ def run_mixed_model(feature: str, tool_context: ToolContext) -> dict[str, Any]:
     return _run_analysis(tool_context, "mixed_model", {"feature": feature}, body)
 
 
+def run_within_between_decomposition(feature: str, tool_context: ToolContext) -> dict[str, Any]:
+    """Personal Longitudinal Health-Tracking Decomposition on the repeated-measures panel (when available):
+    decomposes ``feature -> target`` into standardized within-person change tracking (``within_std_beta``,
+    ``within`` per-SD slope, ``tracks_individual_change``) versus between-person chronic trait differences
+    (``between_std_beta``, ``between`` per-SD slope), plus longitudinal ``exposure_icc``,
+    ``raw_within_to_between_slope_ratio``, and ``tracking_regime`` (``WITHIN_AND_BETWEEN_TRACKER``,
+    ``PURE_WITHIN_PERSON_SENSOR``, ``STABLE_TRAIT_BETWEEN_ONLY``). Supports standard features, ``propose_feature``
+    ratios, AND ``synthesize_phenotype(..., panel='period')`` longitudinal constructs."""
+    def body(frame, design):
+        path = str(tool_context.state.get("panel_csv_path") or "")
+        if not path or not Path(path).exists():
+            raise _Refused("No repeated-measures panel is available for this outcome.")
+        panel = read_csv_dataset(Path(path))
+        name = feature.strip()
+        if name in design["blocked_features"]:
+            raise _Refused(f"{name} is the target or an adjustment-only column, not a candidate feature.")
+        from codas.core.longitudinal_engine import decompose_between_within
+
+        res = decompose_between_within(
+            panel, name, design["target"],
+            covariates=[c for c in ("age", "days_from_start") if c in panel.columns],
+            definition=design["definitions"].get(name),
+        )
+        if "error" in res:
+            raise _Refused(str(res["error"]))
+        return res
+    return _run_analysis(tool_context, "within_between_decomposition", {"feature": feature.strip()}, body)
+
+
 def run_incumbent_benchmark(feature: str, tool_context: ToolContext, incumbents_csv: str = "") -> dict[str, Any]:
     """TRIPOD+AI 3-tier clinical-utility benchmark on the discovery share: compares out-of-fold discrimination
     (Harrell's C-index / AUROC / R^2 with bootstrap 95% CI), calibration (Brier, intercept, slope), Decision Curve
@@ -1762,11 +1826,13 @@ def run_codeact_analysis(name: str, rationale: str, code: str, tool_context: Too
     not covered by fixed tools (e.g. multiplicative interactions, mediation/Sobel decomposition,
     piecewise landmark hazards, propensity weighting, quantile shifts, or custom contrast tests).
 
-    Exact helper signatures (use pd.to_numeric(..., errors='coerce') on columns; NEVER use `type()`):
+    Exact helper signatures (prefer ``num(df, 'col')`` for clean float64 extraction; NEVER use ``type()``):
+    - ``num(df, 'col') -> 1D float64 np.ndarray`` (coerces strings/missing to NaN cleanly!)
     - ``safe_spearman(x, y) -> (rho, p, n)``  (3-tuple! Unpack as ``r, p, n = safe_spearman(x, y)``)
     - ``partial_spearman(x, y, cov_2d) -> (rho, p, n)``  (3-tuple!)
     - ``cox_ph(time, event, X_2d) -> CoxResult`` with ``.coef``, ``.se``, ``.p``, ``.hr``, ``.n``,
       ``.events``, ``.hazard_ratio(j) -> (hr, lo, hi)``.
+    - ``orthogonalize_volume(target_series, *volume_series)``, ``allometric_dispersion(sd_s, mean_s)``.
     - Standard libraries: ``np``, ``pd``, ``math``, ``scipy_stats``.
     Privacy & safety invariant: return a compact dict of aggregate scalars ONLY (no DataFrames/Series;
     counts 1-20 are masked automatically in AoU mode). Every invocation is logged in ``codeact_ledger``."""
@@ -1975,9 +2041,9 @@ def resolve_conflict(
 
 
 ANALYSIS_TOOLS = [run_survival_screen, run_subgroup_analysis, run_multivariable_model, run_nonlinear_model,
-                  run_dose_response, run_mixed_model, run_incumbent_benchmark, run_sensitivity_battery,
-                  run_trajectory_analysis, run_ph_diagnostics, run_missingness_audit, run_equity_audit,
-                  run_competing_risk_analysis, run_codeact_analysis]
+                  run_dose_response, run_mixed_model, run_within_between_decomposition, run_incumbent_benchmark,
+                  run_sensitivity_battery, run_trajectory_analysis, run_ph_diagnostics, run_missingness_audit,
+                  run_equity_audit, run_competing_risk_analysis, run_codeact_analysis]
 
 
 # --- method pools: the deterministic runner and the gap finder's requests ------------------------
