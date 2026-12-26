@@ -50,3 +50,10 @@ def test_contrasts():
     a[:300,0,:,1]+=.4
     assert not evaluate(p,a)['checks']['timing']
     with pytest.raises(ValueError):ci(x[:49],y)
+
+def test_replay_periods():
+    from scripts.aou.d11_verify import extract
+    days=[dict(rel=o+i,hi=k,st=999,wear=1200,copies=1,nz=4,dup=1) for k,o in enumerate(OFFSETS) for i in range(14)]
+    assert extract(days,900)[0]==pytest.approx(np.log(3/2))
+    assert extract(days,1200)[1]==pytest.approx(np.log(2))
+    assert extract(days[:-1],900) is None
