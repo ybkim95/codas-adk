@@ -7,3 +7,5 @@ or use confirmation evidence as an input for hypothesis generation. Run the synt
 Preserve V10.4a failures and cost limits as described in docs/V104A_RUN.md.
 
 M01 and M02 are closed. Read docs/V104A_RUN.md. No external replication. Retain the original gates.
+
+Read docs/V104B_REVIEW.md for corrections. Do not re-score or overwrite the closed discovery files.

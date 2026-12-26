@@ -166,7 +166,10 @@ def verdict(k,r,q,adjusted):
 def run():
     os.umask(0o077)
     q=json.loads((ROOT/'quality.json').read_text())
-    assert digest(ROOT/'features.csv')==q['sha']
+    if (ROOT/'score.json').exists():
+        raise FileExistsError("Preserve prior scores. For V10.4a see protocols/v104b_corrections.md.")
+    if digest(ROOT/'features.csv')!=q['sha']:
+        raise ValueError('feature checksum mismatch')
     z=pd.read_csv(ROOT/'features.csv').set_index('person_index')
     p=read_panel()
     e=eligibility(p)
@@ -175,18 +178,19 @@ def run():
         raise ValueError('different people')
     e=e.join(z)
     e['obs_w']=weights(e)
-    # Conflict sensitivity, diagnostics only, never used as a predictor.
-    e['conflict']=e.index.isin(p.loc[p.spread>.5,'person_index'])
+    # Include only contributing lab occasions when checking same-day conflicts.
+    from scripts.aou.v104b_review import relevant_conflict
     a,_=episodes(p,target='hba1c',episode_mode='one_per_person')
     a=a[a.sensor_evaluable_at_index==1].set_index('person_index')
     if not a.index.sort_values().equals(e.index[e.label]):
         raise ValueError('different label or sensor eligibility')
-    f=a.join(e[['obs_w','zone_ok','sleep_variability','conflict',*z.columns]],validate='one_to_one')
+    f=a.join(e[['obs_w','zone_ok','sleep_variability',*z.columns]],validate='one_to_one')
+    f['conflict']=relevant_conflict(p,f)
     result={k:evaluate(f,k) for k in CHECKS}
     adj=holm({k:r['primary']['p'] if r['primary'] else 1. for k,r in result.items()})
     for k,r in result.items():
         r.update(holm=adj[k],blocked_by=verdict(k,r,q,adj[k]))
-    result.update(design='V10.4a 08672d3 exploratory',promotion=False,
+    result.update(design='V10.4b conflict correction d3d6b48, exploratory',promotion=False,
         script=digest(Path(__file__)),features=q['sha'],clinical=digest(ROOT/'v7_hba1c.timeline.csv'))
     write(ROOT/'score.json',result)
     print('SCORING_DONE')

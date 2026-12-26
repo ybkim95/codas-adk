@@ -50,3 +50,12 @@ def test_simple_reference_can_win():
     assert 'M2_vs_Persistence' in r['paired_contrasts']
     assert r['full_population_with_m0_fallback']['sensor_coverage_fraction']<1
     assert not r['tournament_decision']['passes_prespecified_confirmation_recommendation_gate']
+
+def test_closed_score_cannot_be_replaced(tmp_path,monkeypatch):
+    from scripts.aou import v104_score
+    monkeypatch.setattr(v104_score,'ROOT',tmp_path)
+    (tmp_path/'quality.json').write_text('{}')
+    (tmp_path/'score.json').write_text('original')
+    with pytest.raises(FileExistsError):
+        v104_score.run()
+    assert (tmp_path/'score.json').read_text()=='original'
