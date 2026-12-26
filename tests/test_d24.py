@@ -67,3 +67,15 @@ def test_gates():
     assert not any(r['passed'] for r in e.evaluate(p,x,'dev',e.KEYS).values())
     x['ak'][:]=2
     assert not any(r['ready'] for r in e.evaluate(p,x,'dev',e.KEYS).values())
+from scripts.aou.d24_route import decide
+def test_conditional():
+    def r(k,ready):
+        x=dict(name=k,ready=ready)
+        if ready:x.update(ref=dict(main=[.2,.01,.4],net=[.2,.01,.4]),raw=.1,stress=[[.18,.02],[.22,0.]])
+        x['checks']=e.checks(x)
+        x['passed']=all(x['checks'].values())
+        return x
+    rows={'G':r('G',False),'V':r('V',True)}
+    assert not decide(rows,('G','V'))['V']['eligible']
+    rows['V']['passed']=False
+    with pytest.raises(ValueError):decide(rows,('G','V'))
