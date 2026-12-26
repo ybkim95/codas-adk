@@ -28,3 +28,28 @@ def test_timeline():
     np.testing.assert_allclose(z[:,0],np.std(data[1][0][100:,:,4],1,ddof=1)-x[:,-1])
     data[1][1].loc[200,'age']=47
     with pytest.raises(ValueError):s.align(data,'dense')
+
+from scripts.aou import d18_eval as v
+def test_diagnostic_is_not_success():
+    data=fake()
+    r=np.random.default_rng(18)
+    ys=[pd.Series(r.integers(0,7,900)) for _ in range(2)]
+    assert not v.first(data[:1],ys[:1],.49)['passed']
+    assert not v.diagnostic(data,ys,.1)['passed']
+    with pytest.raises(ValueError):v.labels('reserved',data,{})
+def test_strong_and_null():
+    r=np.random.default_rng(11)
+    x=r.normal(size=(900,4))
+    z=r.normal(size=900)
+    y=2*z+r.normal(size=900)
+    assert v.effect(x,y,z)[1]>.8
+    assert v.predict(x,y,z)['gain']>.7
+    assert v.predict(x,y,z,(x,y,z))['gain_low']>.7
+    with pytest.raises(ValueError):v.effect(x,y,x[:,0])
+
+def test_reject_invalid_review(monkeypatch,tmp_path):
+    from codas.core import d18_review as r
+    for k in ('C0','C1'):(tmp_path/(k+'.json')).touch()
+    monkeypatch.setattr(r,'get',lambda root,k,*args:dict(probe='reverse',rival='stable_trait',rejects_if='earlier_also_associated',rejects_claim='time_specificity' if k=='C1' else 'within_person_tracking'))
+    out=r.formal(tmp_path)
+    assert out['C1']['consistent'] and not out['C0']['consistent']
