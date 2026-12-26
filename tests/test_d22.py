@@ -68,3 +68,16 @@ def test_pairs():
     m[0,1]=False
     w[0,43]=np.nan
     assert e.pair(w,m)[0]==14
+def test_matching():
+    from scripts.aou.d22_challenge import matched,remeasure
+    x=make(200)
+    x[1::2,42:,7]+=30
+    f='df dc dp gf gc gp span burn cardio peak st lt mv'.split()
+    p=a.pd.DataFrame({'days_json':[json.dumps([dict(rel=j-42,**dict(zip(f,r))) for j,r in enumerate(t)]) for t in x]})
+    z=remeasure(p)
+    report=e.analyze(x,('V',))
+    assert matched(z,report)['passed']
+    z[:,5]+=z[:,0]*10
+    assert not matched(z,report)['passed']
+    z[:,3]+=1
+    with pytest.raises(ValueError):matched(z,report)
