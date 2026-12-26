@@ -56,3 +56,16 @@ def test_contrast():
     assert screen(data)['results']['P11']['passed']
     y[:,1]=y[:,0]
     assert not screen(data)['results']['P11']['passed']
+
+def test_independent():
+    from scripts.aou.d17_audit import raw,audit
+    from scripts.aou.d17_eval import screen
+    a,p=fixture()
+    rng=np.random.default_rng(1761)
+    y=rng.integers(0,5,(len(a),2))
+    dev=screen((a,p,y,[.6]*3))
+    p['fatigue'],p['limitation']=y.T
+    p['days_json']=[json.dumps([dict(st=s,lt=l,mv=m,wear=w,sl=sl,bed=b,lagday=j+1)
+        for j,(s,l,m,w,sl,b) in enumerate(person) if np.isfinite(s)]) for person in a]
+    out=audit(raw(p),dev)
+    assert out['parity'] and out['max_rel_se']<.06
