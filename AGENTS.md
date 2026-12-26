@@ -5,3 +5,5 @@ Treat C2025Q4R6 as historically exposed. Keep protected files and independent va
 Use isolated discovery inputs only. Keep participant records and raw traces in Workbench.
 Run tests/test_v104_integrity.py and tests/test_mixed.py plus the affected V10 and agent tests.
 A synthetic pass is a software check. Never promote a finding without executed evidence.
+
+Read docs/V104A_RUN.md before AoU work. V10.4a is closed to new charges. Preserve both negative gates.

@@ -3,3 +3,5 @@
 Follow AGENTS.md and docs/V104_SCIENCE.md in this checkout. In particular, preserve missingness,
 freeze the first eligible index before attaching follow-up, and never promote claims based on flags alone.
 Check the active code version in Workbench before attributing any result to a local fix.
+
+Read docs/V104A_RUN.md and protocols/v104a_locked.md. Do not restart the closed V10.4a extraction.
