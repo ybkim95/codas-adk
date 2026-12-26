@@ -114,3 +114,12 @@ Use interval_evidence to distinguish an unresolved estimate from a bound
 excluding a target. Count related transforms as a family, audit diversity
 of mechanisms before running another model batch. No placeholder confidence
 as posterior. Protect B and keep external testing deferred.
+
+Read docs/D24.md. events24 closed. Keep 17 receipts. The group step
+contrast passed in two partitions, V and P10 failed in development.
+No more looks. G is an investigator comparison using prior literature.
+Do not call group differences a personal biomarker. Never label recorded
+dates as confirmed doses or clinical outcomes. Reject an explanation
+about a baseline level when the operator is a signed departure. Reject
+a proposed falsifier if low X and low Y support the claimed positive sign.
+Use an explicit counterexample before spending a clinical evaluation.

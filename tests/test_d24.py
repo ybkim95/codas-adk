@@ -79,3 +79,10 @@ def test_conditional():
     assert not decide(rows,('G','V'))['V']['eligible']
     rows['V']['passed']=False
     with pytest.raises(ValueError):decide(rows,('G','V'))
+from scripts.aou.d24_audit import residual
+def test_delta():
+    rng=np.random.default_rng(6)
+    x,y,c=rng.normal(size=(3,100))
+    c=np.c_[np.ones(len(c)),c]
+    r,u=residual(x,y,c)
+    assert np.allclose(r+u,e.corr(x,y,c))
