@@ -67,3 +67,14 @@ def test_opposite_and_bounds():
     x['mv'][2]=0
     q=assess(x,'L')
     assert not any(q[k] for k in ['primary','rebound','numerator'])
+
+def test_volume():
+    from scripts.aou.d13_audit import paired,block
+    ref=np.array([[4.,1.],[4.09,2.]])
+    early=np.array([[4.01,0.],[3.91,0.]])
+    z=paired(ref,early)
+    assert z[1]==-1.5 and paired(ref[:1],early) is None
+    assert paired(ref,early+2) is None
+    raw=json.dumps([day(o+i) for o in PERIODS for i in range(4)])
+    assert len(block(dict(days_json=raw,again=0),'main'))==4
+    assert block(dict(days_json=raw,again=1),'no_later') is None
