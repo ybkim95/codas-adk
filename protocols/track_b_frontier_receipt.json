@@ -1,0 +1,79 @@
+{
+  "subagent_conversation_id": "6bc72533-41c2-4608-be29-34970c52e8ea",
+  "subagent_type": "physiological-theorist",
+  "model_tier": "frontier_inherit",
+  "outcome_blind": true,
+  "aou_data_access": false,
+  "timestamp_utc": "2026-12-26T21:27:34Z",
+  "proposal": {
+    "candidates": [
+      {
+        "candidate_id": "F01",
+        "origin": "frontier_subagent",
+        "estimand": "cardiac_gain",
+        "workload_transform": "log1p60",
+        "tau_fast_min": 1.5,
+        "tau_slow_min": 8.0,
+        "min_kernel_weight": 0.7,
+        "change_operator": "eb_shrunk_change",
+        "expected_hba1c_sign": 1,
+        "cadence_threshold_spm": 30,
+        "mechanism": "Early compensated insulin resistance impairs nitric-oxide-mediated skeletal-muscle capillary recruitment and submaximal stroke-volume augmentation during locomotion, requiring a steeper chronotropic increment per unit oxygen demand via the Fick principle months before pancreatic beta-cell compensation fails and HbA1c rises. Because beta_u isolates marginal heart-rate gain per unit log-compressed lagged cadence above circadian-adjusted basal heart rate and post-walk recovery overhang, it detects worsening peripheral oxygen-transport efficiency even when total daily step volume stays constant.",
+        "competing_explanation": "Initiation, discontinuation, or dose titration of rate-limiting medications (beta-blockers or non-dihydropyridine calcium-channel blockers) between Early and Late 56-day windows, subclinical anemia or viral deconditioning, or wrist-strap loosening causing PPG optical cadence-locking artifacts during higher-cadence movement.",
+        "falsifier": "Within-day +/-15-minute HR-to-step lag-shift negative control and chronotropic-medication exclusion: destroying causal 1.5-minute cardiorespiratory coupling must collapse beta_u magnitude toward zero and reduce split-week Spearman-Brown change reliability below 0.20, and prospective HbA1c association must persist after excluding participants with rate-limiting drug changes."
+      },
+      {
+        "candidate_id": "F02",
+        "origin": "frontier_subagent",
+        "estimand": "walk60_hr",
+        "workload_transform": "log1p60",
+        "tau_fast_min": 2.0,
+        "tau_slow_min": 8.0,
+        "min_kernel_weight": 0.7,
+        "change_operator": "eb_shrunk_change",
+        "expected_hba1c_sign": 1,
+        "cadence_threshold_spm": 60,
+        "mechanism": "Pre-diabetic hyperinsulinemia and neurohumoral stress jointly elevate central sympathetic tone (basal beta_0) and skeletal-muscle vascular-metabolic oxygen cost (exertional beta_u), producing a progressive rise in absolute myocardial demand at a standardized 60-spm walking workload prior to overt glycemic decompensation. Evaluating beta_0 + beta_u at a fixed 60-spm steady-state load prevents subtle behavioral cadence slowing from masking physiological deterioration in unstandardized mean daily heart rate while eliminating the variance inflation of resting-heart-rate subtraction.",
+        "competing_explanation": "Nonspecific tonic resting heart-rate drift across the 112-day pre-index span driven by seasonal ambient temperature shifts, sleep curtailment, psychological stress, or work/circadian phase shifts inadequately absorbed by static clock-time 2-harmonic terms.",
+        "falsifier": "Quiet-HR decomposition and workload-specificity falsifier: if Late-minus-Early walk60_hr change loses all incremental association with 180-day future HbA1c after conditioning on circadian-adjusted quiet-only heart-rate change (u <= 0.08) and shows non-positive dynamic slope contribution (delta beta_u <= 0), then the signal is pure passive resting-HR drift rather than workload-standardized cardiorespiratory deterioration."
+      },
+      {
+        "candidate_id": "F03",
+        "origin": "frontier_subagent",
+        "estimand": "recovery_overhang_gain",
+        "workload_transform": "excess15",
+        "tau_fast_min": 1.0,
+        "tau_slow_min": 5.0,
+        "min_kernel_weight": 0.8,
+        "change_operator": "eb_shrunk_change",
+        "expected_hba1c_sign": 1,
+        "cadence_threshold_spm": 20,
+        "mechanism": "Subclinical cardiac vagal efferent dysfunction combined with slowed insulin-dependent skeletal-muscle phosphocreatine resynthesis and lactate clearance delays parasympathetic reactivation and prolongs metaboreflex sympathetic drive across the 1-to-6-minute recovery window following everyday micro-walks. Because max(0, u_slow - u_fast) under the excess15 transform isolates post-ambulatory heart-rate overhang across hundreds of brief household and commute transitions while ignoring seated wrist fidgeting, this recovery lag emerges longitudinally even at unchanged daily step volume.",
+        "competing_explanation": "Post-walk postural or thermal confounding—specifically, shifting from walking-to-sitting toward walking-to-standing chores (orthostatic heart-rate elevation at <=15 spm without true recovery) in the Late window, watch-donning PPG lock-in transients, or summer heat stress delaying post-activity heat dissipation.",
+        "falsifier": "Time-reversal causal asymmetry falsifier: re-estimating the transfer model with anti-causal (time-reversed forward-looking) exponential kernels must fail to reproduce the split-week change reliability (>=0.55) and future HbA1c association of causal post-walk beta_r, because genuine vagal/metaboreflex recovery overhang is strictly post-exertional whereas postural, thermal, or circadian confounding is time-symmetric around brief walks."
+      },
+      {
+        "candidate_id": "F04",
+        "origin": "frontier_subagent",
+        "estimand": "active_spell_log_persistence",
+        "workload_transform": "linear60",
+        "tau_fast_min": 1.0,
+        "tau_slow_min": 5.0,
+        "min_kernel_weight": 0.7,
+        "change_operator": "eb_shrunk_change",
+        "expected_hba1c_sign": -1,
+        "cadence_threshold_spm": 30,
+        "mechanism": "Impaired insulin-stimulated skeletal-muscle mitochondrial oxidative capacity and microvascular perfusion accelerate early-onset intramuscular metabolite accumulation and perceived exertional fatigue, prompting individuals to subconsciously fragment continuous movement spells (>=30 spm) into shorter micro-bouts with more frequent pauses while preserving obligatory daily step totals. Because active_spell_log_persistence measures negative log active-to-inactive transition hazards directly from the step stream, it captures bioenergetic locomotor endurance erosion with complete immunity to optical PPG motion artifacts and rate-limiting cardiac medications.",
+        "competing_explanation": "Environmental, seasonal, or wear-continuity context shifts—such as transitioning from continuous outdoor commuting/recreation to spatially constrained indoor winter or workplace ambulation, or intermittent device removal/gap boundaries artificially truncating observed active spells.",
+        "falsifier": "Interior-wear continuity and weekday-routine invariance test: if negative Late-minus-Early change in active_spell_log_persistence loses split-week reliability (<0.55) or loses prospective HbA1c association when transitions are restricted strictly to interior minutes of continuous >=60-minute verified wear blocks during weekday daytime hours among stable-step (+/-10%) adults, the signal is an environmental or wear-truncation artifact."
+      }
+    ],
+    "pre_outcome_priority_order": [
+      "F02",
+      "F01",
+      "F04",
+      "F03"
+    ],
+    "theoretical_rationale_for_top2": "F02 (walk60_hr) and F01 (cardiac_gain) form a minimax optimal pair across Gate M and Gate C. Both estimate continuous gap-safe state-space parameters across 100% of kernel-valid wear minutes (~25,000-50,000 minutes per 56-day window, guaranteeing ~100% coverage far above the 70% threshold and avoiding the <5% support collapse of matched walking pairs and ~0.38 reliability collapse of discrete 10-minute bouts), use log1p60 to suppress seated-fidget derivatives near 0 spm while capping high-cadence leverage/PPG cadence-lock, and apply day-clustered Empirical-Bayes shrinkage (eb_shrunk_change) to prevent heteroskedastic low-wear noise from attenuating split-week correlations or downstream HbA1c regression slopes."
+  }
+}
