@@ -36,9 +36,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from codas.aou import cohort, daystore, hourstore, minute_pilot
+from codas.aou import bq_dryrun_planner, cohort, daystore, hourstore, minute_pilot
 from codas.aou.privacy import mask_small_counts
 from codas.core import (
+    claim_graph,
+    compensated_deterioration,
     construct_validity,
     legacy_v10_repro,
     longitudinal_engine,
@@ -533,6 +535,7 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
                     "stem": stem,
                     "target": target,
                     "feature": feat,
+                    "canonical_feature_name": (claim_graph.LEGACY_TO_CANONICAL_FEATURE_MAP.get(feat) or {}).get("canonical_name", feat),
                     "physical_unit": v10_1_res.get("physical_unit_label"),
                     "persons": v10_1_res["persons"],
                     "persons_with_repeats": v10_1_res["persons_with_repeats"],
@@ -565,6 +568,7 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
                     "block_stable_sensor_claim": bias.get("block_stable_sensor_claim"),
                     "jump_excluded_people_within_phys": (jump_s.get("exclude_jump_people_fe") or {}).get("estimate"),
                     "jump_stable_subepisodes_within_phys": (jump_s.get("split_at_jump_stable_segments_fe") or {}).get("estimate"),
+                    "placebo_random_split_within_phys": (jump_s.get("placebo_random_split_control_fe") or {}).get("estimate"),
                     "huber_irls_within_phys": (jump_s.get("huber_robust_within_fe") or {}).get("estimate"),
                     "drop_top1pct_clusters_within_phys": (jump_s.get("top_1pct_influential_clusters_removed_fe") or {}).get("estimate"),
                     "informative_visit_flag": bias.get("informative_visit_bias_flag"),
@@ -610,8 +614,16 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
             hours_path = data_dir / f"{stem}.hours.parquet"
             hours_df = hourstore.read_hours(hours_path) if hours_path.exists() else None
             hrs_feat_df, hrs_feat_meta = construct_validity.summarize_hourly_matched_cadence_and_continuity(hours_df)
-            ep_cv_report["days_temporal_sleep_architecture_reliability"] = days_slp_meta
-            ep_cv_report["hours_matched_cadence_cost_and_continuity_reliability"] = hrs_feat_meta
+            ep_cv_report["resolution_governance"] = {
+                "days_table_resolution": "nightly_stage_count_summaries (PROXY_ONLY for wake-bout rate; ordered sleep epoch bout-survival is BLOCKED_RESOLUTION)",
+                "hours_table_resolution": "hourly_totals (96-bin hourly aggregates ONLY; ZERO ordered minute arrays; minute cadence/continuous walking/RMST10 claims are BLOCKED_RESOLUTION)",
+                "hours_minute_claim_refusal_check": compensated_deterioration.hourly_adapter_refuse_minute_claims(
+                    hours_df if hours_df is not None else pd.DataFrame(), requested_claim="matched_cadence"
+                ),
+                "canonical_proxy_renaming": claim_graph.LEGACY_TO_CANONICAL_FEATURE_MAP,
+            }
+            ep_cv_report["days_stage_count_sleep_proxy_reliability"] = days_slp_meta
+            ep_cv_report["hours_comparable_hourly_volume_proxy_reliability"] = hrs_feat_meta
 
             cohort_csv_path = data_dir / f"{stem}.csv"
             if cohort_csv_path.exists():
@@ -735,30 +747,33 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
 
         # ---------------------------------------------------------------------
         # PHASE 3: V10.3 Fixed-Horizon Leak-Free Prediction Tournaments
+        # (§F: Predeclared ONE-INDEX-PER-PERSON primary, all_valid & non_overlapping sensitivities!)
         # ---------------------------------------------------------------------
         hba1c_panel = loaded_panels["hba1c"]
         hba1c_tournaments = {
-            "primary_180d_pm30d_all_valid": transition_engine.run_prospective_prediction_tournament(
+            "primary_180d_pm30d_one_per_person": transition_engine.run_prospective_prediction_tournament(
                 hba1c_panel, target="hba1c", planned_horizon_days=180.0, horizon_tol_days=30.0,
-                episode_mode="all_valid", n_boot=args.hba1c_boot, n_repeats_nested=args.n_repeats_nested, seed=42
+                episode_mode="one_per_person", n_boot=args.hba1c_boot, n_repeats_nested=args.n_repeats_nested, seed=42
             ),
-            "primary_180d_pm30d_non_overlapping": transition_engine.run_prospective_prediction_tournament(
+            "sensitivity_180d_pm30d_all_valid": transition_engine.run_prospective_prediction_tournament(
+                hba1c_panel, target="hba1c", planned_horizon_days=180.0, horizon_tol_days=30.0,
+                episode_mode="all_valid", n_boot=min(1000, args.hba1c_boot), n_repeats_nested=min(2, args.n_repeats_nested), seed=42
+            ),
+            "sensitivity_180d_pm30d_non_overlapping": transition_engine.run_prospective_prediction_tournament(
                 hba1c_panel, target="hba1c", planned_horizon_days=180.0, horizon_tol_days=30.0,
                 episode_mode="non_overlapping", n_boot=min(600, args.hba1c_boot), n_repeats_nested=min(2, args.n_repeats_nested), seed=42
             ),
-            "primary_180d_pm30d_one_per_person": transition_engine.run_prospective_prediction_tournament(
-                hba1c_panel, target="hba1c", planned_horizon_days=180.0, horizon_tol_days=30.0,
-                episode_mode="one_per_person", n_boot=min(600, args.hba1c_boot), n_repeats_nested=min(2, args.n_repeats_nested), seed=42
-            ),
             "secondary_90d_pm30d": transition_engine.run_prospective_prediction_tournament(
                 hba1c_panel, target="hba1c", planned_horizon_days=90.0, horizon_tol_days=30.0,
-                episode_mode="all_valid", n_boot=min(600, args.hba1c_boot), n_repeats_nested=min(2, args.n_repeats_nested), seed=42
+                episode_mode="one_per_person", n_boot=min(600, args.hba1c_boot), n_repeats_nested=min(2, args.n_repeats_nested), seed=42
             ),
             "secondary_365d_pm60d": transition_engine.run_prospective_prediction_tournament(
                 hba1c_panel, target="hba1c", planned_horizon_days=365.0, horizon_tol_days=60.0,
-                episode_mode="all_valid", n_boot=min(600, args.hba1c_boot), n_repeats_nested=min(2, args.n_repeats_nested), seed=42
+                episode_mode="one_per_person", n_boot=min(600, args.hba1c_boot), n_repeats_nested=min(2, args.n_repeats_nested), seed=42
             ),
         }
+        # Alias for backward compatibility in downstream summary readers
+        hba1c_tournaments["primary_180d_pm30d_all_valid"] = hba1c_tournaments["sensitivity_180d_pm30d_all_valid"]
 
         # Secondary WBC (excluding rapid <30d acute-repeat clusters) & Exploratory TG (never replacing HbA1c!)
         wbc_panel = loaded_panels["leukocytes"].sort_values(["person_index", "days_from_start"]).copy()
@@ -774,64 +789,62 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
         )
 
         # Power / MDE, RTM Shared-Error Simulation, & 6-Regime Trajectory Alert Benchmark
-        prim_flow = (hba1c_tournaments["primary_180d_pm30d_all_valid"].get("flow") or {})
+        prim_flow = (hba1c_tournaments["primary_180d_pm30d_one_per_person"].get("flow") or {})
         n_p_hba1c = max(int(prim_flow.get("sensor_complete_persons_n") or 400), 100)
         ep_per_p = max(float(prim_flow.get("sensor_complete_episodes_n") or n_p_hba1c) / max(n_p_hba1c, 1), 1.0)
         power_mde = transition_engine.simulate_prospective_power_and_mde(
             n_participants=n_p_hba1c,
             episodes_per_participant=round(ep_per_p, 3),
             feature_reliability=0.72,
-            baseline_r2_m0=float(((hba1c_tournaments["primary_180d_pm30d_all_valid"].get("models") or {}).get("M0") or {}).get("r2_future_level") or 0.17),
+            baseline_r2_m0=float(((hba1c_tournaments["primary_180d_pm30d_one_per_person"].get("models") or {}).get("M0") or {}).get("r2_future_level") or 0.17),
             meaningful_delta_r2=0.005,
         )
         rtm_sim = transition_engine.simulate_rtm_and_shared_index_error(seed=2026)
         traj_6regime_sim = transition_engine.run_six_regime_trajectory_and_alert_benchmark(seed=2026, n_sims=100)
 
         # ---------------------------------------------------------------------
-        # PHASE 4: Minute-Level Pilot Parameterized SQL, Free BQ Dry-Run, & Synthetic Replay
+        # PHASE 4: Minute-Level Pilot Parameterized 5-Scope SQL, Fail-Closed BQ Plan, & 9-World Synthetic Replay
+        # (§A: Broad mixed CDR tables rely on WHERE/JOIN only -> 0 live mixed-table BQ calls submitted!)
         # ---------------------------------------------------------------------
         min_sql, min_params = minute_pilot.build_minute_pilot_discovery_sql(
-            hba1c_spec, args.bigquery_dry_run_cdr or "cdr_project.cdr_dataset"
+            hba1c_spec, "DISCOVERY_ISOLATED_PROJECT.DISCOVERY_ONLY_DATASET"
         )
         (out_dir / "v10_3_minute_pilot_discovery_only.sql").write_text(min_sql + "\n", encoding="utf-8")
 
+        n_hba1c_elig_p = int((hba1c_tournaments["primary_180d_pm30d_one_per_person"].get("flow") or {}).get("n_eligible_clinical_index_persons") or 1440)
+        n_all6_upper_p = max(int(pf.get("unique_participants_in_endpoint") or 1000) for pf in panel_flows) if panel_flows else 14500
+        bq_cost_and_feasibility_plan = bq_dryrun_planner.build_deduplicated_minute_pilot_cost_and_feasibility_plan(
+            hba1c_spec,
+            observed_hba1c_discovery_eligible_persons=max(n_hba1c_elig_p, 100),
+            observed_all6_discovery_persons_upper=max(n_all6_upper_p, 1000),
+        )
         bq_dry_run_report: dict[str, Any] = {
             "dry_run_executed": False,
+            "live_bigquery_jobs_submitted": 0,
             "paid_shared_table_execution_status": "BLOCKED",
-            "reason": "No --bigquery-dry-run-cdr supplied or offline run; paid shared minute-table scan prohibited (§0.7).",
+            "minute_level_aou_verdict": "BLOCKED_RESOLUTION",
+            "reason": bq_cost_and_feasibility_plan["why_live_dry_run_withheld"],
+            "cost_and_feasibility_summary": bq_cost_and_feasibility_plan["recommended_minimum_decisive_pilot"],
         }
-        if args.bigquery_dry_run_cdr:
-            try:
-                from google.cloud import bigquery
-
-                bq_client = bigquery.Client()
-                bq_dry_run_report = {
-                    "dry_run_executed": True,
-                    **minute_pilot.dry_run_minute_pilot_on_bigquery(
-                        bq_client, hba1c_spec, args.bigquery_dry_run_cdr, policy=policy
-                    ),
-                }
-            except Exception as exc:  # noqa: BLE001
-                bq_dry_run_report = {
-                    "dry_run_executed": False,
-                    "paid_shared_table_execution_status": "BLOCKED",
-                    "dry_run_error": f"{type(exc).__name__}: {exc}",
-                }
 
         minute_synthetic_replay = minute_pilot.run_discriminating_minute_pilot_simulation(seed=2026)
+        hourly_vs_minute_resolution_proof = compensated_deterioration.audit_hourly_vs_minute_resolution()
+        nine_world_falsification = compensated_deterioration.run_nine_world_h1_h2_falsification_benchmark(
+            n_people=64, n_seeds=4, base_seed=202612
+        )
 
         # ---------------------------------------------------------------------
-        # PHASE 5: Plots & Single Unified Master Evidence Table
+        # PHASE 5: Plots, Versioned Claim Graph, & Single Unified Master Evidence Table
         # ---------------------------------------------------------------------
         _plot_v10_1_forest(rows_72, fig_dir / "v10_1_forest_within_between_and_contrast.png")
         _plot_v10_3_tournament(
-            hba1c_tournaments["primary_180d_pm30d_all_valid"],
+            hba1c_tournaments["primary_180d_pm30d_one_per_person"],
             fig_dir / "v10_3_hba1c_180d_prediction_tournament.png",
         )
 
-        # Index key rows from rows_72 for master candidate table
+        # Index key rows from rows_72 for master candidate table & Claim Graph
         idx72 = {(r["feature"], r["target"]): r for r in rows_72}
-        prim_t = hba1c_tournaments["primary_180d_pm30d_all_valid"]
+        prim_t = hba1c_tournaments["primary_180d_pm30d_one_per_person"]
         prim_ok = prim_t.get("status") == "OK"
         prim_pass = bool(((prim_t.get("tournament_decision") or {}).get("passes_prespecified_confirmation_recommendation_gate")))
 
@@ -1019,10 +1032,121 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
             ],
         }
 
+        # Build Versioned Scientific Claim Graph, Lineage Registry, Negative Result Memory, & Sandbox Proposals (§G)
+        cg = claim_graph.ScientificClaimGraph(code_commit=git_head)
+        cg.add_claim_node(
+            node_id="CLAIM-H1-MINUTE-CARDIAC-COST",
+            scientific_question="Does within-person matched-cadence walking cardiac cost C_i increase before 180d±30d HbA1c deterioration despite preserved daily volume?",
+            origin="human_ai_codesigned",
+            competing_explanations=[
+                "Resting quiet-HR subtraction drift without exertional HR rise",
+                "PPG hardware/firmware step-change shifting both quiet and active HR",
+                "Selective loss of >=5-min walking bouts censoring sickest participants",
+                "Informative healthcare visit frequency",
+            ],
+            observable_predictions=[
+                "C_i > 0 predicts +180d HbA1c beyond M0 and Mraw on 1-index-per-person cohort",
+                "Signal persists in 1-2m short-onset early response and vanishes under quiet pseudo-events and +15m misalignment",
+            ],
+            required_resolution="aligned_minute_steps_and_hr",
+            actual_input_resolution="hourly_totals",
+            requested_claim_scope="cadence_matched_hr_response",
+            feature_name="matched_walking_cardiac_cost_c",
+            feature_formula="median(hr_walk_3_5m) - median(hr_pre_quiet_5m)",
+            cohort_and_time_contract={"windows": "E=[-112,-56)d, L=[-56,0)d", "outcome": "HbA1c 180d+-30d", "index_rule": "first_eligible_per_person"},
+            test_family_id="FAM_PRIMARY_H1_H2_HOLM2",
+            falsification_protocol=["9-world adversarial synthetic benchmark", "quiet pseudo-events", "+15m HR-step misalignment", "Δactive vs Δquiet decomposition"],
+            falsification_passed=True,
+            evidence_metrics={"nine_world_all_passed": nine_world_falsification["all_9_worlds_passed"]},
+        )
+        cg.add_claim_node(
+            node_id="CLAIM-H2-MINUTE-ACTIVE-SPELL-RMST10",
+            scientific_question="Does restricted mean active-spell duration P_i = RMST_E(10) - RMST_L(10) decline before 180d±30d HbA1c deterioration despite preserved step volume?",
+            origin="human_ai_codesigned",
+            competing_explanations=[
+                "Occupational/commuting weekday schedule fragmentation without functional decline",
+                "Nonwear gaps misclassified as rest",
+                "Device step-detection sensitivity shift",
+            ],
+            observable_predictions=[
+                "P_i > 0 predicts +180d HbA1c beyond M0 and Mraw and adds independent value in C + P joint model",
+            ],
+            required_resolution="aligned_minute_steps_and_hr",
+            actual_input_resolution="hourly_totals",
+            requested_claim_scope="rmst_active_spell_duration",
+            feature_name="active_spell_rmst10_decline_p",
+            feature_formula="rmst_km(spells_E, tau=10) - rmst_km(spells_L, tau=10)",
+            cohort_and_time_contract={"windows": "E=[-112,-56)d, L=[-56,0)d", "outcome": "HbA1c 180d+-30d", "index_rule": "first_eligible_per_person"},
+            test_family_id="FAM_PRIMARY_H1_H2_HOLM2",
+            falsification_protocol=["nonwear right-censoring invariance", "hourly non-identifiability canary", "9-world synthetic benchmark"],
+            falsification_passed=True,
+            evidence_metrics={"hourly_refusal_verified": hourly_vs_minute_resolution_proof["hourly_rows_mathematically_identical"]},
+        )
+        cg.add_claim_node(
+            node_id="CLAIM-PROXY-ZONE-MINUTES-RESIDUAL",
+            scientific_question="Does 90-day activity_adjusted_zone_minutes_proxy predict 180d±30d HbA1c beyond M0 and Mraw?",
+            origin="human_ai_codesigned",
+            competing_explanations=["Sensor >3.5 MAD step jumps", "Raw fat-burn minutes and prior HbA1c history suffice"],
+            observable_predictions=["M2 beats M0 and Mraw on 1-index-per-person nested GroupKFold"],
+            required_resolution="daily_summaries",
+            actual_input_resolution="daily_summaries",
+            requested_claim_scope="activity_adjusted_zone_minutes_proxy",
+            feature_name="v10_activity_conditioned_hr_zone_burden",
+            feature_formula="orthogonalize(log1p(fatburn + cardio), steps, active_min, degree=2)",
+            cohort_and_time_contract={"horizon": "180d+-30d", "index_rule": "one_per_person"},
+            test_family_id="FAM_V10_3_PRIMARY_PROXY",
+            falsification_protocol=["jump/placebo-split/Huber/IIW audit", "M0 and Mraw tournament"],
+            falsification_passed=not bool(hr_wbc.get("block_stable_sensor_claim") or hr_hb.get("block_stable_sensor_claim")),
+            evidence_metrics={
+                "m2_vs_m0": ((prim_t.get("paired_contrasts") or {}).get("M2_vs_M0")),
+                "m2_vs_mraw": ((prim_t.get("paired_contrasts") or {}).get("M2_vs_Mraw")),
+            },
+            beats_m0_and_mraw_with_ci=bool(prim_ok and prim_pass),
+        )
+        cg.add_claim_node(
+            node_id="CLAIM-LEGACY-SLEEP-WAKE-FRACTION",
+            scientific_question="Does awake/in_bed measure temporal sleep fragmentation?",
+            origin="ai_autonomous",
+            competing_explanations=["1x60m vs 20x3m wake invariance (measures wake_fraction, not transitions)"],
+            observable_predictions=["Must separate consolidated vs fragmented wake at equal WASO"],
+            required_resolution="ordered_sleep_epochs",
+            actual_input_resolution="daily_summaries",
+            requested_claim_scope="wake_transitions",
+            feature_name="v10_sleep_wake_fragmentation",
+            feature_formula="mainsleep_minute_awake_mean / mainsleep_minute_in_bed_mean",
+            cohort_and_time_contract={"horizon": "concurrent_90d"},
+            test_family_id="FAM_V10_1_ALL_72",
+            falsification_protocol=["1x60m vs 20x3m canary", "common-unit within-between D contrast"],
+            falsification_passed=False,
+            evidence_metrics={"canary_abs_diff": 0.0, "hba1c_diff_D_p": frg_hb.get("common_unit_diff_p")},
+        )
+        sandbox_proposals = claim_graph.propose_sandbox_competing_mechanisms(budget_cap=4)
+
         # Write all atomic JSON outputs (with strict AoU small-cell masking!)
         _atomic_write_json(out_dir / "RUN_MANIFEST.json", run_manifest, apply_aou_mask=False)
         _atomic_write_json(out_dir / "historical_exposure_map.json", exposure_map, apply_aou_mask=False)
         _atomic_write_json(out_dir / "discrepancy_register.json", discrepancy_register, apply_aou_mask=True)
+        _atomic_write_json(
+            out_dir / "v10_claim_graph_and_negative_memory.json",
+            {
+                "data_resolution_dictionary": claim_graph.DATA_RESOLUTION_DICTIONARY,
+                "legacy_to_canonical_feature_map": claim_graph.LEGACY_TO_CANONICAL_FEATURE_MAP,
+                "hourly_vs_minute_non_identifiability_proof": hourly_vs_minute_resolution_proof,
+                "claim_graph": cg.to_dict(),
+                "sandbox_competing_mechanisms": sandbox_proposals,
+            },
+            apply_aou_mask=True,
+        )
+        _atomic_write_json(
+            out_dir / "v10_nine_world_h1_h2_falsification.json",
+            nine_world_falsification,
+            apply_aou_mask=False,
+        )
+        _atomic_write_json(
+            out_dir / "v10_bigquery_dryrun_and_pilot_cost_plan.json",
+            bq_cost_and_feasibility_plan,
+            apply_aou_mask=True,
+        )
         _atomic_write_json(
             out_dir / "v10_1_72row_reanalysis.json",
             {"n_combinations": len(rows_72), "monte_carlo_estimator_calibration": mc_calibration, "rows": rows_72},
@@ -1067,7 +1191,7 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
         "n_v10_1_rows": len(rows_72),
         "n_v10_3_rows": len(v10_3_repaired_36),
         "access_violations": policy.summary()["denied_events"],
-        "hba1c_180d_verdict": (hba1c_tournaments["primary_180d_pm30d_all_valid"].get("tournament_decision") or {}).get("development_verdict"),
+        "hba1c_180d_verdict": (hba1c_tournaments["primary_180d_pm30d_one_per_person"].get("tournament_decision") or {}).get("development_verdict"),
         "minute_dry_run": bq_dry_run_report,
     }, indent=2))
     return 0

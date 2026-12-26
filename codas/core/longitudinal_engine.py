@@ -1044,9 +1044,11 @@ def _audit_jump_and_influence(
             y_ord[keep_p], x_ord[keep_p], tv_ord[keep_p] if tv_ord is not None else None, g_ord[keep_p]
         )
 
-    # 2. Trim jump transition events only (drop jump rows) AND 3. Split person into pre/post-jump stable sub-episodes!
+    # 2. Trim jump transition events only (drop jump rows), 3. Split person into pre/post-jump stable sub-episodes,
+    #    AND 3b. Random Placebo-Jump Split Control (same split rate at random non-jump transitions; §F)!
     trim_event_fe: dict[str, Any] = {"evaluable": False}
     stable_seg_fe: dict[str, Any] = {"evaluable": False}
+    placebo_jump_seg_fe: dict[str, Any] = {"evaluable": False}
     if n_jump_events > 0:
         keep_ev = (~is_jump_event).to_numpy()
         trim_event_fe = _fit_person_fixed_effects(
@@ -1055,6 +1057,16 @@ def _audit_jump_and_influence(
         # Split person ID at every >3.5 MAD jump so pre-jump and post-jump device epochs have separate intercepts!
         seg_id = ordered[person].astype(str) + "_ep" + is_jump_event.groupby(ordered[person], sort=False).cumsum().astype(str)
         stable_seg_fe = _fit_person_fixed_effects(y_ord, x_ord, tv_ord, seg_id.to_numpy())
+
+        # Placebo-jump control: inject the exact same fraction of splits at random non-first transitions
+        rng_pl = np.random.default_rng(202612)
+        non_first = dx.notna().to_numpy()
+        n_non_first = int(np.sum(non_first))
+        if n_non_first > n_jump_events:
+            p_rate = min(0.95, float(n_jump_events) / float(n_non_first))
+            placebo_mask = pd.Series(non_first & (rng_pl.random(len(ordered)) < p_rate), index=ordered.index)
+            pl_seg_id = ordered[person].astype(str) + "_pl" + placebo_mask.groupby(ordered[person], sort=False).cumsum().astype(str)
+            placebo_jump_seg_fe = _fit_person_fixed_effects(y_ord, x_ord, tv_ord, pl_seg_id.to_numpy())
 
     # 4. Huber M-estimator robust within-person slope
     huber_fe = _huber_within_person_slope(y_ord, x_ord, tv_ord, g_ord)
@@ -1126,6 +1138,8 @@ def _audit_jump_and_influence(
         "exclude_jump_people_fe": excl_people_fe,
         "trim_jump_events_only_fe": trim_event_fe,
         "split_at_jump_stable_segments_fe": stable_seg_fe,
+        "placebo_random_split_control_fe": placebo_jump_seg_fe,
+        "inferred_jump_disclaimer": "An inferred >3.5 MAD step change is NOT a confirmed hardware replacement; compare split_at_jump against placebo_random_split_control_fe.",
         "huber_robust_within_fe": huber_fe,
         "top_1pct_influential_clusters_removed_fe": top_1pct_removed_fe,
         "max_single_cluster_shift_in_se_units": round(max_single_cluster_rel_shift, 4),
