@@ -71,6 +71,20 @@ def test_live_trace(monkeypatch,tmp_path):
     monkeypatch.setattr(a,'SPECS',{'V':a.SPECS['V']})
     (tmp_path/'support.json').write_text(json.dumps(dict(a.build('dev',a.SPECS),elapsed=0)))
     v=e.score('dev',['V'])
-    assert v['results']['V']['passed'] and v['log']==a.s.sha(tmp_path/'dev_events.jsonl')
+    assert v['results']['V']['passed'] and v['log']==a.s.sha(tmp_path/'dev_v2_events.jsonl')
     import pytest
     with pytest.raises(FileExistsError):e.score('dev',['V'])
+def test_realistic_partial_masks():
+    h,s,t=fake()
+    t[:69]=np.nan
+    u,r=e.days(h,s,t,['P11'])['P11']
+    assert u[0].sum()==43 and np.isnan(r[:69]).all()
+    np.testing.assert_equal(r[69:,:4],np.tile([105,70,70,70],(43,1)))
+    t[:]=np.nan
+    assert np.isnan(e.days(h,s,t,['P11'])['P11'][1]).all()
+def test_no_advanced_recovery(monkeypatch,tmp_path):
+    import pytest
+    monkeypatch.setattr(a,'OUT',tmp_path)
+    monkeypatch.setattr(e,'verify',lambda:None)
+    (tmp_path/'dev_events.jsonl').write_text('other')
+    with pytest.raises(ValueError,match='advanced'):e.score('dev',tuple(a.SPECS))

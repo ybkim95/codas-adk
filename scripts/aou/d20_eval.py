@@ -18,7 +18,7 @@ def days(h,steps,total,keys):
     counts=((h!=255)&(steps!=255)).mean(1)
     def med(values,mask):
         ok=mask.any(1)
-        out=np.full(112,np.nan)
+        out=np.full(len(mask),np.nan)
         if ok.any():out[ok]=np.nanmedian(np.where(mask[ok],values[ok],np.nan),axis=1)
         return out
     references=dict(day=med(h[:,360:1320],quiet),night=med(h[:,60:300],night))
@@ -103,7 +103,13 @@ def score(stage,keys,authorize=None):
     if stage=='dev':
         if tuple(keys)!=tuple(a.SPECS) or authorize is not None:raise ValueError('family')
     elif stage!='internal' or not keys or authorize is None or authorize()!=tuple(keys):raise ValueError('authorization')
-    log=a.OUT/(stage+'_events.jsonl')
+    if stage=='dev':
+        previous=a.OUT/'dev_events.jsonl'
+        if previous.exists():
+            expected=dict(previous=SUPPORT,key='study',state='locked',evidence=list(keys))
+            if (a.OUT/'dev.json').exists() or previous.read_text()!=json.dumps(expected,separators=(',',':'))+'\n':
+                raise ValueError('previous run advanced')
+    log=a.OUT/(stage+'_v2_events.jsonl')
     prev=SUPPORT
     def event(k,state,evidence):
         nonlocal prev
