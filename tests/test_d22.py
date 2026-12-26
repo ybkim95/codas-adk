@@ -31,3 +31,21 @@ def test_windows():
     assert m['use'][:6].tolist()==[False,False,False,True,True,True]
     assert not m['strict'][4:6].any()
     assert m['main'][3].sum()==8
+def test_read_paths(tmp_path,monkeypatch):
+    root=tmp_path/'zones22'
+    root.mkdir()
+    monkeypatch.setattr(a.q,'OUT',tmp_path)
+    monkeypatch.setattr(a,'OUT',root)
+    f=tmp_path/'zones22.sql'
+    f.write_text('query')
+    d=root/'dev.csv'
+    d.write_text('pid,days_json\n1,[]\n')
+    a.q.write(root/'qc.json',dict(code=a.SOURCE,dev=a.q.digest(d),source=a.q.digest(f)))
+    assert len(a.read('dev'))==1
+    f.write_text('changed')
+    with pytest.raises(ValueError):a.read('dev')
+def test_sign():
+    from codas.core.zone_operator import measure,check
+    assert all(check(k)==1 for k in ['V','day_mv_30','excess_lt_60','day_halfLT_15'])
+    with pytest.raises(ValueError):check('excess_invalid_30')
+    with pytest.raises(ValueError):check('day_mv_-2')

@@ -11,7 +11,7 @@ def read(stage):
     if stage not in ('dev','reserved'):raise ValueError('partition')
     f=OUT/(stage+'.csv')
     m=json.loads((OUT/'qc.json').read_text())
-    if m['code']!=SOURCE or q.digest(Path(q.__file__))!=SOURCE or q.digest(OUT/'zones22.sql')!=m['source'] or q.digest(f)!=m[stage]:
+    if m['code']!=SOURCE or q.digest(Path(q.__file__))!=SOURCE or q.digest(q.OUT/'zones22.sql')!=m['source'] or q.digest(f)!=m[stage]:
         raise ValueError('source')
     p=pd.read_csv(f)
     if p.empty or not p.pid.is_unique or not (p.pid.mod(10).lt(7)==(stage=='dev')).all():raise ValueError('partition')
