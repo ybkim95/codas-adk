@@ -53,3 +53,10 @@ def test_reject_invalid_review(monkeypatch,tmp_path):
     monkeypatch.setattr(r,'get',lambda root,k,*args:dict(probe='reverse',rival='stable_trait',rejects_if='earlier_also_associated',rejects_claim='time_specificity' if k=='C1' else 'within_person_tracking'))
     out=r.formal(tmp_path)
     assert out['C1']['consistent'] and not out['C0']['consistent']
+
+def test_reserve_block():
+    from scripts.aou.d18_internal import approved
+    a=dict(first=dict(passed=False),change=dict(passed=False))
+    assert not approved(a)
+    d=dict(effect=[.1,.04,.16],rho=.55,stress=dict(q=.05),pred=dict(gain=.01,signs=True,mae=[1,.98],gain_low=-.01))
+    assert not v.gates(d)['precision']
