@@ -60,3 +60,12 @@ def test_reserve_block():
     assert not approved(a)
     d=dict(effect=[.1,.04,.16],rho=.55,stress=dict(q=.05),pred=dict(gain=.01,signs=True,mae=[1,.98],gain_low=-.01))
     assert not v.gates(d)['precision']
+
+def test_differencing_noise():
+    from scripts.aou.d18_measure import stats
+    r=np.random.default_rng(1)
+    trait=r.normal(0,3,(2000,1))
+    a=trait+r.normal(size=(2000,3))
+    b=trait+r.normal(size=(2000,3))
+    rho=stats(np.stack([a,b,b-a]))
+    assert min(rho[:2])>.8 and abs(rho[2])<.1
