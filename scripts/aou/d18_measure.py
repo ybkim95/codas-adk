@@ -32,6 +32,13 @@ if __name__=='__main__':
     os.umask(0o077)
     t=time.monotonic()
     data,_=s.load('dev',True)
+    pairs=s.align(data,'main')
+    z=s.design(pairs)[1]
+    m=measures(pairs)
+    x=float(stats(m)[2])
+    y=float(s.spearmanr(*z[:,1:].T)[0])
+    print('PARITY',repr(x),repr(y),round(round(x,6),5),np.array_equal(z,m[2]),flush=True)
+    if not np.array_equal(z,m[2]) or abs(x-y)>1e-12 or round(y,5)!=.09883:raise ValueError('unrounded contrast')
     o={k:summarize(measures(s.align(data,k))) for k in ('main','dense','strict')}
-    if round(o['main']['rho'][2],5)!=.09883:raise ValueError('contrast')
+    if o['main']['rho'][2]!=round(x,6):raise ValueError('format')
     s.emit(dict(o,elapsed=round(time.monotonic()-t,3)),'audit')

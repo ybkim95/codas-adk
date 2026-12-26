@@ -69,3 +69,12 @@ def test_differencing_noise():
     b=trait+r.normal(size=(2000,3))
     rho=stats(np.stack([a,b,b-a]))
     assert min(rho[:2])>.8 and abs(rho[2])<.1
+
+def test_raw_before_format():
+    from scripts.aou.d18_measure import measures,stats
+    pairs=s.align(fake(),'main')
+    m=measures(pairs)
+    z=s.design(pairs)[1]
+    np.testing.assert_array_equal(m[2],z)
+    assert stats(m)[2]==pytest.approx(s.spearmanr(*z[:,1:].T)[0],abs=1e-12)
+    assert round(.0988349,5)!=round(round(.0988349,6),5)
