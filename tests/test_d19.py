@@ -27,3 +27,29 @@ def test_bin_support():
     assert s.eligible(k).tolist()==[False,False,True]
 def test_partition():
     with pytest.raises(ValueError):s.read('holdout')
+from scripts.aou import d19_eval as v
+def sample(n=400):
+    g=np.random.default_rng(191)
+    x=g.normal(size=(n,112,4))
+    m=np.ones((n,112),bool)
+    c=g.normal(size=(n,112,5))
+    offset=g.normal(size=(n,1))*(s.D>=56)
+    x[:,:,0]+=offset
+    p=60+g.normal(size=(n,112))-offset+.6*(x[:,:,0]-offset)
+    y=np.stack([np.roll(p,k,axis=1) for k in (1,0,-1)],axis=-1)
+    return x,c,m,y
+def test_time_directions():
+    z=sample()
+    a,b,d=v.estimate(z,0)
+    assert a[0,1]>.4 and min(a[1:3,1])>.4 and a[3,2]<-.8 and max(d)<-.8
+    assert v.candidate(z,z,0)['passed']
+    assert not v.candidate(z,z,1)['passed']
+    assert v.short((z[0],z[1],z[2],z[3][:,:,[1,0,2]]),0,'main')[0][1,0]<0
+def test_pair():
+    z=sample(101)
+    b=v.reliability(z,100)
+    assert min(b['change'])>.7
+    m=z[2]
+    m[:,0]=False
+    g=v.halves(m,z[0])
+    np.testing.assert_allclose(g[:,1,:,1],z[0][:,56:].reshape(101,4,2,7,4)[:,:,1].mean((1,2))-z[0][:,:56].reshape(101,4,2,7,4)[:,:,1].mean((1,2)))
