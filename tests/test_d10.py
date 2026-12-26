@@ -39,3 +39,11 @@ def test_rare():
     m=np.ones((100,100),bool)
     assert rate(m,np.arange(100)[:,None]<49) is None
     assert rate(m,np.arange(100)[:,None]<50)==.5
+
+def test_full_stream():
+    a=np.full((4,2,112,1440),255,dtype=np.uint8)
+    a[3,0,0,:]=60
+    a[3,1,0,:900]=3
+    h,j,v=extract(a,[3,2])
+    assert h.shape==j.shape==v.shape==(2,112)
+    assert h[0,0]==1440 and j[0,0]==900 and v[0,0]==2700 and v.sum()==2700

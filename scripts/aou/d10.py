@@ -75,6 +75,14 @@ def steps(d,v,j,cut):
             large=[rate(np.ones(len(x),bool),u>limit) for u in x.T])
     return res
 
+def extract(a,dev):
+    def read(h,s):
+        if (((h!=255)&((h<30)|(h>220))).any() or ((s!=255)&(s>250)).any()):
+            raise ValueError('sensor')
+        return (h!=255).sum(1),((s!=255)&(h!=255)).sum(1),np.where(s!=255,s,0).sum(1)
+    h,j,v = np.stack([read(*a[i]) for i in dev],axis=-1).transpose(0,2,1)
+    return h,j,v
+
 def run():
     manifest = json.loads((ROOT/'verified_manifest.json').read_text())
     f = 'v7_hba1c.timeline.csv'
@@ -88,11 +96,7 @@ def run():
     if a.dtype!=np.uint8 or a.shape!=(len(ids),2,112,1440): raise ValueError('shape')
     d = z['totals'][dev]
     if d.shape!=(len(e),112) or ((d<100)|(d>45000)).any(): raise ValueError('summary')
-    def read(h,s):
-        if (((h!=255)&((h<30)|(h>220))).any() or ((s!=255)&(s>250)).any()):
-            raise ValueError('sensor')
-        return (h!=255).sum(1),((s!=255)&(h!=255)).sum(1),np.where(s!=255,s,0).sum(1)
-    h,j,v = np.stack([read(*a[i]) for i in dev],axis=-1).transpose(1,2,0)
+    h,j,v = extract(a,dev)
     return dict(dev=band(len(dev)),proxy=proxy(e,h,j),steps={k:steps(d,v,j,k) for k in (900,1200)})
 
 if __name__=='__main__':
