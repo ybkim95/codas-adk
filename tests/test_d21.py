@@ -39,3 +39,26 @@ def test_sql():
     assert len(q.validate(e.sql(d),d,q.ALLOW))==7
     with pytest.raises(ValueError):q.validate(e.sql(d).replace(q.SPLIT,'true',1),d,q.ALLOW)
     assert len(q.PREV)==12 and 'mood18' in q.PREV
+from scripts.aou import d21b as b
+def test_observation():
+    p=fixture(600)
+    for i in p.index:
+        d=json.loads(p.days_json[i])
+        if i%4==1:d[35]['xs']=None
+        if i%8==1:d[34]['coverage']=0
+        if i%16==1:d[35]['sl']=None
+        p.loc[i,'days_json']=json.dumps(d)
+    data,masks=b.construct(p)
+    assert len(data['V'])==300 and b.plan(masks,'dev')['ready']
+    for k,t in zip(b.KEYS,[50,25,12.66667]):
+        r=b.analyze(k,data[k],masks)
+        assert r['passed'] and r['main'][0]==t
+        data[k][:,32]=data[k][:,35]
+        assert not b.analyze(k,data[k],masks)['passed']
+    assert not b.plan([np.ones(90),np.ones(90)],'reserved')['ready']
+    with pytest.raises(ValueError):b.paired(data['V'],1)
+def test_no_wear():
+    p=fixture(6)
+    p['days_json']=p.days_json.apply(lambda j:json.dumps([dict(r,coverage=None,xs=None) for r in json.loads(j)]))
+    d,m=b.construct(p)
+    assert not len(d['V']) and not b.plan(m,'dev')['ready']
