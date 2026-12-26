@@ -19,11 +19,28 @@ RULES = (
     "Conflict checks must not discard people because of unrelated future observations. "
     "E01 Stanford Phase 2 Fitbit ST has no explicit zero records in the parsed series. "
     "Check zero encoding and actual per-person day coverage before computing bouts. Never fill absent minutes with zero. "
+    "D01 32 proposals, 23 computed, 22 estimated, no lead. D04 12 predictions on six outcomes, no lead. "
+    "Count every attempt and verify direction against prose and target before scoring. Unverified fasting status stays unknown. "
+    "A same-date early-morning observation precedes the evening. D03 next-minus-prior pulse missed its lower-bound margin. "
+    "Compare matched models with and without marker. Never attribute the entire model gap to the marker. "
+    "Internal participant split and outside replication are distinct. Cross-round assignments can overlap. "
+    "M03 passed internal measurement contrasts only. D04 reserved BMI-indexed sensor days were used. "
+    "Do not call them untouched or infer sensor accuracy, clinical validation or causation. "
     "Before omics integration check temporal overlap, technical replicates, known exclusions and external compatibility. "
     "Do not reopen the sealed partition or present adaptive discovery as independent replication."
 )
 # Explicit evidence boundaries matter more than citation counts or journal prestige.
 PRIORS = (
+    ("PMID:41718664", "UK Biobank, repeated 7-day accelerometry", "Activity and sleep reproducibility differ",
+     "Distinguish long-term ICC from alternating-week change scores. Do not claim novelty without comparison."),
+    ("10.1038/s41586-026-10179-2", "WEAR-ME", "Wearable and blood markers for HOMA-IR",
+     "Cross-sectional HOMA-IR cannot validate future HbA1c. Exclude label ingredients as predictors of constructed targets."),
+    ("10.1161/CIRCOUTCOMES.126.014445", "AoU", "Sleep irregularity and incident cardiometabolic conditions",
+     "Incidence does not establish conditional prediction of continuous measurements. Source overlap."),
+    ("10.1038/s41467-025-58271-x", "Active wearable users", "Late exercise strain associated with nocturnal measures",
+     "Step time and quiet pulse do not identify an exercise or sleep episode. Require ordered windows and time controls."),
+    ("PMID:42901123", "Exercise timing trials", "No uniform timing advantage across outcomes",
+     "Avoid prescriptions from an observational shift contrast."),
     ("10.1038/s41467-026-78529-2", "AoU Fitbit + EHR, longitudinal PheWAS", "Associations depend on averaging window",
      "Compare multi-window volume and peak cadence before novelty claims. Overlap precludes replication."),
     ("10.1249/MSS.0000000000004111", "Adults with free-living video reference", "Count accuracy does not guarantee bout accuracy",

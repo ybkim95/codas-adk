@@ -49,3 +49,19 @@ def test_finish_and_overlap():
     with pytest.raises(ValueError): d.assess(f.iloc[:200],sp,f.iloc[:180])
     f['D25']=f.med_floor
     assert d.assess(f,next(x for x in d.specs() if x['id']=='D25'))['reason']=='identical_to_comparator'
+
+def test_distribution_is_proxy():
+    from codas.core.claim_graph import ClaimVerdict,check_data_resolution_gate
+    name='observed_steps_pulse_distribution_proxy'
+    assert check_data_resolution_gate('aligned_minute_steps_and_hr',name)['verdict']==ClaimVerdict.PROXY_ONLY
+    assert not check_data_resolution_gate('hourly_totals',name)['allowed']
+
+def test_discovery_review_blocks_unreviewed_claims():
+    from scripts.aou.discovery_review import gate
+    s=dict(expression='a',direction=1)
+    r=dict(expression='a',source_verified=True,endpoint_verified=True,prose_direction=1,
+        temporal_order='predictor_before_target',new_relative_to_baseline=True,falsifier_logic_verified=True)
+    assert gate(s,r)=='eligible_for_lock'
+    for k in r:
+        assert gate(s,{q:v for q,v in r.items() if q!=k})!='eligible_for_lock'
+    assert gate(s,dict(r,prose_direction=-1))=='direction_conflict'

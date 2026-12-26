@@ -147,6 +147,7 @@ DATA_RESOLUTION_DICTIONARY: dict[str, dict[str, Any]] = {
         "timestamp_granularity": "1 minute",
         "contains_ordered_intraday_arrays": True,
         "allowed_inferences": [
+            "observed_steps_pulse_distribution_proxy",
             "cadence_matched_hr_response",
             "short_onset_early_walking_hr_response",
             "continuous_walking_spells",

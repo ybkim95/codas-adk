@@ -11,3 +11,8 @@ M01 and M02 are closed. Read docs/V104A_RUN.md. No external replication. Retain 
 Read docs/V104B_REVIEW.md for corrections. Do not re-score or overwrite the closed discovery files.
 
 Read docs/E01.md. Closed external source E01 failed zero encoding. Never replace absent step records with rest.
+
+Read docs/DISCOVERY_20261226.md and protocols/m03.md. D01–D04 clinical gates
+closed. M03 consumed D04 reserved BMI-indexed sensor data for measurement only.
+Require explicit review of formula, time order, direction, priors and controls.
+Preserve failures and the D02 cost record. Do not reuse this billing authority.

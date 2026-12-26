@@ -54,7 +54,7 @@ def close(folder):
         node=graph.add_claim_node(node_id=name,scientific_question='Does '+formula+' add to 180-day HbA1c prediction?',
              origin='human_ai_codesigned',competing_explanations=['coverage','clinical history'],
              observable_predictions=['signed effect','incremental OOF gain'],required_resolution='aligned_minute_steps_and_hr',
-             actual_input_resolution='aligned_minute_steps_and_hr',requested_claim_scope='observed_steps_pulse_distribution',
+             actual_input_resolution='aligned_minute_steps_and_hr',requested_claim_scope='observed_steps_pulse_distribution_proxy',
              feature_name=name,feature_formula=formula,cohort_and_time_contract=dict(outcome='hba1c',days=180,share='A',protocol='19b00bf'),
              test_family_id='D01_all32',falsification_protocol=['repeatability','adjusted association','incremental performance'],
              falsification_passed=False if tested and v['dev_pass'] else None,has_m0_comparator=tested,has_mraw_comparator=tested,
@@ -66,4 +66,4 @@ if __name__=='__main__':
     folder=Path(sys.argv[1])
     report=close(folder)
     print(len(report['trajectory']),len(report['board']),report['graph']['n_claim_nodes'])
-    (folder/'reconciliation.json').open('x').write(json.dumps(report,indent=2))
+    (folder/'reconciliation_v2.json').open('x').write(json.dumps(report,indent=2))
