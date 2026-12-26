@@ -56,3 +56,10 @@ from HbA1c. All three model candidates failed association and recency.
 Preserve reserved results unscored. No alternate windows. Before effects
 use codas.core.signal_overlap.precheck for aligned signal families.
 Count redundancy separately. Do not reduce family size or change gates.
+
+Read docs/D17.md. Preserve map17, function17, survey17 plus seven older
+receipts. D17 fatigue and limitation differential failed. No D17 reserved
+scoring or threshold changes. Keep response files separate at acquisition.
+Measure candidate overlap before outcomes. When comparing correlated endpoints
+use paired intervals, target association and held-out gain separately.
+Do not count a concurrent symptom association as prospective prediction.
