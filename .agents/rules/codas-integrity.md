@@ -26,3 +26,9 @@ Read docs/D07_D09.md. D08 both contrasts closed, internal not scored.
 Plan on complete paired people, verify predicted measurement availability,
 record very low step days, use design_preflight before new paired studies.
 Keep the cumulative D02 events08 cost entry and all prior exclusions.
+
+Read docs/D10_D12.md. D11 P02 failed, D12 combined measurement gate failed.
+Preserve D01 internal sensor exposure in D12 and all clinical exclusions.
+Check all-zero days against available daily summaries within the same bundle.
+Never certify wear from zone sums or include full-day checks in earlier forecasts.
+Preserve the screen, panel, events08 and rx11 cost receipts. No duplicate query.
