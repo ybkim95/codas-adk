@@ -66,3 +66,20 @@ def test_sandwich():
     v=inv@meat.T@meat@inv.T*len(meat)/(len(meat)-1)
     assert np.isclose(beta[0],c[0]) and np.isclose(np.sqrt(v[0,0]),(c[2]-c[0])/e.CRIT)
     assert np.isclose(np.sqrt(v[0,0]+v[1,1]-2*v[0,1]),(t[2]-t[0])/e.CRIT)
+from scripts.aou import d23_audit as review
+def test_direct_fit():
+    d,q=fixture()
+    m=e.matrix(d,q)
+    for plus in (False,True):
+        assert 0<review.check(m,'P11',plus)<.1
+    assert review.band(49) is None and review.band(82)==75
+from codas.core.interval_evidence import compare,ledger
+from codas.core.stage_receipt import Decision
+def test_ambiguity():
+    assert compare([.02,-.02,.04],.04)=='unresolved'
+    assert compare([.02,-.02,.0399],.04)=='below_margin'
+    assert compare([.09,.041,.2],.04)=='above_margin'
+    for v in ([0,.01,.04],[.02,-.01,np.nan],[True,0,1]):
+        with pytest.raises(ValueError):compare(v,.04)
+    with pytest.raises(ValueError):ledger(Decision('X',True,(),()),{'main':([.09,.04,.12],.04)})
+    assert ledger(Decision('X',False,('level',),()),{'main':([.02,-.02,.0399],.04)})['status']=='CHALLENGED'

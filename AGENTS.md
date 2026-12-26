@@ -104,3 +104,13 @@ work retain all edges and apply zone_integrity.check_boundaries before
 assuming constant cutpoints. Never infer age, birthdays or actual device
 from edge changes. Validate signed formula predictions on counterfactual
 fixtures before scoring. Distinguish model choices from computed signs.
+
+Read docs/D23.md. cbc23 closed with no eligible offers. Retain 16
+receipts. Never score its reserved partition or weaken the unit rules
+to save the cohort. Separate test-time matching from unit, duplication,
+range, sensor and repeat-visit exclusions. Store these flags at source.
+Check each named rival independently as well as joint restrictions.
+Use interval_evidence to distinguish an unresolved estimate from a bound
+excluding a target. Count related transforms as a family, audit diversity
+of mechanisms before running another model batch. No placeholder confidence
+as posterior. Protect B and keep external testing deferred.
