@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 
 from codas.aou import cohort
+from codas.core.construct_validity import audit_construct_validity, compute_temporal_activity_endurance
 from codas.core.discovery_firewall import DiscoveryAccessViolation, DiscoveryOnlyPolicy
 from codas.core.statistics import partial_spearman, safe_spearman
 
@@ -546,8 +547,19 @@ def compare_matched_pre_index_intervals(
             continue
 
         rel_w_day = w_p["day_idx"].to_numpy(dtype=int) - int(idx_day)
-        days_i1 = int(w_p.loc[(rel_w_day >= -112) & (rel_w_day < -56), "day_idx"].nunique())
-        days_i2 = int(w_p.loc[(rel_w_day >= -56) & (rel_w_day < 0), "day_idx"].nunique())
+        mask_i1 = (rel_w_day >= -112) & (rel_w_day < -56)
+        mask_i2 = (rel_w_day >= -56) & (rel_w_day < 0)
+        days_i1 = int(w_p.loc[mask_i1, "day_idx"].nunique())
+        days_i2 = int(w_p.loc[mask_i2, "day_idx"].nunique())
+
+        end_i1 = compute_temporal_activity_endurance(w_p.loc[mask_i1, "steps"].to_numpy(dtype=float)) if int(mask_i1.sum()) >= 60 else {}
+        end_i2 = compute_temporal_activity_endurance(w_p.loc[mask_i2, "steps"].to_numpy(dtype=float)) if int(mask_i2.sum()) >= 60 else {}
+        astp_1 = end_i1.get("active_to_sedentary_hazard_astp")
+        astp_2 = end_i2.get("active_to_sedentary_hazard_astp")
+        p90_1 = end_i1.get("active_bout_p90_min")
+        p90_2 = end_i2.get("active_bout_p90_min")
+        delta_astp = (float(astp_2) - float(astp_1)) if (astp_1 is not None and astp_2 is not None) else math.nan
+        within_end_delta = (float(p90_2) - float(p90_1)) if (p90_1 is not None and p90_2 is not None) else math.nan
 
         if b_p is None or b_p.empty:
             opp_i1 = 0.0 if days_i1 > 0 else math.nan
@@ -681,6 +693,8 @@ def compare_matched_pre_index_intervals(
             "delta_unconditioned_active_hr": d_act,
             "hr_response_gain_i2": gain_i2,
             "split_block_diff_i2": split_diff_i2,
+            "delta_astp_i2_minus_i1": delta_astp,
+            "within_person_endurance_delta_p90_min": within_end_delta,
         })
 
     out = pd.DataFrame(rows)
@@ -922,6 +936,7 @@ def run_discriminating_minute_pilot_simulation(seed: int = 2026) -> dict[str, An
     )
 
     return {
+        "construct_validity_canaries": audit_construct_validity(),
         "minute_qc_and_conservation": qc_a,
         "frozen_default_measurement_quality": qual_a,
         "label_blind_sensitivity_grid": quality_grid,

@@ -36,9 +36,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from codas.aou import cohort, daystore, minute_pilot
+from codas.aou import cohort, daystore, hourstore, minute_pilot
 from codas.aou.privacy import mask_small_counts
 from codas.core import (
+    construct_validity,
     legacy_v10_repro,
     longitudinal_engine,
     temporal_grammar,
@@ -401,6 +402,8 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
         trajectory_audits_uncapped: dict[str, Any] = {}
         trajectory_audits_legacy_600_cap: dict[str, Any] = {}
         loaded_panels: dict[str, pd.DataFrame] = {}
+        construct_validity_by_endpoint: dict[str, Any] = {}
+        construct_canaries = construct_validity.audit_construct_validity()
 
         raw_panel_sum = 0
         valid_steps_sum = 0
@@ -578,6 +581,110 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
             # V10.1 Deep-Dive Audits per outcome
             deep_dives["hr_zone_variants"][target] = longitudinal_engine.audit_hr_zone_construct_variants(panel_df, target)
             deep_dives["sleep_challenges"][target] = longitudinal_engine.audit_sleep_nonlinear_and_fragmentation(panel_df, target)
+
+            # Construct Validity & Intraday Audit (Issues 5.1 & 5.2 + 2x2x2 competing hypothesis on discovery tables!)
+            ep_cv_report: dict[str, Any] = {"stem": stem, "target": target}
+            if {"mainsleep_minute_asleep_mean", "mainsleep_minute_in_bed_mean", "mainsleep_minute_awake_mean", "v10_sleep_wake_fragmentation"} <= set(panel_df.columns):
+                p_slp = panel_df.copy()
+                bed_p = pd.to_numeric(p_slp["mainsleep_minute_in_bed_mean"], errors="coerce").where(lambda s: s >= 120.0)
+                asl_p = pd.to_numeric(p_slp["mainsleep_minute_asleep_mean"], errors="coerce")
+                p_slp["panel_sleep_efficiency"] = asl_p / bed_p
+                ok_wf = p_slp["v10_sleep_wake_fragmentation"].notna() & p_slp["panel_sleep_efficiency"].notna()
+                r_wf_eff = (
+                    float(np.corrcoef(
+                        p_slp.loc[ok_wf, "v10_sleep_wake_fragmentation"].to_numpy(float),
+                        (1.0 - p_slp.loc[ok_wf, "panel_sleep_efficiency"]).to_numpy(float),
+                    )[0, 1])
+                    if int(ok_wf.sum()) >= 25 else None
+                )
+                base_slp_panel = [c for c in ("age", "female", "bmi", "panel_sleep_efficiency", "mainsleep_minute_awake_mean", "mainsleep_minute_asleep_mean") if c in p_slp.columns]
+                ep_cv_report["panel_wake_fraction_redundancy_over_efficiency_waso_duration"] = {
+                    "pearson_r_with_1_minus_sleep_efficiency": round(r_wf_eff, 5) if isinstance(r_wf_eff, float) and math.isfinite(r_wf_eff) else None,
+                    "paired_incremental_eval": construct_validity.evaluate_paired_incremental_construct(
+                        p_slp, target=target, base_cols=base_slp_panel,
+                        candidate_cols=["v10_sleep_wake_fragmentation"], group_col="person_index", n_boot=250, seed=42,
+                    ),
+                }
+
+            days_slp_df, days_slp_meta = construct_validity.summarize_nightly_sleep_architecture_from_days(days_df)
+            hours_path = data_dir / f"{stem}.hours.parquet"
+            hours_df = hourstore.read_hours(hours_path) if hours_path.exists() else None
+            hrs_feat_df, hrs_feat_meta = construct_validity.summarize_hourly_matched_cadence_and_continuity(hours_df)
+            ep_cv_report["days_temporal_sleep_architecture_reliability"] = days_slp_meta
+            ep_cv_report["hours_matched_cadence_cost_and_continuity_reliability"] = hrs_feat_meta
+
+            cohort_csv_path = data_dir / f"{stem}.csv"
+            if cohort_csv_path.exists():
+                coh_df = pd.read_csv(cohort_csv_path)
+                coh_df["row"] = np.arange(len(coh_df), dtype=int)
+                if not days_slp_df.empty:
+                    coh_df = coh_df.merge(days_slp_df, on="row", how="left")
+                if not hrs_feat_df.empty:
+                    coh_df = coh_df.merge(hrs_feat_df, on="row", how="left")
+                coh_target = target if target in coh_df.columns else ("outcome" if "outcome" in coh_df.columns else None)
+                if {"mainsleep_minute_asleep_mean", "mainsleep_minute_in_bed_mean"} <= set(coh_df.columns):
+                    coh_bed = pd.to_numeric(coh_df["mainsleep_minute_in_bed_mean"], errors="coerce").where(lambda s: s >= 120.0)
+                    coh_df["coh_sleep_efficiency"] = pd.to_numeric(coh_df["mainsleep_minute_asleep_mean"], errors="coerce") / coh_bed
+                    coh_df["coh_wake_fraction_non_temporal"] = pd.to_numeric(coh_df.get("mainsleep_minute_awake_mean"), errors="coerce") / coh_bed
+                if {"act_very_active_minutes_mean", "act_fairly_active_minutes_mean", "act_lightly_active_minutes_mean", "act_steps_mean"} <= set(coh_df.columns):
+                    mv_c = pd.to_numeric(coh_df["act_very_active_minutes_mean"], errors="coerce").clip(lower=0) + pd.to_numeric(coh_df["act_fairly_active_minutes_mean"], errors="coerce").clip(lower=0)
+                    lg_c = pd.to_numeric(coh_df["act_lightly_active_minutes_mean"], errors="coerce").clip(lower=0)
+                    coh_df["coh_mvpa_share_orth_non_temporal"] = temporal_grammar.orthogonalize_volume(
+                        mv_c / (mv_c + lg_c).replace(0.0, np.nan), coh_df["act_steps_mean"], degree=2
+                    )
+
+                # Empirical Spearman correlations between legacy non-temporal ratios and true intraday temporal metrics
+                emp_corrs: dict[str, Any] = {}
+                for c_a, c_b in (
+                    ("coh_wake_fraction_non_temporal", "sleepseg_transitions_per_hour"),
+                    ("coh_wake_fraction_non_temporal", "sleepseg_wake_bouts"),
+                    ("coh_wake_fraction_non_temporal", "days_transition_entropy_bits"),
+                    ("coh_mvpa_share_orth_non_temporal", "stepsday_fragmentation"),
+                    ("coh_mvpa_share_orth_non_temporal", "hours_active_continuity"),
+                ):
+                    if {c_a, c_b} <= set(coh_df.columns):
+                        sub_ab = coh_df[[c_a, c_b]].apply(pd.to_numeric, errors="coerce").dropna()
+                        if len(sub_ab) >= 30:
+                            r_ab = float(sub_ab[c_a].corr(sub_ab[c_b], method="spearman"))
+                            emp_corrs[f"{c_a}__vs__{c_b}"] = {"spearman_rho": round(r_ab, 4), "n_persons": int(len(sub_ab))}
+                ep_cv_report["empirical_legacy_vs_temporal_construct_correlations"] = emp_corrs
+
+                if coh_target is not None:
+                    clin_coh = [
+                        c for c in ("age", "sex_female", "female", "bmi_cov", "bmi", "ehr_visits", "wear_study", "glucose_lowering_use", "beta_blocker_use", "antihypertensive_use", "statin_use")
+                        if c in coh_df.columns
+                    ]
+                    slp_base_coh = [*clin_coh, *[c for c in ("coh_sleep_efficiency", "mainsleep_minute_awake_mean", "mainsleep_minute_asleep_mean") if c in coh_df.columns]]
+                    slp_temp_cands = [c for c in ("sleepseg_transitions_per_hour", "sleepseg_wake_bouts", "days_transition_entropy_bits", "days_markov_sleep_bout_survival_30m", "days_wake_bout_duration_median_min") if c in coh_df.columns]
+                    ep_cv_report["prospective_true_temporal_sleep_fragmentation_over_efficiency_waso_duration"] = construct_validity.evaluate_paired_incremental_construct(
+                        coh_df, target=coh_target, base_cols=slp_base_coh, candidate_cols=slp_temp_cands, n_boot=250, seed=42
+                    )
+
+                    mraw_coh = [
+                        *clin_coh,
+                        *[c for c in ("act_steps_mean", "act_very_active_minutes_mean", "act_fairly_active_minutes_mean", "act_lightly_active_minutes_mean", "act_sedentary_minutes_mean", "mainsleep_minute_asleep_mean", "hr10h_resting_hr", "hrfatburn_minute_in_zone_mean", "hrcardio_minute_in_zone_mean") if c in coh_df.columns],
+                    ]
+                    end_cost_cands = [
+                        c for c in ("stepsday_fragmentation", "stepsday_peak30_mean", "hr10h_per_step", "hr10h_sedentary_hr", "hours_matched_cadence_hr_cost", "hours_delta_matched_hr_cost_h2_minus_h1", "hours_active_continuity")
+                        if c in coh_df.columns
+                    ]
+                    ep_cv_report["prospective_true_endurance_and_intraday_cardiac_cost_over_m0"] = construct_validity.evaluate_paired_incremental_construct(
+                        coh_df, target=coh_target, base_cols=clin_coh, candidate_cols=end_cost_cands, n_boot=250, seed=42
+                    )
+                    ep_cv_report["prospective_true_endurance_and_intraday_cardiac_cost_over_mraw"] = construct_validity.evaluate_paired_incremental_construct(
+                        coh_df, target=coh_target, base_cols=mraw_coh, candidate_cols=end_cost_cands, n_boot=250, seed=42
+                    )
+                    cost_col_222 = "hours_matched_cadence_hr_cost" if ("hours_matched_cadence_hr_cost" in coh_df.columns and coh_df["hours_matched_cadence_hr_cost"].notna().sum() >= 100) else ("hr10h_per_step" if "hr10h_per_step" in coh_df.columns else "")
+                    if "act_steps_mean" in coh_df.columns and "stepsday_fragmentation" in coh_df.columns and cost_col_222:
+                        ep_cv_report["competing_2x2x2_volume_endurance_cardiac_cost"] = construct_validity.evaluate_2x2x2_volume_endurance_cardiac_cost(
+                            coh_df,
+                            target=coh_target,
+                            volume_col="act_steps_mean",
+                            fragmentation_or_endurance_loss_col="stepsday_fragmentation",
+                            cardiac_cost_col=cost_col_222,
+                            covariate_cols=clin_coh,
+                        )
+            construct_validity_by_endpoint[target] = ep_cv_report
 
             # -----------------------------------------------------------------
             # PHASE 2: V10.3 Legacy 36-Row Reconciliation & Full Trajectory Audit
@@ -873,6 +980,11 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
                 "historical_65_hypothesis_tiers": "Verified strictly as supplied historical metadata (35 TIER_5 / 17 TIER_4 / 13 TIER_3 / 0 TIER_2 / 0 TIER_1 = 65) without opening protected *_state.json or holdout_ledger.jsonl (§0.4).",
                 "v9_44_vs_49_tool_error_reconciliation": "Reconciled via 1:1 Event-ID tool_event_ledger in callbacks.py (44 unique failed tool events vs 49 multi-label root-cause bucket assignments; verified on synthetic fixture without reading protected *_trace.jsonl).",
             },
+            "8_construct_validity_and_f57839f_forensic_repairs": {
+                "construct_validity_canaries": construct_canaries,
+                "missing_prior_activity_nan_fix": "Replaced legacy 0.0 fill on missing delta_{wearable} with NaN across both build_fixed_horizon_prospective_episodes and build_longitudinal_transition_triplets; stable_habitual_activity_subgroup explicitly requires finite positive prior & current activity.",
+                "fold_isolated_orthogonalization_and_paired_mraw": "Refitted degree-2 volume orthogonalization strictly inside outer & inner participant-grouped training splits across both fixed-horizon tournaments and 36-row transition evaluations, comparing M0, M1, Mraw, and M2 on identical rows and splits.",
+            },
         }
 
         elapsed_total = round(time.perf_counter() - t_start, 2)
@@ -932,6 +1044,14 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
                 "six_regime_trajectory_and_rolling_alert_simulation": traj_6regime_sim,
                 "minute_pilot_sql_and_dry_run": bq_dry_run_report,
                 "minute_pilot_synthetic_discriminating_replay": minute_synthetic_replay,
+            },
+            apply_aou_mask=True,
+        )
+        _atomic_write_json(
+            out_dir / "v10_construct_validity_and_intraday_audit.json",
+            {
+                "construct_validity_canaries": construct_canaries,
+                "by_endpoint": construct_validity_by_endpoint,
             },
             apply_aou_mask=True,
         )

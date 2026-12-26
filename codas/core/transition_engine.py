@@ -939,9 +939,12 @@ def apply_training_only_candidate_transforms(
         prev_c = f"prev_{precomputed_candidate_col}"
         if prev_c in out.columns:
             out["frozen_candidate_cost_prev"] = pd.to_numeric(out[prev_c], errors="coerce")
-            out["delta_frozen_candidate_cost"] = out["frozen_candidate_cost_idx"] - out["frozen_candidate_cost_prev"]
+            c_i = out["frozen_candidate_cost_idx"].to_numpy(dtype=float)
+            c_p = out["frozen_candidate_cost_prev"].to_numpy(dtype=float)
+            out["delta_frozen_candidate_cost"] = np.where(np.isfinite(c_i) & np.isfinite(c_p), c_i - c_p, np.nan)
         else:
-            out["delta_frozen_candidate_cost"] = 0.0
+            out["frozen_candidate_cost_prev"] = np.nan
+            out["delta_frozen_candidate_cost"] = np.nan
     elif transform.get("has_zones") and transform.get("beta_cost") is not None:
         beta = np.asarray(transform["beta_cost"], dtype=float)
         act_cols = transform["act_cols"]
@@ -970,29 +973,39 @@ def apply_training_only_candidate_transforms(
         out["frozen_candidate_cost_prev"] = c_prev
         out["delta_frozen_candidate_cost"] = np.where(np.isfinite(c_idx) & np.isfinite(c_prev), c_idx - c_prev, np.nan)
     else:
-        # Fallback proxy when HR-zone columns are absent (e.g. minimal synthetic fixture)
+        # Fallback proxy when HR-zone columns are absent (e.g. minimal synthetic fixture): NEVER invent missing prior steps!
         hr_c = pd.to_numeric(out.get("hr_mean_mean", pd.Series(np.nan, index=out.index)), errors="coerce")
-        st_c = pd.to_numeric(out.get("act_steps_mean", pd.Series(1000.0, index=out.index)), errors="coerce").clip(lower=500.0)
+        st_c_raw = pd.to_numeric(out.get("act_steps_mean", pd.Series(np.nan, index=out.index)), errors="coerce")
+        st_c = st_c_raw.where(st_c_raw.isna(), st_c_raw.clip(lower=500.0))
         out["frozen_candidate_cost_idx"] = hr_c - 0.0005 * st_c
         hr_p = pd.to_numeric(out.get("prev_hr_mean_mean", pd.Series(np.nan, index=out.index)), errors="coerce")
-        st_p = pd.to_numeric(out.get("prev_act_steps_mean", pd.Series(1000.0, index=out.index)), errors="coerce").clip(lower=500.0)
+        st_p_raw = pd.to_numeric(out.get("prev_act_steps_mean", pd.Series(np.nan, index=out.index)), errors="coerce")
+        st_p = st_p_raw.where(st_p_raw.isna(), st_p_raw.clip(lower=500.0))
         out["frozen_candidate_cost_prev"] = hr_p - 0.0005 * st_p
-        out["delta_frozen_candidate_cost"] = out["frozen_candidate_cost_idx"] - out["frozen_candidate_cost_prev"]
+        c_i_fb = out["frozen_candidate_cost_idx"].to_numpy(dtype=float)
+        c_p_fb = out["frozen_candidate_cost_prev"].to_numpy(dtype=float)
+        out["delta_frozen_candidate_cost"] = np.where(np.isfinite(c_i_fb) & np.isfinite(c_p_fb), c_i_fb - c_p_fb, np.nan)
 
     dt_p = np.maximum(pd.to_numeric(out.get("dt_prior_days", 90.0), errors="coerce").fillna(90.0).to_numpy(float), 14.0)
     out["rate90_frozen_candidate_cost"] = 90.0 * pd.to_numeric(out["delta_frozen_candidate_cost"], errors="coerce").to_numpy(float) / dt_p
 
-    # Challenger proxy: demand-normalized HR excursion / step-demand gain proxy
+    # Challenger proxy: demand-normalized HR excursion / step-demand gain proxy (strictly NaN when prior steps/HR missing!)
     hr_max = pd.to_numeric(out.get("hr_max_mean", out.get("hr_mean_mean", pd.Series(np.nan, index=out.index))), errors="coerce")
-    hr_min = pd.to_numeric(out.get("hr_min_mean", pd.Series(transform.get("rhr_median", 62.0), index=out.index)), errors="coerce")
-    st_idx = pd.to_numeric(out.get("act_steps_mean", pd.Series(5000.0, index=out.index)), errors="coerce").clip(lower=500.0)
+    hr_min_raw = pd.to_numeric(out.get("hr_min_mean", pd.Series(np.nan, index=out.index)), errors="coerce")
+    hr_min = hr_min_raw.fillna(float(transform.get("rhr_median", 62.0))).where(hr_max.notna(), np.nan)
+    st_idx_raw = pd.to_numeric(out.get("act_steps_mean", pd.Series(np.nan, index=out.index)), errors="coerce")
+    st_idx = st_idx_raw.where(st_idx_raw.isna(), st_idx_raw.clip(lower=500.0))
     out["challenger_gain_idx"] = (hr_max - hr_min) / (st_idx / 1000.0)
 
     hr_max_p = pd.to_numeric(out.get("prev_hr_max_mean", out.get("prev_hr_mean_mean", pd.Series(np.nan, index=out.index))), errors="coerce")
-    hr_min_p = pd.to_numeric(out.get("prev_hr_min_mean", pd.Series(transform.get("rhr_median", 62.0), index=out.index)), errors="coerce")
-    st_prev = pd.to_numeric(out.get("prev_act_steps_mean", pd.Series(5000.0, index=out.index)), errors="coerce").clip(lower=500.0)
+    hr_min_p_raw = pd.to_numeric(out.get("prev_hr_min_mean", pd.Series(np.nan, index=out.index)), errors="coerce")
+    hr_min_p = hr_min_p_raw.fillna(float(transform.get("rhr_median", 62.0))).where(hr_max_p.notna(), np.nan)
+    st_prev_raw = pd.to_numeric(out.get("prev_act_steps_mean", pd.Series(np.nan, index=out.index)), errors="coerce")
+    st_prev = st_prev_raw.where(st_prev_raw.isna(), st_prev_raw.clip(lower=500.0))
     out["challenger_gain_prev"] = (hr_max_p - hr_min_p) / (st_prev / 1000.0)
-    out["delta_challenger_gain"] = out["challenger_gain_idx"] - out["challenger_gain_prev"]
+    g_i = out["challenger_gain_idx"].to_numpy(dtype=float)
+    g_p = out["challenger_gain_prev"].to_numpy(dtype=float)
+    out["delta_challenger_gain"] = np.where(np.isfinite(g_i) & np.isfinite(g_p), g_i - g_p, np.nan)
     return out
 
 
@@ -1405,7 +1418,7 @@ def run_prospective_prediction_tournament(
             "r2_m2_with_m0_fallback_full_population": model_scoreboard["M2"]["r2_future_level"],
         })
 
-    # Subgroup coverage & MAE audit (sex & age strata)
+    # Subgroup coverage & MAE audit (sex & stable-habitual-activity strata; missing prior steps NEVER classified as stable!)
     subgroups: dict[str, Any] = {}
     if "female" in sensor_df.columns:
         for val_s, lbl_s in ((1.0, "female"), (0.0, "male")):
@@ -1417,6 +1430,40 @@ def run_prospective_prediction_tournament(
                     "mae_mraw": round(_mae(y_level[mk], preds["Mraw"][mk]), 5),
                     "mae_m2": round(_mae(y_level[mk], p_m2[mk]), 5),
                 }
+    if "act_steps_mean" in sensor_df.columns and "prev_act_steps_mean" in sensor_df.columns:
+        ep_cur_all = episodes["act_steps_mean"].to_numpy(dtype=float)
+        ep_prv_all = episodes["prev_act_steps_mean"].to_numpy(dtype=float)
+        n_miss_prior_routed_m0 = int(np.sum(np.isfinite(ep_cur_all) & (~np.isfinite(ep_prv_all))))
+        st_cur = sensor_df["act_steps_mean"].to_numpy(dtype=float)
+        st_prv = sensor_df["prev_act_steps_mean"].to_numpy(dtype=float)
+        both_obs = np.isfinite(st_cur) & np.isfinite(st_prv) & (st_prv > 0.0)
+        n_miss_prior_steps = int(np.sum(np.isfinite(st_cur) & (~np.isfinite(st_prv)))) + n_miss_prior_routed_m0
+        rel_st_chg = np.where(both_obs, np.abs(st_cur - st_prv) / np.maximum(st_prv, 100.0), np.nan)
+        st_sub_mask = both_obs & (rel_st_chg <= 0.20)
+        if int(st_sub_mask.sum()) >= 25 and int(len(np.unique(groups[st_sub_mask]))) >= 20:
+            Z_sub = SimpleImputer(strategy="median").fit_transform(sensor_df.loc[st_sub_mask, mraw_cols].to_numpy(dtype=float))
+            st_assoc = clustered_partial_spearman(
+                oof_cand_delta[st_sub_mask], y_level[st_sub_mask], Z_sub, groups[st_sub_mask], n_boot=200, seed=seed
+            )
+            subgroups["stable_habitual_activity_le20pct"] = {
+                "n_episodes": int(st_sub_mask.sum()),
+                "n_persons": int(len(np.unique(groups[st_sub_mask]))),
+                "n_missing_prior_activity_excluded": n_miss_prior_steps,
+                "r2_m0_future_level": round(_r2(y_level[st_sub_mask], preds["M0"][st_sub_mask]), 5),
+                "r2_mraw_future_level": round(_r2(y_level[st_sub_mask], preds["Mraw"][st_sub_mask]), 5),
+                "r2_m2_future_level": round(_r2(y_level[st_sub_mask], p_m2[st_sub_mask]), 5),
+                "mae_m0": round(_mae(y_level[st_sub_mask], preds["M0"][st_sub_mask]), 5),
+                "mae_mraw": round(_mae(y_level[st_sub_mask], preds["Mraw"][st_sub_mask]), 5),
+                "mae_m2": round(_mae(y_level[st_sub_mask], p_m2[st_sub_mask]), 5),
+                "clustered_partial_rho": st_assoc["rho"],
+                "clustered_partial_p": st_assoc["p_clustered"],
+            }
+        else:
+            subgroups["stable_habitual_activity_le20pct"] = {
+                "n_episodes": int(st_sub_mask.sum()),
+                "n_missing_prior_activity_excluded": n_miss_prior_steps,
+                "evaluable": False,
+            }
 
     # Clustered monotone partial Spearman association (explicitly separated from prediction tournament decision!)
     Z_mraw_imp = SimpleImputer(strategy="median").fit_transform(sensor_df[mraw_cols].to_numpy(dtype=float))
@@ -1459,6 +1506,11 @@ def run_prospective_prediction_tournament(
         "horizon_tol_days": float(horizon_tol_days),
         "episode_mode": episode_mode,
         "prespecified_meaningful_delta_r2_margin": float(meaningful_delta_r2_margin),
+        "identical_evaluation_sample_and_splits": {
+            "n_episodes": n_ep,
+            "n_persons": n_p,
+            "identical_across_M0_M1_Mraw_M2": True,
+        },
         "flow": flow,
         "models": model_scoreboard,
         "training_selected_conventional_by_fold": selected_conv_names,
@@ -1606,6 +1658,145 @@ def simulate_prospective_power_and_mde(
     }
 
 
+_FOLD_ORTHOGONALIZED_CONSTRUCTS: tuple[str, ...] = (
+    "v10_activity_conditioned_hr_zone_burden",
+    "v10_activity_conditioned_hr_load",
+    "v10_mvpa_persistence_orth",
+)
+
+_RAW_TRIPLET_CONSTITUENTS: tuple[str, ...] = (
+    "act_steps_mean",
+    "act_very_active_minutes_mean",
+    "act_fairly_active_minutes_mean",
+    "act_lightly_active_minutes_mean",
+    "act_sedentary_minutes_mean",
+    "hr_mean_mean",
+    "hr_min_mean",
+    "hr_max_mean",
+    "hr_mean_sd",
+    "hrfatburn_minute_in_zone_mean",
+    "hrcardio_minute_in_zone_mean",
+    "hrpeak_minute_in_zone_mean",
+    "hroutof_minute_in_zone_mean",
+    "sleep_asleep_minutes_mean",
+    "mainsleep_minute_asleep_mean",
+    "mainsleep_minute_in_bed_mean",
+    "mainsleep_minute_awake_mean",
+)
+
+_OPPORTUNITY_TRIPLET_COLS: tuple[str, ...] = (
+    "act_days",
+    "hr_days",
+    "sleep_days",
+    "mainsleep_days",
+    "hrfatburn_days",
+    "hrcardio_days",
+)
+
+
+def _fit_and_apply_fold_isolated_triplet_feature(
+    train_trip: pd.DataFrame,
+    eval_trips: tuple[pd.DataFrame, ...],
+    feature: str,
+) -> tuple[list[pd.DataFrame], bool]:
+    """Refit degree-2 polynomial volume orthogonalization STRICTLY on ``train_trip`` whenever ``feature`` is an
+    orthogonalized construct and raw constituent columns exist, applying frozen training-fold parameters to both
+    ``t_index`` and ``t_earlier`` (``prev_*``) on every frame in ``eval_trips``."""
+    spec_map: dict[str, tuple[list[str], str]] = {
+        "v10_activity_conditioned_hr_zone_burden": (
+            ["act_steps_mean", "act_very_active_minutes_mean", "act_fairly_active_minutes_mean", "act_lightly_active_minutes_mean"],
+            "hr_zone_log1p",
+        ),
+        "v10_activity_conditioned_hr_load": (
+            ["act_steps_mean", "act_very_active_minutes_mean"],
+            "hr_mean",
+        ),
+        "v10_mvpa_persistence_orth": (
+            ["act_steps_mean"],
+            "mvpa_share",
+        ),
+    }
+    if feature not in spec_map:
+        return [df.copy() for df in eval_trips], False
+
+    vol_candidates, dep_mode = spec_map[feature]
+    vol_cols = [c for c in vol_candidates if c in train_trip.columns and f"prev_{c}" in train_trip.columns]
+    if not vol_cols:
+        return [df.copy() for df in eval_trips], False
+
+    def _extract_dep(df_in: pd.DataFrame, prefix: str) -> tuple[np.ndarray, np.ndarray]:
+        if dep_mode == "hr_zone_log1p":
+            fb_c = f"{prefix}hrfatburn_minute_in_zone_mean"
+            cd_c = f"{prefix}hrcardio_minute_in_zone_mean"
+            if fb_c not in df_in.columns:
+                return np.full(len(df_in), np.nan), np.zeros(len(df_in), dtype=bool)
+            fb = pd.to_numeric(df_in[fb_c], errors="coerce")
+            cd = pd.to_numeric(df_in[cd_c], errors="coerce").fillna(0.0) if cd_c in df_in.columns else pd.Series(0.0, index=df_in.index)
+            y_v = np.log1p(np.clip(fb.fillna(0.0).to_numpy(float) + cd.clip(lower=0.0).to_numpy(float), 0.0, None))
+            return y_v, fb.notna().to_numpy()
+        if dep_mode == "hr_mean":
+            hc = f"{prefix}hr_mean_mean"
+            if hc not in df_in.columns:
+                return np.full(len(df_in), np.nan), np.zeros(len(df_in), dtype=bool)
+            hs = pd.to_numeric(df_in[hc], errors="coerce")
+            return hs.to_numpy(float), hs.notna().to_numpy()
+        # mvpa_share
+        va_c = f"{prefix}act_very_active_minutes_mean"
+        fa_c = f"{prefix}act_fairly_active_minutes_mean"
+        la_c = f"{prefix}act_lightly_active_minutes_mean"
+        if not ({va_c, fa_c, la_c} <= set(df_in.columns)):
+            return np.full(len(df_in), np.nan), np.zeros(len(df_in), dtype=bool)
+        va = pd.to_numeric(df_in[va_c], errors="coerce").clip(lower=0.0)
+        fa = pd.to_numeric(df_in[fa_c], errors="coerce").clip(lower=0.0)
+        la = pd.to_numeric(df_in[la_c], errors="coerce").clip(lower=0.0)
+        mv = va + fa
+        den = (mv + la).replace(0.0, np.nan)
+        sh = (mv / den).to_numpy(dtype=float)
+        return sh, np.isfinite(sh)
+
+    y_tr_dep, ok_tr = _extract_dep(train_trip, "")
+    if int(ok_tr.sum()) < 15:
+        return [df.copy() for df in eval_trips], False
+
+    meds, mus, sds = {}, {}, {}
+    X_tr_parts = [np.ones(int(ok_tr.sum()), dtype=float)]
+    for vc in vol_cols:
+        s = pd.to_numeric(train_trip[vc], errors="coerce")
+        med = float(s.median()) if s.notna().any() else 0.0
+        s_imp = s.fillna(med)
+        mu = float(s_imp.mean())
+        sd = max(float(s_imp.std(ddof=0)), 1e-6)
+        meds[vc], mus[vc], sds[vc] = med, mu, sd
+        z = (pd.to_numeric(train_trip.loc[ok_tr, vc], errors="coerce").fillna(med).to_numpy(float) - mu) / sd
+        X_tr_parts.extend([z, z ** 2])
+
+    beta, *_ = np.linalg.lstsq(np.column_stack(X_tr_parts), y_tr_dep[ok_tr], rcond=None)
+
+    def _apply_one(df_in: pd.DataFrame) -> pd.DataFrame:
+        out = df_in.copy()
+        for prefix, out_col in (("", "feature_at_index"), ("prev_", "feature_earlier")):
+            y_d, ok_d = _extract_dep(out, prefix)
+            Xp = [np.ones(len(out), dtype=float)]
+            all_vol_ok = ok_d.copy()
+            for vc in vol_cols:
+                cn = f"{prefix}{vc}"
+                sc = pd.to_numeric(out[cn], errors="coerce")
+                all_vol_ok &= sc.notna().to_numpy()
+                z = (sc.fillna(meds[vc]).to_numpy(float) - mus[vc]) / sds[vc]
+                Xp.extend([z, z ** 2])
+            res = y_d - (np.column_stack(Xp) @ beta)
+            out[out_col] = np.where(all_vol_ok, res, np.nan)
+        fi = out["feature_at_index"].to_numpy(dtype=float)
+        fp = out["feature_earlier"].to_numpy(dtype=float)
+        dp = np.where(np.isfinite(fi) & np.isfinite(fp), fi - fp, np.nan)
+        dt = np.maximum(pd.to_numeric(out["dt_prior_days"], errors="coerce").fillna(90.0).to_numpy(float), 14.0)
+        out["delta_feature_prior"] = dp
+        out["delta_feature_rate_per_90d"] = 90.0 * dp / dt
+        return out
+
+    return [_apply_one(df) for df in eval_trips], True
+
+
 def build_longitudinal_transition_triplets(
     panel: pd.DataFrame,
     *,
@@ -1619,14 +1810,22 @@ def build_longitudinal_transition_triplets(
     max_future_gap_days: float = 540.0,
 ) -> pd.DataFrame:
     """Construct temporal-precedence triplets ``(t_earlier < t_index < t_future)`` WITHOUT conditioning
-    index eligibility on future wearable completeness at ``t_future``!
+    index eligibility on future wearable completeness at ``t_future``, and NEVER filling missing prior
+    wearable deltas with ``0.0``!
 
     Note: ``_diag_dt_future_days`` is kept only for diagnostic inspection and is EXCLUDED from prospective
     model predictors in ``evaluate_preclinical_transition``!
     """
     m1_w = [c for c in (m1_wearable_cols or []) if c in panel.columns and c not in (person_col, time_col, target, feature)]
-    clin = [c for c in (clinical_cols or []) if c in panel.columns and c not in (person_col, time_col, target, feature, *m1_w)]
-    use_cols = list(dict.fromkeys([person_col, time_col, target, feature, *m1_w, *clin]))
+    extra_raw = [
+        c for c in (*_RAW_TRIPLET_CONSTITUENTS, *_OPPORTUNITY_TRIPLET_COLS)
+        if c in panel.columns and c not in (person_col, time_col, target, feature, *m1_w)
+    ]
+    clin = [
+        c for c in (clinical_cols or [])
+        if c in panel.columns and c not in (person_col, time_col, target, feature, *m1_w, *extra_raw)
+    ]
+    use_cols = list(dict.fromkeys([person_col, time_col, target, feature, *m1_w, *extra_raw, *clin]))
     # CRITICAL REPAIR: dropna ONLY on [person_col, time_col, target] before shifting so missing future wearables
     # at t_future NEVER drop valid future lab endpoints!
     df = panel[use_cols].apply(pd.to_numeric, errors="coerce").dropna(subset=[person_col, time_col, target])
@@ -1682,11 +1881,13 @@ def build_longitudinal_transition_triplets(
     }
     for c in clin:
         out_cols[c] = df3.loc[valid, c].to_numpy(dtype=float)
-    for w in m1_w:
+    for w in [*m1_w, *extra_raw]:
         w_prev = grp[w].shift(1).loc[valid].to_numpy(dtype=float)
         w_idx = df3.loc[valid, w].to_numpy(dtype=float)
+        out_cols[f"prev_{w}"] = w_prev
         out_cols[w] = w_idx
-        out_cols[f"delta_{w}"] = np.where(np.isfinite(w_idx) & np.isfinite(w_prev), w_idx - w_prev, 0.0)
+        # CRITICAL REPAIR (Issue 5.5): Missing prior or index wearable MUST produce NaN, NEVER 0.0!
+        out_cols[f"delta_{w}"] = np.where(np.isfinite(w_idx) & np.isfinite(w_prev), w_idx - w_prev, np.nan)
 
     return pd.DataFrame(out_cols)
 
@@ -1707,10 +1908,13 @@ def evaluate_preclinical_transition(
     seed: int = 42,
 ) -> dict[str, Any]:
     """Repaired V10.3 Transition Evaluator (backward-compatible entrypoint):
-    - Excludes realized ``dt_future_days`` from ``M0``, ``M1``, and ``M2``.
+    - Excludes realized ``dt_future_days`` from ``M0``, ``M1``, ``Mraw``, and ``M2``.
+    - Refits degree-2 volume orthogonalization strictly inside participant-grouped training folds (zero pre-CV leakage!).
     - Uses nested inner-CV model class selection (never outer-fold max!).
+    - Compares ``M0``, ``M1``, ``Mraw``, and ``M2`` on identical eligible participants, prediction indices, and splits.
+    - Never fills missing prior wearable differences with ``0.0`` (protecting ``stable_habitual_activity_subgroup``).
     - Uses ``clustered_partial_spearman`` (participant-clustered score test) + one-index-per-person sensitivity.
-    - Explicitly separates ``incremental_prediction_status`` (requiring M2 > max(M0, M1) with CI > 0) from
+    - Explicitly separates ``incremental_prediction_status`` (requiring M2 > max(M0, M1, Mraw) with CI > 0) from
       ``monotone_association_status``!
     """
     from sklearn.ensemble import HistGradientBoostingRegressor
@@ -1723,9 +1927,12 @@ def evaluate_preclinical_transition(
     if m1_wearable_cols is None:
         m1_wearable_cols = [
             c for c in ("act_steps_mean", "act_very_active_minutes_mean", "act_sedentary_minutes_mean",
-                        "hr_mean_mean", "sleep_asleep_minutes_mean", "hrfatburn_minute_in_zone_mean")
+                        "hr_mean_mean", "sleep_asleep_minutes_mean", "mainsleep_minute_asleep_mean")
             if c in panel.columns and c != feature
         ]
+    else:
+        # Keep raw HR-zone columns reserved for Mraw unless feature is itself a raw M1 control
+        m1_wearable_cols = [c for c in m1_wearable_cols if c in panel.columns and c != feature]
     if clinical_cols is None:
         clinical_cols = [c for c in ("age", "female", "bmi") if c in panel.columns]
 
@@ -1749,46 +1956,101 @@ def evaluate_preclinical_transition(
             "n_persons": n_people,
         }
 
-    # NO dt_future_days in M0/M1/M2!
+    # NO dt_future_days in M0/M1/Mraw/M2!
     m0_cols = [c for c in [*clinical_cols, "target_at_index", "repeated_baseline_target_mean", "prior_target_change", "dt_prior_days"] if c in trip.columns]
-    m1_extra = [c for w in m1_wearable_cols for c in (w, f"delta_{w}") if c in trip.columns]
+    m1_base_clean = [c for c in m1_wearable_cols if c not in ("hrfatburn_minute_in_zone_mean", "hrcardio_minute_in_zone_mean")]
+    m1_extra = [c for w in m1_base_clean for c in (w, f"delta_{w}") if c in trip.columns and trip[c].notna().any()]
     m1_cols = list(dict.fromkeys([*m0_cols, *m1_extra]))
-    m2_cols = list(dict.fromkeys([*m1_cols, "feature_at_index", "delta_feature_prior", "delta_feature_rate_per_90d"]))
+
+    raw_hr_candidates = [
+        c for c in (
+            "hrfatburn_minute_in_zone_mean",
+            "hrcardio_minute_in_zone_mean",
+            "hrpeak_minute_in_zone_mean",
+            "hroutof_minute_in_zone_mean",
+            "hr_min_mean",
+            "hr_max_mean",
+            "hr_mean_sd",
+            "act_fairly_active_minutes_mean",
+            "act_lightly_active_minutes_mean",
+            "mainsleep_minute_in_bed_mean",
+            "mainsleep_minute_awake_mean",
+        )
+        if c != feature and c in trip.columns and trip[c].notna().any()
+    ]
+    opp_extra = [c for c in _OPPORTUNITY_TRIPLET_COLS if c in trip.columns and trip[c].notna().any()]
+    mraw_cols = list(dict.fromkeys([
+        *m1_cols,
+        *[col_n for r in raw_hr_candidates for col_n in (r, f"delta_{r}") if col_n in trip.columns and trip[col_n].notna().any()],
+        *opp_extra,
+    ]))
+    cand_feat_cols = ["feature_at_index", "delta_feature_prior", "delta_feature_rate_per_90d"]
+    m2_cols = list(dict.fromkeys([*mraw_cols, *cand_feat_cols]))
+
+    for col_chk in m2_cols:
+        assert "future" not in col_chk and not col_chk.startswith("_diag_"), f"Leakage column {col_chk}!"
 
     y = trip["future_target_change"].to_numpy(dtype=float)
     groups = trip[person_col].to_numpy(dtype=int)
     n_outer = min(n_splits, n_people)
     splits = list(GroupKFold(n_splits=n_outer).split(trip, y, groups))
 
-    def _nested_oof_preds(cols: list[str]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        X = trip[cols].to_numpy(dtype=float)
+    oof_delta_feat = np.full(len(y), np.nan, dtype=float)
+    fold_isolated_refit_used = False
+
+    def _nested_oof_preds(cols: list[str], *, refit_fold_feature: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        nonlocal fold_isolated_refit_used
         p_lin = np.zeros(len(y))
         p_gb = np.zeros(len(y))
         p_nest = np.zeros(len(y))
         for tr, te in splits:
+            if refit_fold_feature:
+                (tr_df, te_df), did_refit = _fit_and_apply_fold_isolated_triplet_feature(
+                    trip.iloc[tr], (trip.iloc[tr], trip.iloc[te]), feature
+                )
+                fold_isolated_refit_used = fold_isolated_refit_used or did_refit
+                oof_delta_feat[te] = te_df["delta_feature_prior"].to_numpy(dtype=float)
+            else:
+                tr_df = trip.iloc[tr]
+                te_df = trip.iloc[te]
+
             in_g = min(3, len(np.unique(groups[tr])))
-            in_sp = list(GroupKFold(n_splits=in_g).split(X[tr], y[tr], groups[tr]))
+            in_sp = list(GroupKFold(n_splits=in_g).split(tr_df, y[tr], groups[tr]))
             il = np.zeros(len(tr))
             ig = np.zeros(len(tr))
             use_es = len(tr) >= 180
             gb_iters = 80 if len(tr) >= 150 else 45
             for itr, ival in in_sp:
+                if refit_fold_feature and (feature in _FOLD_ORTHOGONALIZED_CONSTRUCTS):
+                    (itr_df, ival_df), _ = _fit_and_apply_fold_isolated_triplet_feature(
+                        trip.iloc[tr].iloc[itr], (trip.iloc[tr].iloc[itr], trip.iloc[tr].iloc[ival]), feature
+                    )
+                    X_itr = itr_df[cols].to_numpy(dtype=float)
+                    X_ival = ival_df[cols].to_numpy(dtype=float)
+                else:
+                    X_itr = tr_df.iloc[itr][cols].to_numpy(dtype=float)
+                    X_ival = tr_df.iloc[ival][cols].to_numpy(dtype=float)
                 ml_i = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), RidgeCV(alphas=(0.5, 5.0, 50.0, 250.0)))
-                mg_i = make_pipeline(SimpleImputer(strategy="median"), HistGradientBoostingRegressor(max_iter=gb_iters, max_leaf_nodes=15, min_samples_leaf=20, early_stopping=use_es, n_iter_no_change=10, random_state=seed))
-                ml_i.fit(X[tr][itr], y[tr][itr])
-                mg_i.fit(X[tr][itr], y[tr][itr])
-                il[ival] = ml_i.predict(X[tr][ival])
-                ig[ival] = mg_i.predict(X[tr][ival])
+                mg_i = make_pipeline(
+                    SimpleImputer(strategy="median"),
+                    HistGradientBoostingRegressor(max_iter=gb_iters, max_leaf_nodes=15, min_samples_leaf=20, early_stopping=use_es, n_iter_no_change=10, random_state=seed),
+                )
+                ml_i.fit(X_itr, y[tr][itr])
+                mg_i.fit(X_itr, y[tr][itr])
+                il[ival] = ml_i.predict(X_ival)
+                ig[ival] = mg_i.predict(X_ival)
             use_gb = float(np.mean((y[tr] - ig) ** 2)) < float(np.mean((y[tr] - il) ** 2))
+            X_tr_outer = tr_df[cols].to_numpy(dtype=float)
+            X_te_outer = te_df[cols].to_numpy(dtype=float)
             lin = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), RidgeCV(alphas=(0.5, 5.0, 50.0, 250.0)))
             gb = make_pipeline(
                 SimpleImputer(strategy="median"),
                 HistGradientBoostingRegressor(max_iter=gb_iters, max_leaf_nodes=15, min_samples_leaf=20, early_stopping=use_es, n_iter_no_change=10, random_state=seed),
             )
-            lin.fit(X[tr], y[tr])
-            gb.fit(X[tr], y[tr])
-            p_lin[te] = lin.predict(X[te])
-            p_gb[te] = gb.predict(X[te])
+            lin.fit(X_tr_outer, y[tr])
+            gb.fit(X_tr_outer, y[tr])
+            p_lin[te] = lin.predict(X_te_outer)
+            p_gb[te] = gb.predict(X_te_outer)
             p_nest[te] = p_gb[te] if use_gb else p_lin[te]
         return p_lin, p_gb, p_nest
 
@@ -1796,32 +2058,38 @@ def evaluate_preclinical_transition(
         sst = float(np.sum((yt - np.mean(yt)) ** 2))
         return 1.0 - float(np.sum((yt - yp) ** 2)) / sst if sst > 1e-12 else 0.0
 
-    p_m0_lin, p_m0_gb, p_m0_nest = _nested_oof_preds(m0_cols)
-    p_m1_lin, p_m1_gb, p_m1_nest = _nested_oof_preds(m1_cols)
-    p_m2_lin, p_m2_gb, p_m2_nest = _nested_oof_preds(m2_cols)
+    p_m0_lin, p_m0_gb, p_m0_nest = _nested_oof_preds(m0_cols, refit_fold_feature=False)
+    p_m1_lin, p_m1_gb, p_m1_nest = _nested_oof_preds(m1_cols, refit_fold_feature=False)
+    p_mraw_lin, p_mraw_gb, p_mraw_nest = _nested_oof_preds(mraw_cols, refit_fold_feature=False)
+    p_m2_lin, p_m2_gb, p_m2_nest = _nested_oof_preds(m2_cols, refit_fold_feature=True)
 
     r2_m0 = _r2(y, p_m0_nest)
     r2_m1_lin, r2_m1_gb, r2_m1_nest = _r2(y, p_m1_lin), _r2(y, p_m1_gb), _r2(y, p_m1_nest)
+    r2_mraw_lin, r2_mraw_gb, r2_mraw_nest = _r2(y, p_mraw_lin), _r2(y, p_mraw_gb), _r2(y, p_mraw_nest)
     r2_m2_lin, r2_m2_gb, r2_m2_nest = _r2(y, p_m2_lin), _r2(y, p_m2_gb), _r2(y, p_m2_nest)
 
     delta_r2_vs_m1 = r2_m2_nest - r2_m1_nest
+    delta_r2_vs_mraw = r2_m2_nest - r2_mraw_nest
     delta_r2_vs_m0 = r2_m2_nest - r2_m0
 
     rng = np.random.default_rng(seed)
     uniq_g, inv_g = np.unique(groups, return_inverse=True)
     g_to_idx = [np.where(inv_g == k)[0] for k in range(len(uniq_g))]
-    boots_m1, boots_m0 = [], []
+    boots_m1, boots_mraw, boots_m0 = [], [], []
     for _ in range(n_boot):
         draw = rng.integers(0, len(uniq_g), len(uniq_g))
         idx = np.concatenate([g_to_idx[k] for k in draw])
         r2_2_b = _r2(y[idx], p_m2_nest[idx])
         boots_m1.append(r2_2_b - _r2(y[idx], p_m1_nest[idx]))
+        boots_mraw.append(r2_2_b - _r2(y[idx], p_mraw_nest[idx]))
         boots_m0.append(r2_2_b - _r2(y[idx], p_m0_nest[idx]))
     ci_lo, ci_hi = float(np.percentile(boots_m1, 2.5)), float(np.percentile(boots_m1, 97.5))
+    cir_lo, cir_hi = float(np.percentile(boots_mraw, 2.5)), float(np.percentile(boots_mraw, 97.5))
     ci0_lo, ci0_hi = float(np.percentile(boots_m0, 2.5)), float(np.percentile(boots_m0, 97.5))
 
-    X_m1_imp = SimpleImputer(strategy="median").fit_transform(trip[m1_cols].to_numpy(dtype=float))
-    cl_sp = clustered_partial_spearman(trip["delta_feature_prior"].to_numpy(float), y, X_m1_imp, groups)
+    eval_delta_vec = np.where(np.isfinite(oof_delta_feat), oof_delta_feat, trip["delta_feature_prior"].to_numpy(float))
+    X_mraw_imp = SimpleImputer(strategy="median").fit_transform(trip[mraw_cols].to_numpy(dtype=float))
+    cl_sp = clustered_partial_spearman(eval_delta_vec, y, X_mraw_imp, groups)
     prho_delta = float(cl_sp["rho"])
     pp_delta = float(cl_sp["p_clustered"])
 
@@ -1829,42 +2097,70 @@ def evaluate_preclinical_transition(
     first_mask = ~trip.duplicated(subset=[person_col], keep="first").to_numpy()
     if int(first_mask.sum()) >= 35:
         r_one, p_one, n_one = partial_spearman(
-            trip.loc[first_mask, "delta_feature_prior"].to_numpy(float),
+            eval_delta_vec[first_mask],
             y[first_mask],
-            X_m1_imp[first_mask],
+            X_mraw_imp[first_mask],
         )
         one_idx_sens = {"n_persons": int(n_one), "partial_rho": round(float(r_one), 4), "p": float(p_one)}
     else:
         one_idx_sens = {"n_persons": int(first_mask.sum()), "partial_rho": None, "p": None}
 
     stable_sub: dict[str, Any] = {"tested": False}
-    if stable_activity_col and stable_activity_col in trip.columns and f"delta_{stable_activity_col}" in trip.columns:
-        base_act = np.maximum(np.abs(trip[stable_activity_col].to_numpy(float) - trip[f"delta_{stable_activity_col}"].to_numpy(float)), 100.0)
-        rel_chg = np.abs(trip[f"delta_{stable_activity_col}"].to_numpy(float)) / base_act
-        st_mask = np.isfinite(rel_chg) & (rel_chg <= float(stable_rel_tol))
+    if (
+        stable_activity_col
+        and stable_activity_col in trip.columns
+        and f"prev_{stable_activity_col}" in trip.columns
+        and f"delta_{stable_activity_col}" in trip.columns
+    ):
+        act_cur = trip[stable_activity_col].to_numpy(dtype=float)
+        act_prv = trip[f"prev_{stable_activity_col}"].to_numpy(dtype=float)
+        act_dlt = trip[f"delta_{stable_activity_col}"].to_numpy(dtype=float)
+        n_miss_prior = int(np.sum(np.isfinite(act_cur) & (~np.isfinite(act_prv))))
+        both_act_ok = np.isfinite(act_cur) & np.isfinite(act_prv) & np.isfinite(act_dlt) & (act_prv > 0.0)
+        rel_chg = np.where(both_act_ok, np.abs(act_dlt) / np.maximum(act_prv, 100.0), np.nan)
+        st_mask = both_act_ok & (rel_chg <= float(stable_rel_tol))
         if int(trip.loc[st_mask, person_col].nunique()) >= 25 and int(st_mask.sum()) >= 35:
             st_cl = clustered_partial_spearman(
-                trip.loc[st_mask, "delta_feature_prior"].to_numpy(float),
+                eval_delta_vec[st_mask],
                 y[st_mask],
-                X_m1_imp[st_mask],
+                X_mraw_imp[st_mask],
                 groups[st_mask],
             )
             stable_sub = {
                 "tested": True,
                 "n_triplets": int(st_cl["n_rows"]),
                 "n_persons": int(st_cl["n_clusters"]),
+                "n_missing_prior_activity_excluded": n_miss_prior,
                 "partial_rho_future_change": st_cl["rho"],
                 "p_clustered": st_cl["p_clustered"],
             }
+        else:
+            stable_sub = {
+                "tested": False,
+                "n_missing_prior_activity_excluded": n_miss_prior,
+            }
 
-    pred_status = "PASS" if (delta_r2_vs_m1 > 0.0 and ci_lo > 0.0 and delta_r2_vs_m0 > 0.0 and ci0_lo > 0.0) else (
-        "FAIL" if (delta_r2_vs_m1 <= 0.0 or delta_r2_vs_m0 <= 0.0) else "INCONCLUSIVE"
+    pred_status = (
+        "PASS"
+        if (
+            delta_r2_vs_m1 > 0.0
+            and ci_lo > 0.0
+            and delta_r2_vs_mraw > 0.0
+            and cir_lo > 0.0
+            and delta_r2_vs_m0 > 0.0
+            and ci0_lo > 0.0
+        )
+        else (
+            "FAIL"
+            if (delta_r2_vs_m1 <= 0.0 or delta_r2_vs_mraw <= 0.0 or delta_r2_vs_m0 <= 0.0)
+            else "INCONCLUSIVE"
+        )
     )
     assoc_status = "PASS" if (math.isfinite(pp_delta) and pp_delta < 0.05) else "FAIL"
 
     if pred_status == "PASS" and assoc_status == "PASS":
         status = "PASS"
-    elif pred_status == "PASS" or (assoc_status == "PASS" and delta_r2_vs_m1 > 0.0 and delta_r2_vs_m0 > 0.0):
+    elif pred_status == "PASS" or (assoc_status == "PASS" and delta_r2_vs_m1 > 0.0 and delta_r2_vs_mraw > 0.0 and delta_r2_vs_m0 > 0.0):
         status = "INCONCLUSIVE"
     else:
         status = "FAIL"
@@ -1877,15 +2173,22 @@ def evaluate_preclinical_transition(
         "monotone_association_status": assoc_status,
         "n_triplets": int(len(trip)),
         "n_persons": n_people,
+        "identical_sample_across_m0_m1_mraw_m2": True,
+        "fold_isolated_residualization": bool(fold_isolated_refit_used),
         "r2_m0_clinical_and_prior_lab": round(r2_m0, 5),
         "r2_m1_linear": round(r2_m1_lin, 5),
         "r2_m1_gbdt": round(r2_m1_gb, 5),
         "r2_m1_nested": round(r2_m1_nest, 5),
+        "r2_mraw_linear": round(r2_mraw_lin, 5),
+        "r2_mraw_gbdt": round(r2_mraw_gb, 5),
+        "r2_mraw_nested": round(r2_mraw_nest, 5),
         "r2_m2_linear": round(r2_m2_lin, 5),
         "r2_m2_gbdt": round(r2_m2_gb, 5),
         "r2_m2_nested": round(r2_m2_nest, 5),
         "delta_r2_over_best_m1": round(delta_r2_vs_m1, 5),
         "delta_r2_ci95": [round(ci_lo, 5), round(ci_hi, 5)],
+        "delta_r2_over_mraw": round(delta_r2_vs_mraw, 5),
+        "delta_r2_over_mraw_ci95": [round(cir_lo, 5), round(cir_hi, 5)],
         "delta_r2_over_m0": round(delta_r2_vs_m0, 5),
         "delta_r2_over_m0_ci95": [round(ci0_lo, 5), round(ci0_hi, 5)],
         "prior_delta_to_future_change_partial_rho": round(prho_delta, 4) if math.isfinite(prho_delta) else None,

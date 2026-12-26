@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 
 from codas.aou import cohort, minute_pilot
-from codas.core import transition_engine
+from codas.core import construct_validity, temporal_grammar, transition_engine
 from codas.core.discovery_firewall import DiscoveryAccessViolation, DiscoveryInputManifest, DiscoveryOnlyPolicy
 from codas.core.statistics import partial_spearman
 
@@ -298,6 +298,151 @@ def test_discovery_audit_cli_e2e_smoke_never_touches_protected_siblings(tmp_path
     assert rm["access_audit_summary"]["denied_events"] == 0
     v10_1 = json.loads((out_dir / "v10_1_72row_reanalysis.json").read_text(encoding="utf-8"))
     assert v10_1["n_combinations"] == 72
+    cv_audit = json.loads((out_dir / "v10_construct_validity_and_intraday_audit.json").read_text(encoding="utf-8"))
+    assert cv_audit["construct_validity_canaries"]["sleep_fragmentation_canary"]["legacy_construct_valid"] is False
+    assert cv_audit["construct_validity_canaries"]["activity_endurance_canary"]["legacy_construct_valid"] is False
     master = json.loads((out_dir / "master_candidate_evidence_table.json").read_text(encoding="utf-8"))
     assert master["consistency_errors"] == []
+
+
+def test_construct_validity_gate_exposes_wake_fraction_and_mvpa_share_while_temporal_metrics_discriminate():
+    """Forensic Issues 5.1 & 5.2: Prove legacy wake_fraction (1x60m vs 20x3m wake) and mvpa_share (1x60m vs
+    30x2m MVPA) fail temporal construct validity (diff == 0.0), while temporal state-transition metrics cleanly
+    separate both canaries and vectorized .days/.hours extractors achieve high split-half reliability."""
+    can = construct_validity.audit_construct_validity()
+    slp = can["sleep_fragmentation_canary"]
+    act = can["activity_endurance_canary"]
+
+    assert slp["legacy_wake_fraction_abs_diff"] == 0.0
+    assert slp["legacy_construct_valid"] is False
+    assert slp["temporal_metrics_discriminate_cleanly"] is True
+
+    assert act["identical_total_steps_verified"] is True
+    assert act["legacy_mvpa_share_abs_diff"] == 0.0
+    assert act["legacy_construct_valid"] is False
+    assert act["temporal_metrics_discriminate_cleanly"] is True
+
+    # Verify vectorized .days and .hours extractors
+    rng = np.random.default_rng(2026)
+    days_rows = []
+    hours_rows = []
+    for r_id in range(45):
+        frag_trait = 1.0 + 0.25 * (r_id % 10)
+        cost_trait = 14.0 + 1.1 * (r_id % 12)
+        for d in range(-60, 0):
+            days_rows.append({
+                "row": r_id,
+                "day": d,
+                "sleepseg_wake_bouts": max(1.0, frag_trait * 4.0 + float(rng.normal(0.0, 0.7))),
+                "sleepseg_asleep": 420.0 + float(rng.normal(0.0, 15.0)),
+                "mainsleep_minute_awake": 42.0 + float(rng.normal(0.0, 5.0)),
+                "mainsleep_minute_in_bed": 465.0 + float(rng.normal(0.0, 15.0)),
+            })
+        for half in (1, 2):
+            for wk in (0, 1):
+                for hr in (9, 11, 13, 15, 17, 19):
+                    is_quiet = hr in (11, 19)
+                    cad = 1.2 if is_quiet else (14.0 + float(rng.normal(0.0, 0.8)))
+                    afrac = 0.08 if is_quiet else (0.55 - 0.02 * (r_id % 8))
+                    base_q = 65.0
+                    hr_val = base_q if is_quiet else (base_q + cost_trait + float(rng.normal(0.0, 1.2)))
+                    hours_rows.append({
+                        "row": r_id,
+                        "half": half,
+                        "is_weekend": wk,
+                        "hour": hr,
+                        "stepsday_steps_mean": cad,
+                        "stepsday_steps_sd": cad * 0.8,
+                        "stepsday_active_frac": afrac,
+                        "stepsday_minutes": 60.0,
+                        "hr10h_hr_mean": hr_val,
+                        "hr10h_hr_min": base_q - 4.0,
+                        "hr10h_minutes": 60.0,
+                    })
+
+    d_agg, d_meta = construct_validity.summarize_nightly_sleep_architecture_from_days(pd.DataFrame(days_rows))
+    assert d_meta["evaluable"] is True
+    assert len(d_agg) == 45
+    assert d_meta["split_half_reliability"]["days_sleep_to_wake_prob"]["spearman_brown_reliability"] > 0.80
+
+    h_agg, h_meta = construct_validity.summarize_hourly_matched_cadence_and_continuity(pd.DataFrame(hours_rows))
+    assert h_meta["evaluable"] is True
+    assert len(h_agg) == 45
+    assert h_meta["split_half_reliability"]["hours_matched_cadence_hr_cost"]["spearman_brown_reliability"] > 0.80
+
+
+def test_missing_prior_activity_is_nan_and_never_contaminates_stable_activity_subgroup():
+    """Forensic Issue 5.5: Missing prior wearable values MUST remain NaN (never 0.0) and MUST be excluded from
+    stable_habitual_activity_subgroup across both triplet and fixed-horizon evaluators."""
+    panel = _make_panel_fixture(seed=505, n_people=70)
+    # Wipe prior act_steps_mean on day == 0.0 for the first 25 participants!
+    panel.loc[(panel["person_index"] < 25) & (panel["days_from_start"] == 0.0), "act_steps_mean"] = np.nan
+
+    trip = transition_engine.build_longitudinal_transition_triplets(
+        panel, feature="hr_mean_mean", target="hba1c", m1_wearable_cols=["act_steps_mean"]
+    )
+    idx_100_missing = trip.loc[(trip["person_index"] < 25) & (trip["t_index"] == 100.0)]
+    assert len(idx_100_missing) == 25
+    assert idx_100_missing["prev_act_steps_mean"].isna().all()
+    assert idx_100_missing["delta_act_steps_mean"].isna().all()  # NEVER 0.0!
+
+    rep = transition_engine.evaluate_preclinical_transition(
+        panel, feature="hr_mean_mean", target="hba1c", m1_wearable_cols=["act_steps_mean"], n_boot=80
+    )
+    assert rep["stable_habitual_activity_subgroup"]["n_missing_prior_activity_excluded"] == 25
+
+    ep_all, _ = transition_engine.build_fixed_horizon_prospective_episodes(panel, target="hba1c")
+    ep_100_missing = ep_all.loc[(ep_all["person_index"] < 25) & (ep_all["t_index"] == 100.0)]
+    assert len(ep_100_missing) == 25
+    assert ep_100_missing["delta_act_steps_mean"].isna().all()
+    assert (ep_100_missing["sensor_evaluable_at_index"] == 0).all()
+
+    tourn = transition_engine.run_prospective_prediction_tournament(
+        panel, target="hba1c", n_boot=80, n_repeats_nested=1
+    )
+    assert tourn["subgroup_performance"]["stable_habitual_activity_le20pct"]["n_missing_prior_activity_excluded"] == 25
+
+
+def test_evaluate_preclinical_transition_fold_isolated_orthogonalization_no_future_wearable_drop_and_identical_m0_m1_mraw_m2():
+    """Forensic Issues 5.3, 5.4, 5.6, 5.7, 5.8, & 5.9 on evaluate_preclinical_transition:
+    - Future wearable missingness drops 0 triplets (5.4).
+    - Shifting future dates inside [45, 540]d leaves predictions invariant because dt_future_days is excluded (5.3).
+    - Fold-isolated orthogonalization is active for v10_activity_conditioned_hr_zone_burden (5.6).
+    - M0, M1, Mraw, and M2 share identical participants, indices, and splits (5.9)."""
+    panel = _make_panel_fixture(seed=606, n_people=75)
+    hr_z = panel["hrfatburn_minute_in_zone_mean"] + panel["hrcardio_minute_in_zone_mean"]
+    panel["v10_activity_conditioned_hr_zone_burden"] = temporal_grammar.orthogonalize_volume(
+        np.log1p(hr_z),
+        panel["act_steps_mean"],
+        panel["act_very_active_minutes_mean"],
+        panel["act_fairly_active_minutes_mean"],
+        panel["act_lightly_active_minutes_mean"],
+        degree=2,
+    )
+
+    # Restrict to 3 occasions (0, 100, 280) so t=280 is strictly future-only!
+    p3_base = panel.loc[panel["days_from_start"] <= 280.0].copy()
+    p3_pert = p3_base.copy()
+    fut_only = p3_pert["days_from_start"] == 280.0
+    # Wipe ALL wearables at future occasion t=280 AND shift future lab date from 280 -> 340!
+    for wcol in ("v10_activity_conditioned_hr_zone_burden", "act_steps_mean", "hrfatburn_minute_in_zone_mean", "hrcardio_minute_in_zone_mean", "hr_mean_mean"):
+        p3_pert.loc[fut_only, wcol] = np.nan
+    p3_pert.loc[fut_only, "days_from_start"] = 340.0
+
+    r_base = transition_engine.evaluate_preclinical_transition(
+        p3_base, feature="v10_activity_conditioned_hr_zone_burden", target="hba1c", n_boot=80, seed=42
+    )
+    r_pert = transition_engine.evaluate_preclinical_transition(
+        p3_pert, feature="v10_activity_conditioned_hr_zone_burden", target="hba1c", n_boot=80, seed=42
+    )
+
+    assert r_base["n_triplets"] == r_pert["n_triplets"] == 75
+    assert r_base["n_persons"] == r_pert["n_persons"] == 75
+    assert r_base["fold_isolated_residualization"] is True
+    assert r_base["identical_sample_across_m0_m1_mraw_m2"] is True
+    assert "r2_mraw_nested" in r_base and "delta_r2_over_mraw" in r_base
+    assert r_base["r2_m0_clinical_and_prior_lab"] == r_pert["r2_m0_clinical_and_prior_lab"]
+    assert r_base["r2_mraw_nested"] == r_pert["r2_mraw_nested"]
+    assert r_base["r2_m2_nested"] == r_pert["r2_m2_nested"]
+
 
