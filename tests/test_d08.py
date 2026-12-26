@@ -13,3 +13,28 @@ def test_common_ledger():
     with pytest.raises(ValueError):budget(30000001,cost,'events08')
     with pytest.raises(ValueError):budget(TIB,{},'events08')
     with pytest.raises(ValueError):budget(10000,{'events08':dict(cap=100000)},'events08')
+import numpy as np
+import json
+from scripts.aou import d08_eval as d
+def test_quality():
+    one=dict(lagday=1,st=0,nz=4,wear=1200,dup=1,copies=1,z=25)
+    assert d.parse(json.dumps([one]))[0,0]==0
+    for k,v in [('nz',3),('wear',899),('dup',2),('copies',2)]:
+        assert np.isnan(d.parse(json.dumps([{**one,k:v}]))).all()
+    with pytest.raises(ValueError):d.parse(json.dumps([one,one]))
+def test_contrasts():
+    rng=np.random.default_rng(7)
+    a=rng.normal(size=(600,2,120,3))*.12
+    a[...,2]=1300
+    a[:,0,:3,0]-=.15
+    a[:,0,:3,1]-=.12
+    b=np.zeros(4)
+    x=d.evaluate(a,b,800,['R','L'],True)
+    assert x['R']['passed'] and x['L']['passed']
+    assert x['R']['main'][1][0]==pytest.approx((a[:,0,:3,0]-a[:,0,28:31,0]-a[:,1,:3,0]+a[:,1,28:31,0]).mean(),abs=1e-6)
+    assert not d.evaluate(a[:,::-1],b,800,['R'],True)['R']['passed']
+    a[:150,0,:3]=np.nan
+    r=d.evaluate(a,b,800,['R'],True)
+    assert r['R']['main'][0]==450 and not r['R']['passed'] and 'L' not in r
+    a[:,0,28:31]=np.nan
+    assert not d.evaluate(a,b,800,['R'],True)['R']['passed']
