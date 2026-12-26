@@ -85,3 +85,13 @@ active and low-step components. The post hoc reference diagnostic cannot
 qualify a failed candidate. Test zero, partial and full day masks before
 cloud deployment. Approval callbacks are not evidence. Bind advancement
 to exact reviewed receipts, eligibility and full development results.
+
+Read docs/D21.md. D21/D21b closed. Preserve map21 and endo21 receipts.
+Internal endo21 observation tests exposed and below the primary margin.
+Never compare daily total_time_in_bed or total_minute_asleep to a single
+sleep interval. Validate field aggregation through sleep_units and include
+multi-log dates in tests. A main flag does not turn a daily sum into a
+per-log value. Never score old D21 effects, infer no sleep from missingness,
+or promote an identical secondary result with a lower threshold. Use
+family_gate and check the actual record masks where permitted. Preserve
+direction conflicts and the limits of pre-outcome probe-only correction.
