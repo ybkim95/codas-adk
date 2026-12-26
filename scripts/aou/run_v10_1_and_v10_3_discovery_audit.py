@@ -344,9 +344,18 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
 
     # Obtain git HEAD hash and platform string BEFORE locking down subprocesses inside enforce_discovery_only
     plat_str = platform.platform()
-    try:
-        git_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(ws_root), text=True).strip()
-    except Exception:  # noqa: BLE001
+    src_manifest_path = ws_root / "SOURCE_MANIFEST.json"
+    snapshot_tree_sha = None
+    if (ws_root / ".git").exists():
+        try:
+            git_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(ws_root), text=True).strip()
+        except Exception:  # noqa: BLE001
+            git_head = "unknown"
+    elif src_manifest_path.exists():
+        sm = json.loads(src_manifest_path.read_text(encoding="utf-8"))
+        git_head = str(sm.get("source_commit") or "unknown")
+        snapshot_tree_sha = str(sm.get("snapshot_tree_sha256") or "")
+    else:
         git_head = "unknown"
 
     # Build explicit file-by-file allowlist (ZERO directory listing or globbing on data_dir!)
@@ -355,6 +364,8 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
         str(ws_root / "protocols" / "historical_exposure_map.json"),
         str(ws_root / "scripts" / "aou" / "hba1c_fitbit.example.json"),
     ]
+    if src_manifest_path.exists():
+        candidate_allow_files.append(str(src_manifest_path))
     for stem, _ in DISCOVERY_ENDPOINTS:
         for ext in (".csv", ".panel.csv", ".qc.json", ".days.parquet", ".hours.parquet"):
             candidate_allow_files.append(str(data_dir / f"{stem}{ext}"))
@@ -1005,6 +1016,8 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
             "run_id": manifest.run_id,
             "baseline_commit": "f57839f7cfb0c3fba38e7ae0caa463149027030a",
             "new_worktree_commit": git_head,
+            "code_only_snapshot_tree_sha256": snapshot_tree_sha,
+            "resolved_codas_module_path": str(Path(longitudinal_engine.__file__).resolve()),
             "python_version": sys.version,
             "platform": plat_str,
             "elapsed_seconds": elapsed_total,
