@@ -20,3 +20,19 @@ def test_partition(tmp_path,monkeypatch):
     q.consume(r)
     assert (tmp_path/'events24/dev.csv').read_text().splitlines()[1].startswith('2,')
     assert (tmp_path/'events24/reserved.csv').read_text().splitlines()[1].startswith('-1,')
+from scripts.aou import d24_support as a
+def test_masks():
+    import pandas as pd
+    row=[dict(ep=i,rel=j,ak=1,st=1000+100*i+j,mv=5,light=60,hk=1,span=1210,sk=1,sl=430,bed=480)
+         for i in (0,1) for j in (-6,-3,1,4,8,11)]
+    p=pd.DataFrame(dict(days_json=[json.dumps(row)]*500,prod=207,cpt=1,cvx=0))
+    t=a.arrays(p)
+    assert t['st'][0].tolist()==[[[994,1001,1008],[997,1004,1011]],[[1094,1101,1108],[1097,1104,1111]]]
+    assert a.support(p,t)['individual']
+    t['ak'][0,1,1,2]=2
+    t['sk'][1,1,1,2]=2
+    t['span'][2,1,1,1]=960
+    z=a.support(p,t)
+    assert z['group'] and not z['individual']
+    assert a.masks(t)['main'][2].all() and not a.masks(t)['strict'][2].all()
+    assert not a.masks(t)['sleep'][1].all()
