@@ -81,3 +81,17 @@ def test_matching():
     assert not matched(z,report)['passed']
     z[:,3]+=1
     with pytest.raises(ValueError):matched(z,report)
+def test_fixed_histogram():
+    from scripts.aou.d22m import calc,CUTS
+    h=np.random.default_rng(52).integers(45,160,(112,1440),dtype=np.uint8)
+    steps=np.full_like(h,4)
+    total=steps.sum(1)
+    h[:,:62]=255
+    mask=h!=255
+    z=calc(h,steps,total)[0]
+    for j,k in enumerate(CUTS):
+        n=(((h>=k-1)&mask).sum(1)-((h>=k)&mask).sum(1))
+        assert np.isclose(z[0,j],n.mean())
+        assert np.isclose(z[1,j],(n*1440/mask.sum(1)).mean())
+    assert np.allclose(z[1],z[2])
+    assert calc(h,np.zeros_like(h),total)==(None,None)
