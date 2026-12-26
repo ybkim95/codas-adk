@@ -1,0 +1,74 @@
+{
+  "P00": {
+    "digest": "54565e6320018ac4299fd2367d1bdb9beca97e643250e81c97ce703c01a82358",
+    "decision": "accept",
+    "prose_direction": 1,
+    "slow": "lower",
+    "formula": true,
+    "timing": true,
+    "source": true,
+    "falsifier": true,
+    "comparison": true,
+    "rationale": "Directional unadjusted hypothesis; volume erasure is a live rival, no inference of independence without explicit challenge."
+  },
+  "P01": {
+    "digest": "59ba181af09b3053237af8279277e13a9e2a77cacc5a70afeeb66413e84c27ab",
+    "decision": "reject",
+    "prose_direction": 1,
+    "slow": "lower",
+    "formula": false,
+    "timing": true,
+    "source": true,
+    "falsifier": true,
+    "comparison": true,
+    "rationale": "median across halves not specified as mean of daily medians; stress prose ambiguous"
+  },
+  "P02": {
+    "digest": "c16d02886a28211fbfd756a5d48f3a9e1c502fec1d73ce584845a65dd9e970b8",
+    "decision": "reject",
+    "prose_direction": 1,
+    "slow": "lower",
+    "formula": true,
+    "timing": false,
+    "source": true,
+    "falsifier": false,
+    "comparison": true,
+    "rationale": "schedule paired to recording check and subsequent half not concurrent change"
+  },
+  "P10": {
+    "digest": "e47cce64aec50739d46bf7b71670f9a80f80a1b3d93ee7a7e871eca3003d76df",
+    "decision": "accept",
+    "prose_direction": 1,
+    "slow": "lower",
+    "formula": true,
+    "timing": true,
+    "source": true,
+    "falsifier": true,
+    "comparison": true,
+    "rationale": "Directional unadjusted hypothesis; volume erasure is a live rival, no inference of independence without explicit challenge."
+  },
+  "P11": {
+    "digest": "1721313da7dc6eac9ae66fa6fa98520e84816d9cadbb25534a6c47dbf1e6667c",
+    "decision": "reject",
+    "prose_direction": 1,
+    "slow": "lower",
+    "formula": false,
+    "timing": true,
+    "source": true,
+    "falsifier": true,
+    "comparison": false,
+    "rationale": "top 10 percent does not equal top ten minutes; expects volume to erase"
+  },
+  "P12": {
+    "digest": "2ffcc0530195974e3709a58f19e447d8c23b89f8af7891eebb1d67b236ac1889",
+    "decision": "accept",
+    "prose_direction": 1,
+    "slow": "lower",
+    "formula": true,
+    "timing": true,
+    "source": true,
+    "falsifier": true,
+    "comparison": true,
+    "rationale": "Directional unadjusted hypothesis; volume erasure is a live rival, no inference of independence without explicit challenge."
+  }
+}
