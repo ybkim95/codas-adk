@@ -35,3 +35,35 @@ def test_scope():
     q=sql(d)
     assert len(validate(q,d))==4 and 'D04:' in q
     with pytest.raises(ValueError):validate(q+';',d)
+
+def fixture():
+    a=np.tile(parse(json.dumps([day(o+i) for o in PERIODS for i in range(7)])),(400,1,1,1))
+    rng=np.random.default_rng(88)
+    a[:,:,:,:3]*=rng.uniform(.9,1.1,size=a[:,:,:,:3].shape)
+    a[:,2,:,[0,2]]*=.45
+    a[:,3,:,[0,2]]*=.85
+    return a,np.zeros(len(a),int)
+
+def test_effects():
+    from scripts.aou.d13_eval import score
+    a,r=fixture()
+    for k in ['R','L']:
+        x=score(a,r,k)
+        assert x['passed'] and x['primary'][0]<-.6 and x['rebound'][0]>.5
+        assert not score(a[:,[0,2,1,3]],r,k)['passed']
+        assert not score(a,r+1,k)['eligible']
+        assert not score(a[:125],r[:125],k)['eligible'] and score(a[:125],r[:125],k,True)['passed']
+    a[:,0,:,[0,2]]*=1.7
+    assert not score(a,r,'R')['checks']['placebo']
+    a[:,3,:]=np.nan
+    assert not score(a,r,'R')['eligible']
+
+def test_opposite_and_bounds():
+    from scripts.aou.d13_eval import assess,score
+    a,r=fixture()
+    x=score(a,r,'L')
+    x['primary'][2]=-.1
+    x['rebound'][1]=.05
+    x['mv'][2]=0
+    q=assess(x,'L')
+    assert not any(q[k] for k in ['primary','rebound','numerator'])
