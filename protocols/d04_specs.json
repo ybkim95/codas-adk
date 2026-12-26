@@ -1,0 +1,62 @@
+[
+  {
+    "trait": "SBP",
+    "marker": "sleep_sd",
+    "sign": 1
+  },
+  {
+    "trait": "DBP",
+    "marker": "inactive",
+    "sign": 1
+  },
+  {
+    "trait": "BMI",
+    "marker": "coupled",
+    "sign": 1
+  },
+  {
+    "trait": "glucose",
+    "marker": "sleep_sd",
+    "sign": 1
+  },
+  {
+    "trait": "HDL",
+    "marker": "surge",
+    "sign": 1
+  },
+  {
+    "trait": "TG",
+    "marker": "short",
+    "sign": 1
+  },
+  {
+    "trait": "SBP",
+    "marker": "activity_sd",
+    "sign": 1
+  },
+  {
+    "trait": "DBP",
+    "marker": "sleep_drop",
+    "sign": -1
+  },
+  {
+    "trait": "BMI",
+    "marker": "dual",
+    "sign": 1
+  },
+  {
+    "trait": "glucose",
+    "marker": "activity_sd",
+    "sign": 1
+  },
+  {
+    "trait": "HDL",
+    "marker": "sleep_drop",
+    "sign": -1
+  },
+  {
+    "trait": "TG",
+    "marker": "dual",
+    "sign": 1
+  }
+]

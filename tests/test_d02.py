@@ -10,3 +10,16 @@ def test_d02():
     with pytest.raises(ValueError): budget(TIB,{},'screen')
     with pytest.raises(ValueError): budget(1000,{'screen':{'cap':100}},'screen')
     with pytest.raises(ValueError): budget(1000,{'a':{'cap':LIMIT-20}},'panel')
+
+def test_panel():
+    from scripts.aou.d04_panel import sql,parse_days
+    import numpy as np
+    import json
+    d='test.C2025Q4R6'
+    query=sql(d)
+    validate(query,d)
+    assert 'LEFT JOIN target' in query and 'date_diff(idx,day0,DAY) BETWEEN 1 AND 112' in query
+    entry=dict(lagday=1,st=200,sl=None,eff=None)
+    a=parse_days(json.dumps([entry]))
+    assert np.isnan(a[1]).all() and a[0,-1]==200
+    with pytest.raises(ValueError): parse_days(json.dumps([entry,entry]))
