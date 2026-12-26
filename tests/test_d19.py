@@ -61,3 +61,21 @@ def test_internal_check():
     independent(a,ref)
     ref['change'][0]=0
     with pytest.raises(ValueError):independent(a,ref)
+
+def test_time_reallocation():
+    from scripts.aou.d19_audit import switches,order
+    n=np.zeros((112,3))
+    w=np.zeros((112,3))
+    w[8]=[9000,4000,900];w[1]=[9000,4000,300];n[8]=[1,2,3]
+    w[9]=[9000,8000,900];w[2]=[9000,4000,300]
+    z=switches(np.ones(112,bool),w,n)
+    np.testing.assert_array_equal(z,[[1,2,3,1,-1,0,0,600]])
+    assert order(sample(120))['rank']==[1,1]
+def test_alternative_projection():
+    from scripts.aou.d19_audit import independent
+    a=sample(110)
+    ref={}
+    for k,j in zip(v.KEYS,range(4)):
+        m,r,_=v.estimate(a,j)
+        ref[k]=dict(timing=list(r),interval=m)
+    assert independent(a,ref)
