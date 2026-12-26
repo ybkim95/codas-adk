@@ -38,3 +38,35 @@ def test_fold():
     v=oof(x,y,fold,np.ones(len(y)))
     y[fold==1]+=1000
     assert np.allclose(v[fold==1],oof(x,y,fold,np.ones(len(y)))[fold==1])
+
+def test_full():
+    from scripts.aou.d14_eval import estimate
+    a,d=fixture(550)
+    m=design(a,d)
+    rng=np.random.default_rng(123)
+    y=m['F']*.7+m['P']*.3+rng.normal(0,.1,len(a))
+    t={k:y.copy() for k in ('main','strict','expanded')}
+    t['main'][::4]=np.nan
+    dev,c=estimate(m,t,boot=39)
+    assert dev['passed'] and dev['gain'][1]>.02
+    assert estimate(m,t,c,boot=39)[0]['passed']
+    t['strict'][:]=np.nan
+    assert not estimate(m,t,c,boot=39)[0]['passed']
+    t['main']=-y
+    assert not estimate(m,t,boot=39)[0]['checks']['direction']
+def test_dates_and_gaps():
+    from scripts.aou.d14_eval import target,ipw,metrics
+    a,d=fixture(100)
+    w=a[:,2].copy()
+    w[:,:4,0]=0
+    assert np.isnan(target(w)).all() and np.isfinite(target(w,floor=0)).all()
+    m=design(a,d)
+    assert np.all(ipw(m,np.ones(100,bool))==1)
+    assert metrics(np.arange(4.),np.zeros(4),np.arange(4.),np.ones(4))[0]>0
+def test_no_label_filtering():
+    from scripts.aou.d14_eval import estimate
+    a,d=fixture(300)
+    m=design(a,d)
+    t=dict(main=m['F'].copy())
+    t['main'][0]=np.nan
+    assert not estimate(m,t)[0]['eligible']

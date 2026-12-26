@@ -27,3 +27,12 @@ def review(base):
                 empirical_precision_verified=False,reasons=result['reasons'])
     return out
 if __name__=='__main__':print(json.dumps(review(Path(sys.argv[1])),indent=2))
+
+def confirm(base):
+    f=base/'D14/pilot.json'
+    if sha(f)!='6256660e3f40603f82a5c3f11d73201249310f65cd3cc449cc97ddfa571792a9':raise ValueError('pilot')
+    sd=json.loads(f.read_text())['sd']
+    review(base)
+    d=json.loads((base/'D13/support.json').read_text())
+    return {str(delta):feasibility(PairedPlan(d['main'],sd,0,delta,2),measurement_review=d['stress_min75'],
+          ascertainment_review=d['retained']>=.5,variance_source='outcome_blind_pilot') for delta in [.1,.05]}
