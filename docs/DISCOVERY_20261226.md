@@ -1,7 +1,8 @@
 # D01–D04 and M03 closeout
 
-Only original share A was used. No new scans under this run. Additional billed
-bytes at list rate USD 0.390047. New clinical evaluations remain closed.
+Only original share A was used. Two new billed queries screened 22 codes
+and built the six-endpoint panel (USD 0.390047 total at list rate). M03 reused
+the panel without another scan. Reserved clinical evaluations remain closed.
 Read the local review and summary files in ~/Documents/ChatGPT/CoDaS-AoU.
 No private records, private traces or prompts from Workbench outside the platform.
 
