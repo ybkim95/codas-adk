@@ -62,3 +62,21 @@ def test_no_wear():
     p['days_json']=p.days_json.apply(lambda j:json.dumps([dict(r,coverage=None,xs=None) for r in json.loads(j)]))
     d,m=b.construct(p)
     assert not len(d['V']) and not b.plan(m,'dev')['ready']
+def test_family_ties():
+    from codas.core.family_gate import resolve
+    def decision(row):return dict(effect=row['point']>=(10 if row['name']=='V' else 5))
+    def classify(v,w):
+        r={k:dict(name=k,point=x) for k,x in [('V',v),('W',w)]}
+        for t in r.values():
+            t['checks']=decision(t)
+            t['passed']=t['checks']['effect']
+        return resolve(r,primary='V',keys=['W','V'],checks=['effect'],judge=decision)
+    assert classify(7,7)['W']==dict(own=True,necessary=False,same_summary_as='V',contributes=False)
+    assert not classify(6,8)['W']['contributes']
+    assert not classify(11,11)['W']['contributes']
+    assert classify(11,8)['W']['contributes']
+def test_quality():
+    from scripts.aou.d21_diag import reason
+    assert reason(dict(xs=200,xb=210,onset=710,finish=920))=='late'
+    assert reason(dict(xs=400,xb=450,onset=-20,finish=430))=='valid'
+    assert reason(dict(xs=None,xb=450,onset=-20,finish=430))=='missing'
