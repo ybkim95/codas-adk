@@ -22,8 +22,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-os.environ.setdefault("CODAS_AOU_MODE", "1")
-
 from codas.aou.privacy import mask_small_counts  # noqa: E402
 from codas.core import (  # noqa: E402
     claim_adjudicator,
@@ -107,6 +105,9 @@ def run_reassessment(run_dir: Path) -> dict[str, Any]:
         "scripts.aou.run_v10_reassessment.run_reassessment",
         "Legacy reassessment hashes holdout_ledger.jsonl and reads *_state.json; use run_v10_1_discovery_audit.py instead.",
     )
+    # Imports and firewall denials must have no process-wide side effects.
+    # Force privacy on before any file I/O, even if a caller set the flag to 0.
+    os.environ["CODAS_AOU_MODE"] = "1"
     ledger_path = run_dir / "holdout_ledger.jsonl"
     sha_before = _sha256(ledger_path)
 

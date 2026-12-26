@@ -258,10 +258,12 @@ def test_firewall_blocks_bigquery_confirmation_subprocess_and_handles_exceptions
         with pytest.raises(DiscoveryAccessViolation):
             world_model._connect(paths["world_db"])
 
+        prior_mode = os.environ.get("CODAS_AOU_MODE")
         from scripts.aou import run_v10_reassessment
 
         with pytest.raises(DiscoveryAccessViolation):
             run_v10_reassessment.run_reassessment(paths["mixed"])
+        assert os.environ.get("CODAS_AOU_MODE") == prior_mode
 
         # 3. Unapproved subprocess blocked BEFORE spawn
         with pytest.raises(DiscoveryAccessViolation):
@@ -303,3 +305,17 @@ def test_firewall_blocks_bigquery_confirmation_subprocess_and_handles_exceptions
     policy.quarantine("suspected_canary_anomaly", target="test_canary")
     with pytest.raises(DiscoveryQuarantineError):
         policy.check_read(paths["disc_panel"])
+
+
+def test_legacy_privacy_before_any_input(monkeypatch):
+    from scripts.aou import run_v10_reassessment
+    from codas.aou.privacy import aou_mode
+
+    class NoInput:
+        def __truediv__(self, other):
+            assert aou_mode()
+            raise RuntimeError("stopped before any input")
+
+    monkeypatch.setenv("CODAS_AOU_MODE", "0")
+    with pytest.raises(RuntimeError, match="stopped before any input"):
+        run_v10_reassessment.run_reassessment(NoInput())
