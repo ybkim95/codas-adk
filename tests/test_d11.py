@@ -33,3 +33,20 @@ def test_outcome_blind():
     assert audit(p,a)==base and base['1']['n']['main']==400
     assert masks(p,a)['stable'].sum()==800
     assert base['0']['n']['strict'] is None
+
+def test_contrasts():
+    from scripts.aou.d11_eval import ci,evaluate
+    from scipy.stats import ttest_ind
+    rng=np.random.default_rng(104)
+    x,y=rng.normal(size=75),rng.normal(1,2,size=250)
+    assert np.allclose(ci(x,y)[1:],ttest_ind(x,y,equal_var=False).confidence_interval(),atol=1e-6)
+    p=pd.DataFrame(dict(arm=np.repeat([1,0],300),history=1,mixed=0,acute=0))
+    a=rng.normal(2,.1,size=(600,3,28,3))
+    a[:,:,:,2]=1270
+    a[:300,2,:,1]-=.4
+    assert evaluate(p,a)['passed']
+    assert not evaluate(p,a[:,::-1])['passed']
+    assert not evaluate(p.assign(arm=1-p.arm),a)['passed']
+    a[:300,0,:,1]+=.4
+    assert not evaluate(p,a)['checks']['timing']
+    with pytest.raises(ValueError):ci(x[:49],y)
