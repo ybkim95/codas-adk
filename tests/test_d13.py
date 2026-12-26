@@ -78,3 +78,18 @@ def test_volume():
     raw=json.dumps([day(o+i) for o in PERIODS for i in range(4)])
     assert len(block(dict(days_json=raw,again=0),'main'))==4
     assert block(dict(days_json=raw,again=1),'no_later') is None
+
+def test_alternate_calculation(tmp_path,monkeypatch):
+    from scripts.aou.d13_audit import verify
+    from scripts.aou.d13_eval import score
+    from scripts.aou import d13_support
+    a,r=fixture()
+    monkeypatch.setattr(d13_support,'ROOT',tmp_path)
+    raw=[json.dumps([dict(day(d0+i),st=dayval[0],lt=dayval[1],mv=dayval[2]) for j,d0 in enumerate(PERIODS) for i,dayval in enumerate(x[j])]) for x in a]
+    f=tmp_path/'reserved.csv'
+    pd.DataFrame(dict(pid=np.arange(400)*10+7,again=r,days_json=raw)).to_csv(f,index=False)
+    (tmp_path/'qc.json').write_text(json.dumps({'reserved':sha(f)}))
+    out={k:score(a,r,k,True) for k in ('R','L')}
+    assert verify('reserved',out)
+    out['L']['primary'][0]=1
+    with pytest.raises(ValueError):verify('reserved',out)
