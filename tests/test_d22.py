@@ -49,3 +49,22 @@ def test_sign():
     assert all(check(k)==1 for k in ['V','day_mv_30','excess_lt_60','day_halfLT_15'])
     with pytest.raises(ValueError):check('excess_invalid_30')
     with pytest.raises(ValueError):check('day_mv_-2')
+from scripts.aou import d22_eval as e
+def test_controls():
+    x=make()
+    y=e.analyze(x,tuple(e.SPECS))
+    assert not y['results']['V']['passed']
+    x[1::2,42:,7]+=30
+    y=e.analyze(x,tuple(e.SPECS))
+    assert y['results']['V']['passed']
+    x[1::2,42:,10]+=700
+    with pytest.raises(ValueError,match="identifiability"):e.analyze(x,tuple(e.SPECS))
+    x[:,42:,10]+=np.random.default_rng(17).integers(-600,600,(len(x),42))
+    y=e.analyze(x,tuple(e.SPECS))
+    assert not y['results']['V']['checks']['anchors']
+def test_pairs():
+    w=np.arange(84,dtype=float).reshape(1,84)
+    m=np.ones((1,14),bool)
+    m[0,1]=False
+    w[0,43]=np.nan
+    assert e.pair(w,m)[0]==14
