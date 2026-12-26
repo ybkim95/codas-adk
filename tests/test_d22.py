@@ -1,0 +1,33 @@
+import json,pytest
+import numpy as np
+from scripts.aou import d22_support as a
+def make(n=800):
+    rng=np.random.default_rng(22)
+    x=np.zeros((n,84,13))
+    x[:,42:,0]=(np.arange(n)%2)[:,None]
+    x[:,42:,1]=1
+    x[:,:,6]=1300
+    x[:,:,7]=rng.integers(2,80,(n,84))
+    x[:,:,8:10]=5
+    x[:,:,10]=5000
+    x[:,:,11:]=20
+    return x
+def test_access():
+    q=a.q
+    d='study.C2025Q4R6'
+    assert len(q.validate(q.sql(d),d,q.ALLOW))==2 and len(q.PREV)==14
+    with pytest.raises(ValueError):q.validate(q.sql(d).replace(q.SPLIT,'true',1),d,q.ALLOW)
+    assert 'birth' not in q.sql(d) and 'measurement' not in q.sql(d)
+def test_windows():
+    x=make()
+    assert a.qc(x,'dev')['ready']
+    x[0,42,3]=4
+    x[1,10,0]=2
+    x[2,:7,:]=np.nan
+    x[3,43:49,:]=np.nan
+    x[4,:,10]=0
+    x[5,:,6]=1100
+    m=a.masks(x)
+    assert m['use'][:6].tolist()==[False,False,False,True,True,True]
+    assert not m['strict'][4:6].any()
+    assert m['main'][3].sum()==8
