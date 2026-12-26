@@ -40,3 +40,12 @@ def test_sql():
     assert len(validate(sql(d),d))==7
     assert 'QUALIFY row_number()' in sql(d)
     assert 'countif(ip AND r BETWEEN -13 AND 0)=0' in sql(d)
+
+def test_dry_schema():
+    from scripts.aou.discovery_schema import require_scalar_fields
+    from types import SimpleNamespace as Obj
+    f=Obj(name='bmi',mode='NULLABLE',field_type='FLOAT',fields=())
+    contract={'bmi':{'FLOAT','FLOAT64'}}
+    assert require_scalar_fields(Obj(schema=[f]),contract)
+    for fields in [[],[f,f],[Obj(name='bmi',mode='NULLABLE',field_type='RECORD',fields=(f,))]]:
+        with pytest.raises(ValueError):require_scalar_fields(Obj(schema=fields),contract)

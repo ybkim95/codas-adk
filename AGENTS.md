@@ -44,3 +44,9 @@ Read docs/D14.md. Both stay13 partitions were used to forecast observed
 week-five steps. Benchmark R passed vs history only. The tournament abstained.
 Retain the three-variable incumbent. For new rankings, use reviewed_tournament
 with digest-bound checks of prose, direction, comparison, source and falsifier.
+
+Read docs/D15.md. Keep adm15 and five earlier D02 receipts. R missed all gates,
+both model rounds abstained, no reserved clinical scoring. Retain the original
+SQL for provenance only. Use explicit scalar projections and dry-run and result
+schema checks via scripts.aou.discovery_schema before new data ingestion.
+Exclude nested identifiers. Never treat absent encounters as verified health.
