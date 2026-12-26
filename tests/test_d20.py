@@ -27,3 +27,50 @@ def test_quarantine():
     assert a.enough(m)
     m[10]=False;m[17]=True
     assert not a.enough(m)
+from scripts.aou import d20_eval as e
+def test_centers_and_reference():
+    h,s,t=fake()
+    u,r=e.days(h,s,t,['P11'])['P11']
+    assert u.all()
+    np.testing.assert_equal(r[:,:4],np.tile([105,70,70,70],(112,1)))
+def test_active_control():
+    rng=np.random.default_rng(20)
+    x=rng.normal(size=(500,13))
+    b=rng.integers(0,2,500)
+    resting=70+2*x[:,1]+rng.normal(size=len(x))-4*b
+    for compressed in (False,True):
+        net=20+rng.normal(size=len(x))-7*b*compressed
+        y=np.c_[net,net,resting+net,resting,np.zeros((len(x),2))]
+        d=(None,x,b,y,np.stack([net,net],axis=-1))
+        assert e.preflight(d)['ready']
+        assert e.assess(d,d)['passed']==compressed
+def test_lag_identity():
+    r=dict(ci=[[-5,-8,-2],[-.9,-2,.2]],offset=[-4.4,-3.8],stress={'test':[-5,-1]})
+    assert not e.gates(r)['net']
+def test_blanket_measurement_failure():
+    b=np.r_[np.zeros(100),np.ones(100)]
+    x=np.column_stack([b,b])
+    z=np.c_[b,b]
+    assert not e.preflight((None,x,b,None,z))['ready']
+
+def test_live_trace(monkeypatch,tmp_path):
+    import json
+    h,step,t=fake()
+    n=160
+    z=np.zeros((n,2,112,1440),dtype=np.uint8)
+    z[:,0]=h; z[:,1]=step
+    r=np.random.default_rng(20)
+    diff=r.normal(size=n)
+    group=np.arange(n)%2
+    z[:,0,:,700:715]=(100+np.round(3*diff-7*group)).astype('uint8')[:,None,None]
+    p=pd.DataFrame(dict(age=r.uniform(20,75,n),female=r.integers(0,2,n),ehr_visits=3,bmi_cov=25,
+        statin_use=1,glucose_lowering_use=1,beta_blocker_use=group))
+    monkeypatch.setattr(a,'OUT',tmp_path)
+    monkeypatch.setattr(a,'read',lambda stage:(z,np.arange(n),np.tile(t,(n,1)),p))
+    monkeypatch.setattr(e,'verify',lambda:None)
+    monkeypatch.setattr(a,'SPECS',{'V':a.SPECS['V']})
+    (tmp_path/'support.json').write_text(json.dumps(dict(a.build('dev',a.SPECS),elapsed=0)))
+    v=e.score('dev',['V'])
+    assert v['results']['V']['passed'] and v['log']==a.s.sha(tmp_path/'dev_events.jsonl')
+    import pytest
+    with pytest.raises(FileExistsError):e.score('dev',['V'])
