@@ -1,0 +1,90 @@
+{
+  "P00": {
+    "digest": "6b10c2645cc78e21ddd9a6195bae3870b53d003ad20383d71fdb80bc1ba50bc2",
+    "decision": "accept",
+    "prose_direction": 1,
+    "source": true,
+    "formula": true,
+    "timing": true,
+    "comparison": true,
+    "falsifier": true,
+    "reason": "Decline implies higher not lower."
+  },
+  "P01": {
+    "digest": "469b9d054da90abfc8859f6bcd61b2e9659cce8805dfc67c2b1f89a404da5b16",
+    "decision": "accept",
+    "prose_direction": 1,
+    "source": true,
+    "formula": true,
+    "timing": true,
+    "comparison": true,
+    "falsifier": true,
+    "reason": "Instability implies higher not lower."
+  },
+  "P02": {
+    "digest": "639a44b250414904a236490161b500c9bce95785f9451e8ea70cac97f575588f",
+    "decision": "accept",
+    "prose_direction": -1,
+    "source": true,
+    "formula": true,
+    "timing": true,
+    "comparison": true,
+    "falsifier": true,
+    "reason": "Deeper dip means lower statistic and higher risk, temporary pattern."
+  },
+  "P03": {
+    "digest": "1951f855957017ab2a428aa9632611289a1dc99bd6c16f7d7cd28c8bf7515831",
+    "decision": "accept",
+    "prose_direction": 1,
+    "source": true,
+    "formula": true,
+    "timing": true,
+    "comparison": true,
+    "falsifier": true,
+    "reason": "Persistence states higher not lower."
+  },
+  "P10": {
+    "digest": "c4d146f4ab9b0546048883a66deadd25f9c09683453abba63b15cd4bf8a20d66",
+    "decision": "reject",
+    "prose_direction": -1,
+    "source": true,
+    "formula": true,
+    "timing": true,
+    "comparison": true,
+    "falsifier": true,
+    "reason": "Invented preventive care pathway cannot be distinguished with available data."
+  },
+  "P11": {
+    "digest": "5279ac804b67427e2400c2d01bdc830afa76e87f8c8895efd322c0bf10b3ef6b",
+    "decision": "accept",
+    "prose_direction": 1,
+    "source": true,
+    "formula": true,
+    "timing": true,
+    "comparison": true,
+    "falsifier": true,
+    "reason": "Instability distinct from dispersion and testable against calendar control."
+  },
+  "P12": {
+    "digest": "a870d7c638706fff08fbc0786c81dcf9cc6ed08d624ca9a3e8e886ed65098aed",
+    "decision": "accept",
+    "prose_direction": -1,
+    "source": true,
+    "formula": true,
+    "timing": true,
+    "comparison": true,
+    "falsifier": true,
+    "reason": "Deeper middle dip beyond mean, schedule and prior utilization remain rivals."
+  },
+  "P13": {
+    "digest": "3b9e673353eb9673bdb6a6a0ae86d9c7a8879b91b6fbebf04d091eb19faffe8a",
+    "decision": "accept",
+    "prose_direction": -1,
+    "source": true,
+    "formula": true,
+    "timing": true,
+    "comparison": true,
+    "falsifier": true,
+    "reason": "Lower clustering suggests higher risk, opposite or ambiguous."
+  }
+}
