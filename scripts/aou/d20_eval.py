@@ -99,10 +99,9 @@ def clean(o):
     if isinstance(o,(float,np.floating)):return round(float(o),7)
     return o
 def score(stage,keys,authorize=None):
+    if stage!='dev' or authorize is not None:raise ValueError('D20 closed to internal')
     verify()
-    if stage=='dev':
-        if tuple(keys)!=tuple(a.SPECS) or authorize is not None:raise ValueError('family')
-    elif stage!='internal' or not keys or authorize is None or authorize()!=tuple(keys):raise ValueError('authorization')
+    if tuple(keys)!=tuple(a.SPECS):raise ValueError('family')
     if stage=='dev':
         previous=a.OUT/'dev_events.jsonl'
         if previous.exists():

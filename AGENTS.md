@@ -78,3 +78,10 @@ D19 candidates failed. No revival from post hoc matched days. Always scope
 proposal IDs by study. Separate correlation of the level from reliability
 of the change and from validity. A volume-adjusted sign flip changes the
 question to composition. It does not establish any causal mechanism.
+
+Read docs/D20.md. D20 medication-context hypotheses closed. No internal
+effects or retuning. C07 history is not actual medication use. Separate
+active and low-step components. The post hoc reference diagnostic cannot
+qualify a failed candidate. Test zero, partial and full day masks before
+cloud deployment. Approval callbacks are not evidence. Bind advancement
+to exact reviewed receipts, eligibility and full development results.

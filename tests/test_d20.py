@@ -97,3 +97,22 @@ def test_independent_partial():
     b=rng.integers(0,2,n)
     y=rng.normal(size=(n,5))
     np.testing.assert_allclose(partial(x,b,y,e.Z),e.fit(x,b,y),atol=1e-10)
+
+def test_incomplete_family_rejected(tmp_path):
+    from codas.core.stage_receipt import route,read_receipt
+    from hashlib import sha256
+    import pytest
+    for text in ['{"passed":true,"passed":false}','{"x":1e999}']:
+        f=tmp_path/'record'
+        f.write_text(text)
+        with pytest.raises(ValueError):read_receipt(f,sha256(f.read_bytes()).hexdigest())
+    def check(rows):return route(rows,locked_keys=('X','Y'),declared_checks=('a',),recalculate=lambda r:dict(a=r['v']>0))
+    row=dict(v=-1,checks={'a':False},passed=False)
+    good=dict(v=1,checks={'a':True},passed=True)
+    assert [d.eligible for d in check(dict(X=row,Y=good))]==[False,True]
+    for rows in [dict(Y=good),dict(X=dict(row,passed=True),Y=good),dict(X=row,Y=dict(good,checks={'a':1}))]:
+        with pytest.raises(ValueError):check(rows)
+
+def test_closed_internal_rejects_predicate():
+    import pytest
+    with pytest.raises(ValueError,match='closed'):e.score('internal',('V',),lambda:('V',))
