@@ -92,3 +92,25 @@ def test_alternate():
     assert verify(alt,check,fixed)['H']['r2']==check['H']['r2']
     out['R']['r2']+=.1
     with pytest.raises(ValueError):verify(alt,out)
+
+def test_semantic_gate():
+    from codas.core.reviewed_tournament import prepare,digest,schedule,decide
+    models=['a','b']
+    p={k:dict(direction=1,expression=k,mechanism='higher') for k in ['u','v','w','x']}
+    p['z']=dict(p['x'],direction=-1)
+    q={k:dict(digest=digest(v),decision='accept',prose_direction=1,formula=True,
+          source=True,timing=True,comparison=True,falsifier=True) for k,v in p.items()}
+    q['u']['prose_direction']=-1
+    t=prepare(p,q)
+    assert t['excluded']=={'x':'opposing_signs','z':'opposing_signs','u':'direction_conflict'}
+    ballots=[dict(x,best='v',failure='small n',test='permutation') for x in schedule(t,models)]
+    assert decide(t,models,ballots)['winner']=='v'
+    ballots[0]['best']='w'
+    ballots[1]['best']='w'
+    assert decide(t,models,ballots)['abstained']
+    ballots[1]['best']='u'
+    with pytest.raises(ValueError):decide(t,models,ballots)
+    p['w']['mechanism']='changed'
+    t2=prepare(p,q)
+    assert not t2['can_rank'] and t2['excluded']['w']=='stale_review'
+    with pytest.raises(ValueError):decide(t2,models,ballots)
