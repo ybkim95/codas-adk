@@ -79,3 +79,13 @@ def test_alternative_projection():
         m,r,_=v.estimate(a,j)
         ref[k]=dict(timing=list(r),interval=m)
     assert independent(a,ref)
+
+def test_hypothesis_inconsistency():
+    from codas.core.d19_loop import check,digest
+    p=dict(expression='late60',direction=1,short='higher',slow='lower',rival='volume',falsifier='stricter_recording_fails')
+    r=dict(decision='accept',digest=digest(p),formula=True,timing=True,source=True,falsifier=True,comparison=True,prose_direction=1,slow='lower')
+    with pytest.raises(ValueError):check({'P':p},{'P':r})
+    p['falsifier']='adjustment_erases'
+    assert not check({'P':p},{'P':r})['offers']
+    r['digest']=digest(p)
+    assert set(check({'P':p},{'P':r})['offers'])=={'P'}

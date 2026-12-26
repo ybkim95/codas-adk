@@ -71,3 +71,10 @@ Check response scores by label, never ID order. Check change repeatability
 separately before scoring. Compare full precision before display rounding.
 Require coherent probe, rival, falsifier and claim. Count critiques,
 repairs and researcher-defined transfers apart from model proposals.
+
+Read docs/D19.md. Both D01 partitions exposed again for D19 measurement
+only in internal. No reserved pulse/activity association scoring. All three
+D19 candidates failed. No revival from post hoc matched days. Always scope
+proposal IDs by study. Separate correlation of the level from reliability
+of the change and from validity. A volume-adjusted sign flip changes the
+question to composition. It does not establish any causal mechanism.

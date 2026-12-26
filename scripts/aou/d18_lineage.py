@@ -4,12 +4,12 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 def rows(f):
     with f.open() as stream:return list(csv.DictReader(stream))
-def audit(base):
-    log=rows(base/'model_calls_D18.csv')
-    proposals=rows(base/'attempts_D17.csv')
+def audit(base,*,version='D18',attempt_version='D17',expected=(131,125)):
+    log=rows(base/f'model_calls_{version}.csv')
+    proposals=rows(base/f'attempts_{attempt_version}.csv')
     times=[]
     links={r['file']:[] for r in log}
-    if len(log)!=len(links) or len(log)!=131 or len(proposals)!=125:raise ValueError('counts')
+    if len(log)!=len(links) or (len(log),len(proposals))!=expected:raise ValueError('counts')
     for prop in proposals:
         name=prop['source']
         path=prop['run']+'/'+('model/' if '/' not in name else '')+name
@@ -46,12 +46,12 @@ def audit(base):
         prompt=sum(int(r['prompt_tokens']) for r in log),response=sum(int(r['response_tokens']) for r in log),
         schema_errors=[r['path'] for r in data if r['issues']],blank_fields=[r['path'] for r in data if r['blank']])
     return data,stats
-def render(data,stats):
+def render(data,stats,*,version='D18'):
     out=['''<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CoDaS 실행 기록</title><style>
 body{font:16px/1.6 system-ui;color:#123640;background:#f0f6f5;margin:0}main{max-width:1040px;margin:auto;padding:24px}summary{cursor:pointer;padding:12px;color:#135b51;font-weight:600}details{background:white;margin:9px auto;border:1px solid #c7dad8;border-radius:8px}section{padding:0 18px 18px}pre{font:14px/1.5 monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f6f8;padding:15px}input,select{font:inherit;padding:6px;max-width:100%}nav{padding:12px 0;position:sticky;top:0;background:#f0f6f5}a{color:#11675e}small{color:#516971}strong{color:#a24020}</style>
 <main><a href="Discovery_ko.html">← 분석 대시보드</a><h1>로컬 모델이 받은 질문과 반환한 답</h1>
-<p>보존된 D01~D18 호출을 시간순으로 열람할 수 있다. 이전 버전 원본과 Workbench 내부 도구 호출 전체는 포함하지 않는다. 기록을 펼치면 제안별 처리 결과와 모델 입력·출력이 나온다. 형식 검사는 과학적 타당성을 보장하지 않는다.</p>''',
+<p>보존된 D01~VERSION 호출을 시간순으로 열람할 수 있다. 이전 버전 원본과 Workbench 내부 도구 호출 전체는 포함하지 않는다. 기록을 펼치면 제안별 처리 결과와 모델 입력·출력이 나온다. 형식 검사는 과학적 타당성을 보장하지 않는다.</p>''',
     f"""<b>{stats['calls']}회 · 호출 시간 합 {stats['sum_s']:,.2f}초 · 제안 {stats['slots']}건 · 효과 추정 {stats['effects']}건</b>
     <p>입력 {stats['prompt']:,}토큰과 출력 {stats['response']:,}토큰. 스키마 위반 {len(stats['schema_errors'])}회, 빈 필드가 있는 응답 {len(stats['blank_fields'])}회. 모든 원본 해시를 대조했다.</p>""",
     '''<nav><input id="term" placeholder="D18, P12, PHQ, 모델명 검색" aria-label="검색"> <select id="kind" aria-label="필터"><option value="">모든 호출</option><option value="proposal">제안과 연결된 호출</option><option value="effect">효과를 추정한 제안 포함</option><option value="flag">형식 또는 빈칸 경고</option></select>　<span id="count"></span></nav>''']
@@ -67,7 +67,7 @@ body{font:16px/1.6 system-ui;color:#123640;background:#f0f6f5;margin:0}main{max-
             out.append('<div>'+esc('　·　'.join(p[k] for k in ['id','endpoint','expression','decision']))+'</div>')
         out.append(f"""<h3>입력</h3><pre>{esc(r['prompt'])}</pre><h3>응답</h3><pre>{esc(json.dumps(r['response'],ensure_ascii=False,indent=2))}</pre>
         <a href="{esc(r['path'])}">원본과 요청 설정</a>　<small style="overflow-wrap:anywhere">{r['sha']}</small></section></details>""")
-    return ''.join(out)+'''</main><script>
+    return ''.join(out).replace('D01~VERSION 호출','D01~'+version+' 호출')+'''</main><script>
 const q=document.getElementById('term'),k=document.getElementById('kind');
 function show(){let n=0;for(const e of document.querySelectorAll('details')){e.hidden=!e.dataset.tags.includes(k.value)||!e.textContent.toLowerCase().includes(q.value.toLowerCase());if(!e.hidden)n++}document.getElementById('count').textContent=n+'회'}
 q.oninput=k.onchange=show;show()</script></html>'''
