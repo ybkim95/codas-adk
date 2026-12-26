@@ -70,3 +70,25 @@ def test_no_label_filtering():
     t=dict(main=m['F'].copy())
     t['main'][0]=np.nan
     assert not estimate(m,t)[0]['eligible']
+
+def test_alternate():
+    from scripts.aou.d14_internal import alternate,fitall,verify,e
+    a,d=fixture()
+    rng=np.random.default_rng(123)
+    v=np.concatenate([a,a[:,2:]+rng.random((len(d),1,7,5))],axis=1)
+    v[0,3,:4,0]=0
+    v[1,0,:5,0]=0
+    raw=[json.dumps([dict(rel=o+i,copies=1,nz=4,dup=1,st=u[0],lt=u[1],mv=u[2],wear=u[4])
+         for j,o in enumerate(s.PERIODS) for i,u in enumerate(x[j])]) for x in v]
+    p=pd.DataFrame(dict(days_json=raw,duration=d))
+    alt=alternate(p)
+    m=forecast(p)
+    t=e.target(v[m.pop('keep'),3])
+    targets=dict(main=t,strict=t,expanded=t)
+    out,c=e.estimate(m,targets,boot=19)
+    fixed=fitall(alt,c)
+    assert 'S' in verify(alt,out)
+    check,_=e.estimate(m,targets,c,boot=19)
+    assert verify(alt,check,fixed)['H']['r2']==check['H']['r2']
+    out['R']['r2']+=.1
+    with pytest.raises(ValueError):verify(alt,out)
