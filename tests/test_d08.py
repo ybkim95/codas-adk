@@ -38,3 +38,18 @@ def test_contrasts():
     assert r['R']['main'][0]==450 and not r['R']['passed'] and 'L' not in r
     a[:,0,28:31]=np.nan
     assert not d.evaluate(a,b,800,['R'],True)['R']['passed']
+def test_reconstructed_match():
+    from scripts.aou.d08_audit import reconstruct,influence
+    rng=np.random.default_rng(700)
+    rows=[]
+    true=[]
+    for i in range(110):
+        x=rng.integers(0,19000,size=(2,120))
+        for flag in (0,1):
+            obs=[dict(lagday=j+1,st=int(v),z=7,wear=int(rng.integers(901,1300)),copies=1,nz=4,dup=1) for j,v in enumerate(x[flag]) if j!=0 or flag==0]
+            rows.append([i,flag,json.dumps(obs[::-1])])
+        a=np.log1p(x)
+        true.append((a[1,1:3]-a[1,29:31]-a[0,1:3]+a[0,29:31]).mean())
+    a,low=reconstruct(rows)
+    assert np.allclose(a[:,0],true)
+    assert influence(a[:,0],np.zeros(110,bool),.05)['low_mass'] is None
