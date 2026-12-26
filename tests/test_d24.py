@@ -36,3 +36,34 @@ def test_masks():
     assert z['group'] and not z['individual']
     assert a.masks(t)['main'][2].all() and not a.masks(t)['strict'][2].all()
     assert not a.masks(t)['sleep'][1].all()
+from scripts.aou import d24_eval as e
+import numpy as np
+import pandas as pd
+def test_influence():
+    rng=np.random.default_rng(1)
+    c=np.c_[np.ones(700),rng.normal(size=700)]
+    x=rng.normal(size=700)+c[:,1]
+    y=rng.normal(size=700)+x
+    r=e.corr(x,y,c)
+    assert .6<r.mean()<.8
+    z=np.c_[x,y];res=z-c@np.linalg.pinv(c)@z
+    assert abs(np.corrcoef(res.T)[0,1]-r.mean())<1e-8
+    m=np.arange(700)!=0
+    assert abs((r.mean()-e.corr(x[m],y[m],c[m]).mean())*699-(r[0]-r.mean()))<.01
+def test_gates():
+    rng=np.random.default_rng(11)
+    n=800
+    p=pd.DataFrame(dict(prod=207,cvx=1,cpt=0,yr=2021,age=34,mo=2,female=1),index=range(n))
+    x={k:np.full((n,2,2,3),float(m)) for k,m in zip(a.COLS,[1,8000,100,25,1,1300,1,460,650])}
+    v=rng.normal(0,.1,(n,2,2))
+    loss=rng.normal(0,.1,n)
+    v[:,1,0]+=.35+v[:,0,0]+loss
+    x['st'][...,1]=8500*np.exp(-v)-500
+    x['sl'][:,:,1,1]+=rng.normal(0,25,(n,2))
+    x['sl'][:,0,0,1]-=loss*250
+    out=e.evaluate(p,x,'dev',e.KEYS)
+    assert all(r['passed'] for r in out.values())
+    x={k:v[:,:,::-1] for k,v in x.items()}
+    assert not any(r['passed'] for r in e.evaluate(p,x,'dev',e.KEYS).values())
+    x['ak'][:]=2
+    assert not any(r['ready'] for r in e.evaluate(p,x,'dev',e.KEYS).values())
