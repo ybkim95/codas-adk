@@ -34,3 +34,8 @@ Preserve D01 internal sensor exposure in D12 and all clinical exclusions.
 Check all-zero days against available daily summaries within the same bundle.
 Never certify wear from zone sums or include full-day checks in earlier forecasts.
 Preserve the screen, panel, events08 and rx11 cost receipts. No duplicate query.
+
+Read docs/D13.md. Preserve both stay13 partitions as exposed for post-stay
+trajectories and keep the stay13 cost receipt. P03 replicated as a group
+trajectory only. The volume challenge failed. Never claim incremental
+prediction, actual functional recovery, or independent validation.

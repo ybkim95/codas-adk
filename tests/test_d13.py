@@ -93,3 +93,15 @@ def test_alternate_calculation(tmp_path,monkeypatch):
     assert verify('reserved',out)
     out['L']['primary'][0]=1
     with pytest.raises(ValueError):verify('reserved',out)
+
+def test_claim_boundary():
+    from scripts.aou.d13_close import decisions
+    from scripts.aou.d13_eval import score
+    a,r=fixture()
+    x={k:score(a,r,k) for k in ('R','L')}
+    check=dict(parity=True,volume=dict(n=100,steps=[0,-.01,.01],matched=[.1,-.1,.3],qualified=False))
+    outcome=decisions(x,dict(x,parity=True,volume=None),check)
+    assert outcome==dict(R=True,L=True,volume_independent=False,clinical_promotion=False)
+    with pytest.raises(ValueError):decisions(x,dict(x,parity=True,volume=True),check)
+    x['L']['primary'][0]=20
+    with pytest.raises(ValueError):decisions(x,dict(x,parity=True,volume=None),check)

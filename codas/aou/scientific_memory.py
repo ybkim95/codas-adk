@@ -41,11 +41,19 @@ RULES = (
     "The tail discrepancy passed but the median threshold failed. Do not reopen the combined gate. "
     "D11 P02 beta-blocker versus ACEI/ARB log zone-minus-step contrast failed. Check component estimates, "
     "baseline differences and pre-record trends. A first EHR record cannot establish treatment initiation. "
+    "D13 confirms only a relative activity profile and step decline/rebound among observed participants. "
+    "The similar-step test of log1p MV minus log1p light failed. Treat as volume dependent until new evidence. "
+    "Do not infer individual outcomes, return to baseline, equal workload, or treatment effects. "
+    "Both stay13 partitions within A are exposed for this question. Preserve the withdrawn first prompt and all receipts. "
     "Before omics integration check temporal overlap, technical replicates, known exclusions and external compatibility. "
     "Do not reopen the sealed partition or present adaptive discovery as independent replication."
 )
 # Explicit evidence boundaries matter more than citation counts or journal prestige.
 PRIORS = (
+    ("PMID:37202735", "Hospital-ADL, older inpatients", "Fitbit activity in first week after discharge and recovery",
+     "No validation of a relative intensity change or personal prognosis in AoU."),
+    ("PMID:43162041", "AoU surgical cohort", "Immediate preoperative steps associated with postoperative activity",
+     "Overlap, different endpoint and index. A daily step trajectory is a benchmark."),
     ("PMID:41718664", "UK Biobank, repeated 7-day accelerometry", "Activity and sleep reproducibility differ",
      "Distinguish long-term ICC from alternating-week change scores. Do not claim novelty without comparison."),
     ("10.1038/s41586-026-10179-2", "WEAR-ME", "Wearable and blood markers for HOMA-IR",
