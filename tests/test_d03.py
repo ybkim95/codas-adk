@@ -30,3 +30,17 @@ def test_no_wrap_and_missing():
     assert not v[5]  # t=12 loses its t-7 reference
     assert len(a)==103 and np.allclose(a.sum(0),0)
     assert not u.fit([a],300)['support']
+
+def test_development_audit():
+    from scripts.aou.d03_audit import check,paired
+    rng=np.random.default_rng(201)
+    s=np.zeros((112,1440),dtype='uint8')
+    s[::2,1100:1120]=100
+    s[1::2,1000:1020]=100
+    h=np.full_like(s,65)
+    a,b=paired(h,s)
+    assert a.shape==(104,15) and b.shape==(104,13)
+    groups=[rng.normal(size=(30,15)) for _ in range(80)]
+    r=u.fit(groups,50)
+    assert check(groups,r)['delta']==np.round(r['delta'],5).tolist()
+    assert len(check(groups,None)['leave_one_person_out'])==2
