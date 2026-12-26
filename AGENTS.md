@@ -7,3 +7,5 @@ Run tests/test_v104_integrity.py and tests/test_mixed.py plus the affected V10 a
 A synthetic pass is a software check. Never promote a finding without executed evidence.
 
 Read docs/V104A_RUN.md before AoU work. V10.4a is closed to new charges. Preserve both negative gates.
+
+M01 and M02 are closed. Read docs/V104A_RUN.md. No external replication. Retain the original gates.

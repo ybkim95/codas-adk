@@ -36,3 +36,74 @@ def test_ranks():
     for j in [0,17,34]:
         for k in range(3):
             assert np.allclose(a[j,k],spearmanr(*x[:,j,:,k].T)[0])
+
+def test_external_calendar_gaps_and_conflicts():
+    from scripts.aou.m01_lifesnaps import collect,evaluate
+    import pytest
+    rec=[(0,'2021-01-01T00:00:00','0'),(0,'2021-01-01T00:00:00','3'),
+         (0,'2021-01-01T00:00:00','0'),(0,'2021-04-22T00:01:00','72')]
+    traces,q=collect(rec)
+    assert q['conflict_minutes']==1 and q['duplicate_rows']==2
+    assert traces[0][min(traces[0])][0]==254
+    r=evaluate(rec)
+    assert r['reaches_day112']==1 and r['primary']=={'n':0}
+    with pytest.raises(ValueError):
+        collect(rec[-1:])
+    with pytest.raises(ValueError):
+        collect([(0,'2021-01-01T00:00:32','0')])
+
+def test_external_day_112_boundary():
+    from scripts.aou.m01_lifesnaps import evaluate
+    from datetime import date,timedelta
+    def day(i):
+        stamp=(date(2020,1,1)+timedelta(days=i)).isoformat()
+        for j in range(600):
+            yield 0,f'{stamp}T{j//60:02}:{j%60:02}:00',str(80 if j%20>=10 else 0)
+    # one week of each parity in each half
+    for offset,want in [(105,1),(106,0)]:
+        ix=[*range(14),*range(84,91),*range(offset,offset+7)]
+        r=evaluate(row for i in ix for row in day(i))
+        assert r['primary']['n']==want
+
+
+def test_matching_bound():
+    from scripts.aou.v104_h1_bound import maximum,person
+    from scripts.aou.v104_measure import match
+    # Late 1 can match either early start, late 2 only the first.
+    days=np.array([0,7,56,63])
+    hours=np.array([23,23,1,1])*60
+    steps=np.zeros((4,10))
+    steps[:,5:]=np.array([80,94,85,75])[:,None]
+    ev=(days,hours,steps,np.full_like(steps,90),np.ones(4,bool))
+    ok=np.ones(112,bool)
+    assert match(ev,ok)['n']==1 and maximum(ev,ok)==2
+    days[-1]+=1
+    assert maximum(ev,ok)==1
+    s=np.zeros((112,1440),np.uint8)
+    s[:,60:65]=80
+    h=np.full_like(s,90)
+    assert person(h,s).all()
+    h[56:]=255
+    assert not person(h,s).any()
+
+def test_persistent_measurement_boundaries():
+    from codas.aou.scientific_memory import research_brief
+    for target in ['hba1c','HbA1c','unknown']:
+        s=research_brief(target)
+        assert 'M02 maximum H1' in s and 'LifeSnaps v4 failed' in s
+        assert 'FAM_PRIMARY_H1_H2_HOLM2' in s
+    assert '10.1249/MSS.0000000000004111' in research_brief('HbA1c')
+
+def test_public_bson_uses_only_minute_steps():
+    import io,pytest
+    from scripts.aou.m01_lifesnaps import steps
+    bson=pytest.importorskip('bson')
+    v={'type':'steps','id':1,'data':{'dateTime':'2020-02-29T10:10:00','value':'0'}}
+    doc=bson.BSON.encode(v)
+    other=bson.BSON.encode(dict(v,type='calories'))
+    class Tiny(io.BytesIO):
+        def read(self,n):
+            return super().read(17)
+    assert list(steps(Tiny(other+doc+other)))==[(1,'2020-02-29T10:10:00','0')]
+    with pytest.raises(ValueError):
+        list(steps(Tiny(doc[:-1])))

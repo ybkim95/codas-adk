@@ -35,3 +35,26 @@ It has no cloud calls. query_costs.csv contains internal job IDs. Standard rates
 - Future agents must retain all failed hypotheses, attempt counts and measurement gates. Explicitly
   distinguish investigator design, deterministic software evaluation and autonomous model proposals.
   Do not elevate a marker on a post hoc analysis. Do not treat journal prestige as validation.
+
+## Closed measurement follow-ups M01 and M02
+
+M01 (protocol 8d3a4d5, pooled count implementation fc2c93c) reproduced H2 and both
+split values in Workbench before changing the time ordering. On the common subset,
+chronological ordering gave the largest agreement among 35 paired-week assignments
+for both metrics. Duration change remained less consistent than volume change.
+Do not infer a p-value, a biological mechanism or HbA1c validity. This is exploratory.
+The independent-source support check on LifeSnaps v4 (Yfantidou et al., Zenodo
+10.5281/zenodo.7229547, CC BY 4.0) counted 71 with steps, 16 full and 13 split eligible,
+5 also spanning through day 112. It stopped before correlation per the exploratory
+minimum of 20. The original 100-person advancement threshold is unchanged. Do not
+compress gaps or use a shorter window as replication. No cross-study linkage.
+Reproduce outside Workbench with pymongo for BSON and python -m scripts.aou.m01_lifesnaps
+/path/to/rais_anonymized.zip on the published v4 file. This prints aggregate counts only.
+
+M02 (05f8438) replicated H1 greedy support for every participant. Even maximum
+cardinality under the original edge constraints cannot reach the minimum 100, including
+before restricting to observed outcomes. Keep H1 unresolved and closed on this cohort.
+For any future new design, evaluate maximum feasible matching before scoring, define
+pair selection and costs independently and check coverage on both splits.
+Workbench posthoc_order.json and posthoc_h1bound.json are separate from the original
+manifest. Neither diagnostic changes the primary graph. No new BigQuery jobs.

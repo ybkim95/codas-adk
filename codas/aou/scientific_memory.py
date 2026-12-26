@@ -11,11 +11,19 @@ RULES = (
     "H1 matched five-minute cost lacked paired support. H2 RMST change failed repeatability and incremental prediction. "
     "Preserve both in FAM_PRIMARY_H1_H2_HOLM2. Reopening requires a distinct measurement test and new evidence. "
     "High repeatability of a person-level mean does not validate changes. Test both estimands on held-out days. "
+    "M01 paired-week order tests are exploratory. Compare duration and volume changes on identical days. "
+    "Stable between-person differences can raise level agreement. Temporal structure is not clinical validity. "
+    "LifeSnaps v4 failed M01 split support. Do not call this replication. "
+    "M02 maximum H1 matching cannot reach 100. Check feasible support before scoring any new design. "
     "Before omics integration check temporal overlap, technical replicates, known exclusions and external compatibility. "
     "Do not reopen the sealed partition or present adaptive discovery as independent replication."
 )
 # Explicit evidence boundaries matter more than citation counts or journal prestige.
 PRIORS = (
+    ("10.1038/s41467-026-78529-2", "AoU Fitbit + EHR, longitudinal PheWAS", "Associations depend on averaging window",
+     "Compare multi-window volume and peak cadence before novelty claims. Overlap precludes replication."),
+    ("10.1249/MSS.0000000000004111", "Adults with free-living video reference", "Count accuracy does not guarantee bout accuracy",
+     "Check device and time resolution, then validate starts, duration and change separately against a criterion."),
     ("10.1038/s41746-021-00541-1", "Adults with prediabetes", "Activity data improved prediction of glycemic change",
      "Test against strong baseline history. Different cohorts, exposure protocols and endpoints limit transfer."),
     ("PMID:29858465", "Adults, walking cadence review", "Cadence is an imperfect proxy for exertion",

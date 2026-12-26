@@ -5,3 +5,5 @@ freeze the first eligible index before attaching follow-up, and never promote cl
 Check the active code version in Workbench before attributing any result to a local fix.
 
 Read docs/V104A_RUN.md and protocols/v104a_locked.md. Do not restart the closed V10.4a extraction.
+
+M01 and M02 are closed. Read docs/V104A_RUN.md. No external replication. Retain the original gates.
