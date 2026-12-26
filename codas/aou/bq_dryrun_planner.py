@@ -3,7 +3,7 @@
 Strictly implements Section A & Section 0.7 of the CoDaS V10.1–V10.3 Fresh-Session Brief:
 1. Prepares parameterized SQL locally first for 5 distinct scopes:
    - ``steps_only`` (``steps_intraday`` pre-index discovery scan),
-   - ``hr_only`` (``heart_rate_minute_level`` pre-index discovery scan),
+   - ``hr_only`` (``heart_rate_intraday`` pre-index discovery scan),
    - ``joint_aligned`` (deduplicated joint minute HR + steps alignment for H1 & H2),
    - ``minimum_hba1c_pilot`` (smallest decisive H1+H2 pilot: discovery participants with >=2 pre-index HbA1c labs
      over E=[-112,-56) and L=[-56,0) days),
@@ -13,7 +13,7 @@ Strictly implements Section A & Section 0.7 of the CoDaS V10.1–V10.3 Fresh-Ses
    - Per Section A: *"A WHERE clause or ID join on a broad mixed table is insufficient evidence of isolation.
      If safe dry run cannot be proved, give an unsubmitted SQL template and missing prerequisites."*
    - Broad mixed CDR datasets (e.g. ``C2025Q4R6`` holding both Share A discovery and Share B sealed holdout rows
-     in unpartitioned ``heart_rate_minute_level`` / ``steps_intraday``) are blocked fail-closed BEFORE any network
+     in unpartitioned ``heart_rate_intraday`` / ``steps_intraday``) are blocked fail-closed BEFORE any network
      call unless ``independently_isolated_discovery_dataset=True`` is attested.
 3. Hardened ``StrictDryRunBigQueryWrapper`` (tested against mocks):
    - Forces ``dry_run=True`` and ``use_query_cache=False``.
@@ -158,7 +158,7 @@ hr_dedup AS (
     TIMESTAMP_TRUNC(CAST(h.datetime AS TIMESTAMP), MINUTE) AS minute_ts,
     DATE(CAST(h.datetime AS TIMESTAMP)) AS wear_date,
     AVG(CAST(h.heart_rate_value AS FLOAT64)) AS hr_bpm
-  FROM `{dataset_placeholder}.heart_rate_minute_level` h
+  FROM `{dataset_placeholder}.heart_rate_intraday` h
   JOIN person_date_span pds
     ON pds.person_id = h.person_id
    AND DATE(CAST(h.datetime AS TIMESTAMP)) >= pds.min_date
@@ -198,7 +198,7 @@ hr_dedup AS (
     TIMESTAMP_TRUNC(CAST(h.datetime AS TIMESTAMP), MINUTE) AS minute_ts,
     DATE(CAST(h.datetime AS TIMESTAMP)) AS wear_date,
     AVG(CAST(h.heart_rate_value AS FLOAT64)) AS hr_bpm
-  FROM `{dataset_placeholder}.heart_rate_minute_level` h
+  FROM `{dataset_placeholder}.heart_rate_intraday` h
   JOIN person_date_span pds
     ON pds.person_id = h.person_id
    AND DATE(CAST(h.datetime AS TIMESTAMP)) >= pds.min_date
@@ -365,16 +365,15 @@ def build_deduplicated_minute_pilot_cost_and_feasibility_plan(
             ],
         }
 
-    # Analytical columnar byte model for AoU Controlled Tier C2025Q4R6 (~45k-58k Fitbit wearers, ~24B-42B minute HR rows,
-    # ~18B-34B nonzero/logged step rows; 24 bytes/row across 3 columns person_id INT64 + datetime TIMESTAMP + value FLOAT64/INT64)
-    unpartitioned_cdr_estimates = {
-        "measurement_labs_cte": _cost_band(18.0, 32.0, 55.0),
-        "1_steps_only_raw_cdr_scan": _cost_band(420.0, 640.0, 880.0),
-        "2_hr_only_raw_cdr_scan": _cost_band(540.0, 820.0, 1120.0),
-        "3_joint_aligned_deduplicated_single_pass": _cost_band(950.0, 1440.0, 1960.0),
-        "4_minimum_hba1c_pilot_on_unpartitioned_cdr": _cost_band(950.0, 1440.0, 1960.0),
-        "5_full_6endpoint_deduplicated_single_pass_on_unpartitioned_cdr": _cost_band(960.0, 1460.0, 1990.0),
-        "naive_non_deduplicated_sum_if_6_endpoints_run_separately_WARNING": _cost_band(5700.0, 8640.0, 11760.0),
+    # Rounded observations, not bounds on future SQL or authorization to spend.
+    reference = {
+        "dataset": "C2025Q4R6",
+        "region": "us-central1",
+        "hr_projected_gib": 2653.052,
+        "steps_projected_gib": 2794.348,
+        "v104a_hba1c_single_pass_gib": 5475.021,
+        "v104a_reference_usd": round(5475.021 / 1024 * usd_per_tib, 2),
+        "scope": "Historical metadata only. Dry-run the exact SQL and verify cumulative limits before execution.",
     }
 
     # Post-isolation estimates once a discovery-only `person_id`-clustered staging table exists (scans ONLY eligible discovery IDs!)
@@ -390,7 +389,7 @@ def build_deduplicated_minute_pilot_cost_and_feasibility_plan(
         "live_bigquery_jobs_submitted_in_this_session": 0,
         "live_dry_run_status": "WITHHELD_FAIL_CLOSED_SHARED_MIXED_CDR",
         "why_live_dry_run_withheld": (
-            "AoU Controlled Tier C2025Q4R6 `measurement`, `heart_rate_minute_level`, and `steps_intraday` are broad "
+            "AoU Controlled Tier C2025Q4R6 `measurement`, `heart_rate_intraday`, and `steps_intraday` are broad "
             "mixed tables containing both Share A (discovery) and Share B (sealed holdout) participants without physical "
             "share partitioning. Per Section A, a WHERE clause or ID join on a broad mixed table is insufficient evidence "
             "of physical isolation; therefore 0 queries (and 0 mixed-table dry runs) were submitted."
@@ -403,23 +402,18 @@ def build_deduplicated_minute_pilot_cost_and_feasibility_plan(
             "pricing_model": "Google Cloud BigQuery On-Demand Analysis list price",
             "rate_usd_per_tib": usd_per_tib,
             "currency": "USD",
-            "region": "US multi-region / Verily AoU Workbench Controlled Tier",
+            "region": "us-central1 for the V10.4a reference only",
             "query_cache_assumed": False,
             "uncertainty_drivers": [
                 "Actual C2025Q4R6 total Fitbit intraday row count across WEAR + BYOD participants",
-                "Whether `heart_rate_minute_level` and `steps_intraday` have hidden `person_id` clustering in C2025Q4R6 (BigQuery dry_run always reports upper-bound full-partition bytes even when clustering reduces actual billed bytes)",
-                "One-retry allowance for transient Workbench/BigQuery slot preemption",
+                "Whether `heart_rate_intraday` and `steps_intraday` have hidden `person_id` clustering in C2025Q4R6 (BigQuery dry_run always reports upper-bound full-partition bytes even when clustering reduces actual billed bytes)",
+                "Recover submitted jobs by ID. Never assume a second scan fits the budget.",
             ],
         },
         "analytical_byte_and_cost_estimates": {
-            "direct_on_unpartitioned_cdr_upper_bound": unpartitioned_cdr_estimates,
+            "historical_scan_reference": reference,
             "if_pre_isolated_and_clustered_by_discovery_person_id": isolated_clustered_estimates,
-            "deduplication_note": (
-                "Because unpartitioned BigQuery scans full referenced columns once per query regardless of whether 1,440 "
-                "or 14,500 discovery IDs are joined, running 6 endpoints separately would bill ~6x (~$54 USD), whereas a "
-                "single deduplicated discovery pass scans `heart_rate_minute_level` and `steps_intraday` ONCE (~1.44 TiB "
-                "expected, ~$9.00 USD)."
-            ),
+            "deduplication_note": "Reuse a single validated discovery extract. Participant filters alone may not reduce scan bytes.",
         },
         "recommended_minimum_decisive_pilot": {
             "scope": "4_minimum_hba1c_pilot_one_index_per_person",
@@ -429,9 +423,7 @@ def build_deduplicated_minute_pilot_cost_and_feasibility_plan(
                 "`Δactive_HR` vs `Δquiet_HR` decomposition) and H2 (`P_i = RMST_E(10) - RMST_L(10)` active-spell survival) "
                 "on the exact primary 180d±30d HbA1c endpoint."
             ),
-            "recommended_per_job_max_bytes_billed_cap_tib": 2.2,
-            "recommended_cumulative_cap_including_one_retry_tib": 4.4,
-            "recommended_cumulative_cap_usd": round(4.4 * usd_per_tib, 2),
+            "authorization": "Require an explicit run-specific budget and fail closed above it. No default retry.",
         },
         "unsubmitted_parameterized_sql_templates": {
             k: {

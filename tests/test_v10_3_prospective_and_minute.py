@@ -218,7 +218,7 @@ def test_minute_pilot_sql_firewall_and_discriminating_falsification(tmp_path):
         output_root=str(tmp_path / "out"),
         audit_log_path=str(tmp_path / "out" / "access_audit.jsonl"),
         approved_code_dirs=(str(Path(__file__).resolve().parents[1]),),
-        approved_bigquery_tables=("wb-test.C2025Q4R6.measurement", "wb-test.C2025Q4R6.heart_rate_minute_level", "wb-test.C2025Q4R6.steps_intraday"),
+        approved_bigquery_tables=("wb-test.C2025Q4R6.measurement", "wb-test.C2025Q4R6.heart_rate_intraday", "wb-test.C2025Q4R6.steps_intraday"),
         allow_paid_bigquery=False,
     )
     pol = DiscoveryOnlyPolicy(manifest)

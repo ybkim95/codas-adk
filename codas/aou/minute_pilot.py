@@ -83,7 +83,7 @@ def build_minute_pilot_discovery_sql(
     spec: cohort.CohortSpec,
     cdr: str,
     *,
-    hr_table: str = "heart_rate_minute_level",
+    hr_table: str = "heart_rate_intraday",
     hr_time_col: str = "datetime",
     hr_val_col: str = "heart_rate_value",
     steps_table: str = "steps_intraday",
@@ -294,7 +294,7 @@ def dry_run_minute_pilot_on_bigquery(
         "server_side_discovery_filter_present": cohort.discovery_condition(spec) in sql or "@holdout_permille" in sql,
         "paid_shared_table_execution_status": "BLOCKED" if paid_blocked or (policy is None) else "PENDING_AUTHORIZATION",
         "paid_block_reason": paid_block_reason or (
-            "Shared raw minute tables (heart_rate_minute_level, steps_intraday) lack pre-extracted discovery-only "
+            "Shared raw minute tables (heart_rate_intraday, steps_intraday) lack pre-extracted discovery-only "
             "partitioning and explicit billable cap approval (§0.7)."
         ),
         "sql_preview_lines": len(sql.splitlines()),

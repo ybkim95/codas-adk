@@ -143,7 +143,7 @@ DATA_RESOLUTION_DICTIONARY: dict[str, dict[str, Any]] = {
         ],
     },
     "aligned_minute_steps_and_hr": {
-        "physical_tables": ["heart_rate_minute_level + steps_intraday (deduplicated 1-min aligned stream on >=600 HR-min days)"],
+        "physical_tables": ["heart_rate_intraday (legacy heart_rate_minute_level) + steps_intraday (deduplicated 1-min aligned stream on >=600 HR-min days)"],
         "timestamp_granularity": "1 minute",
         "contains_ordered_intraday_arrays": True,
         "allowed_inferences": [

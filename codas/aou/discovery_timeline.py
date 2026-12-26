@@ -36,7 +36,7 @@ def availability(columns):
     groups = {
         "clinical_history": ["measurement","drug_exposure","visit_occurrence","condition_occurrence"],
         "activity_and_wear": ["activity_summary","heart_rate_summary","sleep_daily_summary"],
-        "minute_pair": ["heart_rate_minute_level","steps_intraday"],
+        "minute_pair": ["heart_rate_intraday" if "heart_rate_intraday" in present else "heart_rate_minute_level","steps_intraday"],
         "context": ["person","observation","survey_conduct","sleep_level"],
     }
     return {role:{name: name in present for name in names} for role,names in groups.items()}
