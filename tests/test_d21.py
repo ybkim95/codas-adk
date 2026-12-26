@@ -80,3 +80,11 @@ def test_quality():
     assert reason(dict(xs=200,xb=210,onset=710,finish=920))=='late'
     assert reason(dict(xs=400,xb=450,onset=-20,finish=430))=='valid'
     assert reason(dict(xs=None,xb=450,onset=-20,finish=430))=='missing'
+def test_granularity():
+    from codas.core.sleep_units import validate_sleep_fields,main_quality
+    from scripts.aou.d21_diag import reason
+    with pytest.raises(ValueError):validate_sleep_fields('total_minute_asleep','total_time_in_bed',unit='daily',compare_clock=True)
+    with pytest.raises(ValueError):validate_sleep_fields('minute_asleep','total_time_in_bed',unit='main_log',compare_clock=False)
+    r=dict(xs=460,xb=540,sl=360,bed=410,onset=-10,finish=400)
+    assert reason(r)=='length' and main_quality(r)=='valid'
+    assert main_quality(dict(r,bed=None))=='missing'
