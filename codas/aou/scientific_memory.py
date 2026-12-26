@@ -34,6 +34,13 @@ RULES = (
     "D08 ED vs outpatient contrasts missed thresholds. Never promote the ED-only observation. "
     "D09 low steps and high zone totals can coexist. Inspect zeros and coverage separately. "
     "Use design_preflight before new paired studies and check all required controls. "
+    "D10/D12 showed that even 1440 explicit zero-step minutes can conflict with a daily total >=1000. "
+    "Do not label this rest. Audit whole-day concordance and missingness within one bundle. "
+    "Day-wide checks must stay out of earlier same-day predictors. Report attrition and retain raw zero observations. "
+    "D12 reserved sensors used for measurement only. Zone-duration means cannot certify HR coverage. "
+    "The tail discrepancy passed but the median threshold failed. Do not reopen the combined gate. "
+    "D11 P02 beta-blocker versus ACEI/ARB log zone-minus-step contrast failed. Check component estimates, "
+    "baseline differences and pre-record trends. A first EHR record cannot establish treatment initiation. "
     "Before omics integration check temporal overlap, technical replicates, known exclusions and external compatibility. "
     "Do not reopen the sealed partition or present adaptive discovery as independent replication."
 )

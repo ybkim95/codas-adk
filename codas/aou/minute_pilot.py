@@ -7,7 +7,7 @@ Implements:
    (``dry_run_minute_pilot_on_bigquery``) while keeping paid shared-table execution fail-closed BLOCKED
    unless explicitly authorized.
 2. Minute-level join deduplication & minute-count conservation audit (``deduplicate_and_align_minute_streams``),
-   separating true zero-step stationary wear (valid HR in [30, 220] bpm with 0 steps) from nonwear, with
+   distinguishing recorded zeros with HR from missing observations and flagging all-zero days, with
    zero calendar weekday/seasonality claims on date-shifted All of Us timestamps.
 3. Label-blind free-living walking bout extractor (``extract_free_living_walking_bouts``) and outcome-blind
    measurement-quality sensitivity grid (duration 3/5/8 min, cadence 50/60/80 steps/min, alignment -1/0/+1 min,
@@ -99,8 +99,8 @@ def build_minute_pilot_discovery_sql(
       and ``steps_dedup`` so sealed participants are excluded at scan/filter time (ZERO client-side filtering!).
     - Truncates timestamps to 1-minute boundaries and deduplicates duplicate ``(person_id, minute_ts)`` rows
       before joining HR and steps so duplicate intraday sync rows cannot multiply minute counts.
-    - Restricts HR to physiologically plausible ``[30, 220]`` bpm, distinguishes worn zero-step minutes
-      (valid HR + 0 steps) from nonwear, enforces ``>= min_hr_minutes_per_day`` (default 600 = 10h/day),
+    - Restricts HR to physiologically plausible ``[30, 220]`` bpm, distinguishes recorded zero-step minutes
+      (valid HR + 0 steps) from missing steps, enforces ``>= min_hr_minutes_per_day`` (default 600 = 10h/day),
       and aggregates strictly pre-index ``[-112, -56)`` and ``[-56, 0)`` windows without reading future labels!
     """
     spec.validate()
@@ -211,7 +211,8 @@ aligned_worn_minutes AS (
     EXTRACT(HOUR FROM hd.minute_ts) AS clock_hour,
     hd.hr_bpm,
     sd.steps_per_min AS steps_per_min,
-    (sd.steps_per_min IS NOT NULL AND sd.steps_per_min = 0.0) AS is_confirmed_worn_zero_step,
+    (sd.steps_per_min IS NOT NULL AND sd.steps_per_min = 0.0) AS recorded_zero_step,
+    MAX(sd.steps_per_min) OVER(PARTITION BY hd.person_id,hd.wear_date) AS day_max_joint_steps,
     hd.raw_hr_rows,
     COALESCE(sd.raw_step_rows, 0) AS raw_step_rows
   FROM hr_dedup hd
@@ -229,9 +230,10 @@ SELECT
   SUM(awm.raw_hr_rows) AS source_hr_rows_before_dedup,
   SUM(awm.raw_step_rows) AS source_step_rows_before_dedup,
   COUNTIF(awm.steps_per_min IS NULL) AS missing_steps_with_hr,
-  COUNTIF(awm.is_confirmed_worn_zero_step) AS worn_zero_step_minutes,
+  COUNTIF(awm.recorded_zero_step) AS recorded_zero_minutes_with_hr,
+  COUNT(DISTINCT IF(awm.day_max_joint_steps = 0, awm.wear_date, NULL)) AS zero_only_joint_days,
   COUNTIF(awm.steps_per_min >= 60.0) AS cadence_ge60_minutes,
-  AVG(IF(awm.steps_per_min <= 10.0, awm.hr_bpm, NULL)) AS quiet_worn_hr_mean,
+  AVG(IF(awm.day_max_joint_steps > 0 AND awm.steps_per_min <= 10.0, awm.hr_bpm, NULL)) AS quiet_worn_hr_mean,
   AVG(IF(awm.steps_per_min BETWEEN 60.0 AND 90.0, awm.hr_bpm, NULL)) AS matched_60_90_cadence_hr_mean
 FROM eligible_index_occasions eio
 JOIN aligned_worn_minutes awm
@@ -307,9 +309,12 @@ def deduplicate_and_align_minute_streams(
     *,
     min_hr_minutes_per_day: int = 600,
     alignment_shift_min: int = 0,
+    same_bundle_daily: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """Deduplicate minute HR and step streams, verify minute-count conservation, separate confirmed worn
-    zero-step minutes from nonwear, and enforce daily HR wear eligibility (>= 600 min/day default)."""
+    """Deduplicate minute HR and step streams, audit coverage and quarantine zero-only joint days.
+    Completed days only. Day-wide checks must never feed a same-day predictor.
+    Supply optional person_id, day_idx, daily_steps only from this extraction.
+    Legacy worn_* fields count recordings and cannot certify wear or rest."""
     hr = raw_hr_df.copy()
     st = raw_steps_df.copy()
 
@@ -358,15 +363,40 @@ def deduplicate_and_align_minute_streams(
     assert n_union == (n_active + n_zero_worn + n_nonwear + unknown), "Minute conservation violation!"
 
     worn = union.loc[has_hr].copy()
-    # HR-only minutes count for HR wear time, never for observed steps.
+    # D10/D12. An entire day of recorded zeros can conflict with a high daily total.
+    # Do not change zeros inside informative days or infer which source is correct.
+    keys = ["person_id","day_idx"]
+    peak = worn.groupby(keys)["steps"].transform("max")
+    zero_only = peak.eq(0)
+    quarantined = zero_only.copy()
+    conflict_days = None
+    if same_bundle_daily is not None:
+        if alignment_shift_min != 0:
+            raise ValueError("Unshifted daily comparisons only")
+        summary = same_bundle_daily[keys + ["daily_steps"]].copy()
+        if summary[keys].isna().any().any() or summary.duplicated(keys).any():
+            raise ValueError("Require one summary per complete day key")
+        summary["daily_steps"] = pd.to_numeric(summary["daily_steps"], errors="raise")
+        if (summary.daily_steps.notna() & ~summary.daily_steps.between(0,45000)).any():
+            raise ValueError("Invalid daily step summary")
+        totals = union.groupby(keys)["steps"].sum(min_count=1).rename("observed").reset_index()
+        paired = totals.merge(summary, on=keys, how="inner", validate="1:1")
+        bad = paired.loc[(paired.observed < 100) & (paired.daily_steps >= 1000),keys]
+        conflict_days = len(bad)
+        quarantined |= pd.MultiIndex.from_frame(worn[keys]).isin(pd.MultiIndex.from_frame(bad))
     worn["is_worn_zero_step"] = worn["steps"] == 0.0
     day_counts = worn.groupby(["person_id", "day_idx"])["hr_bpm"].transform("size")
     worn["day_hr_minutes"] = day_counts
-    eligible_worn = worn.loc[(worn["day_hr_minutes"] >= int(min_hr_minutes_per_day)) & worn["steps"].notna()].sort_values(
+    eligible_worn = worn.loc[~quarantined & (worn["day_hr_minutes"] >= int(min_hr_minutes_per_day)) & worn["steps"].notna()].sort_values(
         ["person_id", "minute_idx"]
     ).reset_index(drop=True)
 
     qc = {
+        "zero_only_joint_days": len(worn.loc[zero_only,keys].drop_duplicates()),
+        "low_minute_high_summary_days": conflict_days,
+        "quarantined_days": len(worn.loc[quarantined,keys].drop_duplicates()),
+        "recorded_zero_minutes_with_hr": n_zero_worn,
+        "wear_verified": False,
         "raw_hr_rows": n_raw_hr,
         "raw_step_rows": n_raw_st,
         "implausible_hr_rows_dropped": n_implausible_hr,
