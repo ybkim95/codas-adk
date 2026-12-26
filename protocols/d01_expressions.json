@@ -1,0 +1,163 @@
+[
+  {
+    "id": "D01",
+    "op": "coupling",
+    "a": "strain",
+    "b": "evening",
+    "sign": -1
+  },
+  {
+    "id": "D02",
+    "op": "coupling",
+    "a": "spread",
+    "b": "brisk",
+    "sign": -1
+  },
+  {
+    "id": "D03",
+    "op": "coupling",
+    "a": "dip",
+    "b": "floor",
+    "sign": -1
+  },
+  {
+    "id": "D04",
+    "op": "coupling",
+    "a": "burst",
+    "b": "night",
+    "sign": -1
+  },
+  {
+    "id": "D05",
+    "op": "coupling",
+    "a": "brisk",
+    "b": "strain",
+    "sign": -1
+  },
+  {
+    "id": "D06",
+    "op": "coupling",
+    "a": "burst",
+    "b": "dip",
+    "sign": -1
+  },
+  {
+    "id": "D07",
+    "op": "coupling",
+    "a": "evening",
+    "b": "floor",
+    "sign": -1
+  },
+  {
+    "id": "D08",
+    "op": "coupling",
+    "a": "spread",
+    "b": "night",
+    "sign": -1
+  },
+  {
+    "id": "D09",
+    "op": "coupling",
+    "a": "night",
+    "b": "evening",
+    "sign": -1
+  },
+  {
+    "id": "D10",
+    "op": "coupling",
+    "a": "spread",
+    "b": "floor",
+    "sign": -1
+  },
+  {
+    "id": "D11",
+    "op": "coupling",
+    "a": "strain",
+    "b": "peak",
+    "sign": -1
+  },
+  {
+    "id": "D12",
+    "op": "coupling",
+    "a": "burst",
+    "b": "volume",
+    "sign": -1
+  },
+  {
+    "id": "D13",
+    "op": "coupling",
+    "a": "strain",
+    "b": "dip",
+    "sign": -1
+  },
+  {
+    "id": "D14",
+    "op": "change",
+    "a": "burst",
+    "b": "none",
+    "sign": 1
+  },
+  {
+    "id": "D17",
+    "op": "coupling",
+    "a": "night",
+    "b": "peak",
+    "sign": -1
+  },
+  {
+    "id": "D22",
+    "op": "change",
+    "a": "strain",
+    "b": "none",
+    "sign": 1
+  },
+  {
+    "id": "D24",
+    "op": "coupling",
+    "a": "dip",
+    "b": "brisk",
+    "sign": -1
+  },
+  {
+    "id": "D25",
+    "op": "median",
+    "a": "floor",
+    "b": "none",
+    "sign": -1
+  },
+  {
+    "id": "D26",
+    "op": "iqr",
+    "a": "peak",
+    "b": "none",
+    "sign": 1
+  },
+  {
+    "id": "D28",
+    "op": "median",
+    "a": "brisk",
+    "b": "none",
+    "sign": -1
+  },
+  {
+    "id": "D29",
+    "op": "median",
+    "a": "evening",
+    "b": "none",
+    "sign": -1
+  },
+  {
+    "id": "D30",
+    "op": "iqr",
+    "a": "burst",
+    "b": "none",
+    "sign": -1
+  },
+  {
+    "id": "D32",
+    "op": "median",
+    "a": "dip",
+    "b": "none",
+    "sign": -1
+  }
+]
