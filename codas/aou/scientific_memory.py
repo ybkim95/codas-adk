@@ -17,6 +17,8 @@ RULES = (
     "M02 maximum H1 matching cannot reach 100. Check feasible support before scoring any new design. "
     "V10.4b requires both HR zone components. Compare simple persistence and no change on paired folds. "
     "Conflict checks must not discard people because of unrelated future observations. "
+    "E01 Stanford Phase 2 Fitbit ST has no explicit zero records in the parsed series. "
+    "Check zero encoding and actual per-person day coverage before computing bouts. Never fill absent minutes with zero. "
     "Before omics integration check temporal overlap, technical replicates, known exclusions and external compatibility. "
     "Do not reopen the sealed partition or present adaptive discovery as independent replication."
 )

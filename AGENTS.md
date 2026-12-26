@@ -11,3 +11,5 @@ Read docs/V104A_RUN.md before AoU work. V10.4a is closed to new charges. Preserv
 M01 and M02 are closed. Read docs/V104A_RUN.md. No external replication. Retain the original gates.
 
 Read docs/V104B_REVIEW.md for corrections. Do not re-score or overwrite the closed discovery files.
+
+Read docs/E01.md. Closed external source E01 failed zero encoding. Never replace absent step records with rest.
