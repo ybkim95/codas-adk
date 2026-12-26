@@ -63,3 +63,11 @@ scoring or threshold changes. Keep response files separate at acquisition.
 Measure candidate overlap before outcomes. When comparing correlated endpoints
 use paired intervals, target association and held-out gain separately.
 Do not count a concurrent symptom association as prospective prediction.
+
+Read docs/D18.md. Keep map18, mood18 and ten earlier D02 receipts.
+D18 first COPE outcome has been scored once in D04 reserved. Keep it
+closed. No internal follow-up outcomes. No rescue of D17 or D18.
+Check response scores by label, never ID order. Check change repeatability
+separately before scoring. Compare full precision before display rounding.
+Require coherent probe, rival, falsifier and claim. Count critiques,
+repairs and researcher-defined transfers apart from model proposals.
