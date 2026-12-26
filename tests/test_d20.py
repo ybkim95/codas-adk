@@ -88,3 +88,12 @@ def test_no_advanced_recovery(monkeypatch,tmp_path):
     monkeypatch.setattr(e,'verify',lambda:None)
     (tmp_path/'dev_events.jsonl').write_text('other')
     with pytest.raises(ValueError,match='advanced'):e.score('dev',tuple(a.SPECS))
+
+def test_independent_partial():
+    from scripts.aou.d20_audit import partial
+    rng=np.random.default_rng(2001)
+    n=180
+    x=np.c_[rng.normal(size=(n,11)),np.ones(n)]
+    b=rng.integers(0,2,n)
+    y=rng.normal(size=(n,5))
+    np.testing.assert_allclose(partial(x,b,y,e.Z),e.fit(x,b,y),atol=1e-10)
