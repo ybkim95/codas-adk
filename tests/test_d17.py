@@ -30,3 +30,29 @@ def test_qc():
     a[0,:15]=np.nan
     assert not mask(a,p,'main')[0][0]
     assert np.array_equal(design(a,p)[1],design(a,p.assign(fatigue=4))[1])
+
+def test_signed_and_jackknife():
+    from scripts.aou.d17_eval import effect,intervals
+    r=np.random.default_rng(17)
+    x,z,y=r.normal(size=(300,4)),r.normal(size=300),r.normal(size=(300,2))
+    y[:,0]+=.55*z
+    b,inf=effect(x,y,z)
+    assert intervals(x,y,z)[2,1]>0
+    assert np.allclose(inf.mean(0),0)
+    deleted=[]
+    for i in range(len(y)):
+        k=np.arange(len(y))!=i
+        deleted.append(effect(x[k],y[k],z[k])[0])
+    assert np.allclose(np.std(deleted,0)*(len(y)-1),inf.std(0),rtol=.06)
+    assert np.allclose(effect(x,y[:,::-1],z)[0][2],-b[2])
+def test_contrast():
+    from scripts.aou.d17_eval import screen
+    a,p=fixture(1100)
+    r=np.random.default_rng(1702)
+    k,x,z,_,_=design(a,p)
+    y=r.integers(0,5,(len(p),2)).astype(float)
+    y[k,0]=np.clip(np.rint((z[:,1]-z[:,1].mean())/z[:,1].std()+1.25),0,4)
+    data=(a,p,y,[.6]*3)
+    assert screen(data)['results']['P11']['passed']
+    y[:,1]=y[:,0]
+    assert not screen(data)['results']['P11']['passed']
