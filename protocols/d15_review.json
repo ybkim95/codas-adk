@@ -1,0 +1,90 @@
+{
+  "P00": {
+    "digest": "7441112717d7f5e9955e8f5e34529df4f13d2d7524aa934cd7da4e67bda90865",
+    "decision": "reject",
+    "prose_direction": 1,
+    "source": true,
+    "formula": true,
+    "timing": true,
+    "comparison": false,
+    "falsifier": false,
+    "reason": "No comparison with baseline. A strong opposite prediction is information."
+  },
+  "P01": {
+    "digest": "00b180b141181d340ec74e9abad7222f7f4ea699edc061f75bf62f7c9f786702",
+    "decision": "reject",
+    "prose_direction": -1,
+    "source": true,
+    "formula": true,
+    "timing": true,
+    "comparison": false,
+    "falsifier": false,
+    "reason": "Dip raises risk reverses sign."
+  },
+  "P02": {
+    "digest": "ea2c9cb1166de48f7cc1317d28728ab594098be70de47f8ac74e2d5479a49e51",
+    "decision": "reject",
+    "prose_direction": -1,
+    "source": true,
+    "formula": true,
+    "timing": true,
+    "comparison": false,
+    "falsifier": false,
+    "reason": "Stable people alone cannot test incremental value."
+  },
+  "P03": {
+    "digest": "fac500aadce17a9543722973cfa0112102af3b2ff42a591fafb51d563a470e5c",
+    "decision": "reject",
+    "prose_direction": -1,
+    "source": true,
+    "formula": true,
+    "timing": true,
+    "comparison": false,
+    "falsifier": false,
+    "reason": "Sign not coherent with deep dip."
+  },
+  "P10": {
+    "digest": "5eb39ffc248849f2c48afc8f8d69f3d50366467882dd07611ddc0f0a5fc7c64a",
+    "decision": "reject",
+    "prose_direction": -1,
+    "source": true,
+    "formula": false,
+    "timing": true,
+    "comparison": false,
+    "falsifier": false,
+    "reason": "Sustained decline not captured by middle dip."
+  },
+  "P11": {
+    "digest": "7c5c05f01419066a8ba86dabdf19c2f7af17ff4da0890671ac97e1bd8e5e6a50",
+    "decision": "reject",
+    "prose_direction": -1,
+    "source": true,
+    "formula": true,
+    "timing": true,
+    "comparison": false,
+    "falsifier": false,
+    "reason": "Permuted underperformance is expected, not a falsifier."
+  },
+  "P12": {
+    "digest": "dc4f7ed175c2c1642a62f69a7c71f0c5ab9a0812d1c161a015384d80a90a4525",
+    "decision": "accept",
+    "prose_direction": -1,
+    "source": true,
+    "formula": true,
+    "timing": true,
+    "comparison": true,
+    "falsifier": true,
+    "reason": "Interpreted as observed gain no larger than order permutation conditional on baseline."
+  },
+  "P13": {
+    "digest": "10725f49d4bfb59ec225e1568e23bb1ed1655443980b734406e6aea86e94f0ed",
+    "decision": "reject",
+    "prose_direction": -1,
+    "source": true,
+    "formula": true,
+    "timing": true,
+    "comparison": false,
+    "falsifier": false,
+    "reason": "Marginal correlation inadequate."
+  }
+}
