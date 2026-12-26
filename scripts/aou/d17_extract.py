@@ -53,7 +53,7 @@ def sql(d):
         WHERE lower(cast(is_main_sleep as string)) in ('true','1') GROUP BY 1,2 HAVING count(*)=1),
     windows AS (
         SELECT a.pid,a.fatigue,a.limitation,a.age,a.female,extract(year from a.idx) yr,extract(month from a.idx) mo,
-        to_json_string(array_agg(struct(date_diff(a.idx,b.dt,DAY) lagday,b.st,b.lt,b.mv,h.wear,s.sl,s.bed))) days_json
+        to_json_string(array_agg(struct(date_diff(a.idx,b.dt,DAY) AS lagday,b.st,b.lt,b.mv,h.wear,s.sl,s.bed))) days_json
         FROM anchors a JOIN act b USING(person_id) LEFT JOIN pulse h USING(person_id,dt)
         LEFT JOIN sleep_rows s USING(person_id,dt) WHERE date_diff(a.idx,b.dt,DAY) BETWEEN 1 AND 28
         AND a.fatigue IS NOT NULL AND a.limitation IS NOT NULL
