@@ -53,3 +53,11 @@ def test_pair():
     m[:,0]=False
     g=v.halves(m,z[0])
     np.testing.assert_allclose(g[:,1,:,1],z[0][:,56:].reshape(101,4,2,7,4)[:,:,1].mean((1,2))-z[0][:,:56].reshape(101,4,2,7,4)[:,:,1].mean((1,2)))
+
+def test_internal_check():
+    from scripts.aou.d19_internal import independent
+    a=sample(100)
+    ref=v.reliability(a,0)
+    independent(a,ref)
+    ref['change'][0]=0
+    with pytest.raises(ValueError):independent(a,ref)
