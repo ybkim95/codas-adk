@@ -52,7 +52,7 @@ def record_outcome(out_dir: str | Path, stem: str, label: str, state: dict[str, 
             "fitness": (s.get("evolution") or {}).get("fitness"),
         }
         for s in state.get("synthesized_phenotypes") or []
-        if s.get("code") and (s.get("reliability_icc") is None or float(s["reliability_icc"]) >= 0.4)
+        if s.get("code") and s.get("reliability_icc") is not None and float(s["reliability_icc"]) >= 0.4
     ]
     lessons = [
         mask_small_counts_in_text(str(item.get("lesson") if isinstance(item, dict) else item)[:300])
@@ -63,6 +63,11 @@ def record_outcome(out_dir: str | Path, stem: str, label: str, state: dict[str, 
         "stem": stem,
         "label": label,
         "validated": validated,
+        "negative_history": [
+            {"feature": h["feature"], "status": h["status"]}
+            for h in state.get("working_hypotheses") or []
+            if h.get("feature") and h.get("status") in ("CHALLENGED", "FALSIFIED", "CONCEDED")
+        ],
         "recipes": recipes,
         "lessons": [l for l in lessons if l],
     })
@@ -116,6 +121,12 @@ def summarize_for_prompt(out_dir: str | Path, *, exclude_stem: str | None = None
     if broad:
         lines.append("- Pleiotropic / general-health markers validated across >=3 outcomes (prioritise signals "
                      "independent of these): " + ", ".join(f"{f} ({n} outcomes)" for f, n in broad[:8]))
+    negatives = list(dict.fromkeys(
+        f"{e['stem']}/{h['feature']} ({h['status']})" for e in entries
+        for h in e.get("negative_history") or []))
+    if negatives:
+        lines.append("Prior challenges by outcome. Require a new test before revisiting. "
+                     "Do not transfer a rejection across outcomes: " + ", ".join(negatives[-12:]))
     if recipes_by_sha:
         top_recipes = sorted(recipes_by_sha.values(),
                              key=lambda r: float(r.get("fitness") or r.get("reliability_icc") or 0.0), reverse=True)[:4]

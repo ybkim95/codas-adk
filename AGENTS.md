@@ -1,0 +1,7 @@
+# CoDaS AoU discovery memory
+
+Read docs/V104_SCIENCE.md before changing a hypothesis, cohort, comparator, or claim.
+Treat C2025Q4R6 as historically exposed. Keep protected files and independent validation untouched.
+Use isolated discovery inputs only. Keep participant records and raw traces in Workbench.
+Run tests/test_v104_integrity.py and tests/test_mixed.py plus the affected V10 and agent tests.
+A synthetic pass is a software check. Never promote a finding without executed evidence.

@@ -328,7 +328,7 @@ def _publish(paths: dict[str, str], out: Path) -> dict[str, str]:
 
 
 # Session-state keys each phase publishes (the agents' output_key values plus the engine's records).
-STATE_KEYS = ("target_column", "confounder_columns", "excluded_columns", "context_columns", "exclusion_log",
+STATE_KEYS = ("research_brief", "target_column", "confounder_columns", "excluded_columns", "context_columns", "exclusion_log",
               "confounder_log", "hypotheses", "statistical_interpretation", "ml_interpretation", "critique",
               "defense", "mechanisms", "novelty", "strategy", "artifacts", "report", "rounds", "fact_sheet",
               "confirmation", "cohort_table", "analyses", "analyses_counts", "a_priori_hypotheses",
@@ -958,6 +958,16 @@ def _preflight_args(spec: CohortSpec, csv: Path) -> dict[str, Any]:
             "panel_csv": cohort.panel_path(csv), "heterogeneity": cohort.heterogeneity_columns(spec)}
 
 
+def _guard_historical_partition(cdr, spec, *, test_holdout, fresh_extract):
+    """C2025Q4R6 informed V10 design. No generic mixed-table or share-B reruns."""
+    name = (cdr or os.getenv("CODAS_AOU_CDR") or os.getenv("WORKSPACE_CDR") or "").strip().strip("`")
+    if name.upper().split(".")[-1] == "C2025Q4R6" and (
+            test_holdout or fresh_extract or spec.discovery_share != "A"
+            or spec.holdout_fraction != 0.5 or spec.split_salt != 0):
+        raise PermissionError("V10 historical CDR: use existing isolated discovery inputs only. "
+                              "No re-extraction, share swap, or automatic confirmation.")
+
+
 def run_spec(spec: CohortSpec, cdr: str | None = None, *, label: str | None = None, client: Any = None,
              out_dir: str | Path = DEFAULT_OUT_DIR, check_schema: bool = True, on_tool_call: Any = None,
              on_agent: Any = None, lessons: list[str] | None = None, test_holdout: bool = True,
@@ -972,6 +982,7 @@ def run_spec(spec: CohortSpec, cdr: str | None = None, *, label: str | None = No
     ``codas.aou.scenarios``) to use instead of extracting; ``extra_state`` goes to the agents' state (e.g. a
     ``round_limit``). ``scan_profile`` is the phenome scan's specificity of each feature it screened
     (``codas.aou.phenome.outcome_profile``); it joins the state after the agents, for the scorecard."""
+    _guard_historical_partition(cdr, spec, test_holdout=test_holdout, fresh_extract=csv is None)
     if csv is not None:
         return _run_tables(spec, Path(csv), cdr, label=label, out_dir=out_dir, on_tool_call=on_tool_call,
                            on_agent=on_agent, lessons=lessons, test_holdout=test_holdout, extra_state=extra_state,
@@ -1039,6 +1050,7 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
             f"intraday 48-bin hour-profile store = {'available (may call synthesize_phenotype(..., panel=\"hour\") with columns: ' + hour_st['hour_signals'] + ')' if has_hours else 'UNAVAILABLE'}. "
             + cap_mod.capability_prompt_note(cdr)
         )
+        from codas.aou.scientific_memory import research_brief
         from codas.core import world_model
 
         cross_mem = "\n\n".join(
@@ -1062,6 +1074,7 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
                                   # for the report; the goal states the rules without the sealed controls'
                                   "quality_rules": cohort.quality_rules(spec, negative_controls=True),
                                   "testable_predictions": testable_predictions(spec),
+                                  "research_brief": research_brief(spec.outcome.name),
                                   "domain_skill": skills.aou_wearable_skill(spec, label),
                                   **_day_state(csv), **hour_st,
                                   "months_csv_path": str(disc_months) if has_months else "",
@@ -1250,6 +1263,7 @@ def explore(
 
         client = bigquery.Client(project=os.getenv("GOOGLE_CLOUD_PROJECT") or None)
     cdr = resolve_cdr(cdr)
+    _guard_historical_partition(cdr, base, test_holdout=test_holdout, fresh_extract=True)
     first_job = len(cohort.QUERY_LOG)  # this run's BigQuery jobs, for the bytes-billed line
     base, failed_covariates = feas.verify_covariates(base, cdr, client, log)
     for name, reason in failed_covariates.items():

@@ -124,3 +124,21 @@ def test_panel_on_the_synthetic_cdr_recovers_the_planted_within_person_effect(mo
         import shutil
 
         shutil.rmtree(out_dir, ignore_errors=True)
+
+
+def test_v104_discovery_ehr_timeline_keeps_followup_without_future_wear():
+    from codas.aou.cohort import CohortSpec, build_panel_sql
+    from codas.aou.synthetic import SYNTHETIC_CDR, duckdb_query
+    con = _micro()
+    # Person 1 belongs to discovery. Add a later test after their last wear.
+    con.execute("INSERT INTO measurement VALUES (6,1,600,DATE '2023-12-01',7.5)")
+    spec = CohortSpec.from_dict({
+        "name": "pn", "design": "incident", "window_days": 30, "min_wear_days": 5,
+        "holdout_fraction": 0.5, "valid_day": {"column":"steps","min":100},
+        "panel":{"period_days":30,"min_days":10},
+        "outcome":{"kind":"measurement","name":"lab","concept_ids":[600]},
+        "wearables":[{"table":"activity_summary","date_column":"date","prefix":"act","columns":["steps"]}]})
+    df = duckdb_query(con)(None, *build_panel_sql(spec, SYNTHETIC_CDR, discovery_timeline=True))
+    assert df.sort_values("days_from_start").lab.tolist() == [6.,6.,7.5]
+    assert df.sort_values("days_from_start").index_wear_ok.tolist() == [1,1,0]
+    assert df.person_index.nunique() == 1

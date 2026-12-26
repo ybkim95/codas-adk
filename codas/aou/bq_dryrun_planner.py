@@ -236,7 +236,7 @@ SELECT
   IF(hd.wear_date < DATE_SUB(li.index_date, INTERVAL @half_window_days DAY), 'E_minus112_to_minus56', 'L_minus56_to_0') AS exposure_window,
   hd.minute_ts,
   hd.hr_bpm,
-  COALESCE(sd.steps_per_min, 0.0) AS steps_per_min
+  sd.steps_per_min AS steps_per_min
 FROM locked_indices li
 JOIN valid_wear_days vwd
   ON vwd.person_id = li.person_id

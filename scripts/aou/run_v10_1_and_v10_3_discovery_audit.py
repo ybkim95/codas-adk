@@ -6,9 +6,7 @@ Non-Negotiable Governance (§0.1–0.7 & §5):
 2. NEVER opens, stats, hashes, globs, or lists ``sealed/``, ``*holdout*``, ``holdout_ledger.jsonl``,
    ``*_confirmation.*``, ``*_state.json``, ``*_trace.*``, ``*_report.*``, ``world_model.sqlite``, or
    ``v10_reassessment_summary.json``. Every input file is explicitly allowlisted by exact filename.
-3. Executes ZERO billable BigQuery queries ($0.00). If ``--bigquery-dry-run-cdr`` is supplied on Workbench,
-   runs ONLY a free zero-row-read ``dry_run=True`` byte/cost estimation for the parameterized minute-pilot SQL
-   and keeps paid shared-table minute execution explicitly ``BLOCKED``.
+3. Executes ZERO billable BigQuery queries ($0.00). Builds analytical planning scenarios only. No live cost estimate.
 4. Enforces All of Us small-cell suppression (counts 1..20 masked to ``"<=20"``; zero person-level rows,
    zero dates, zero fitted weights exported).
 """
@@ -36,6 +34,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from codas.aou.scientific_memory import research_brief
 from codas.aou import bq_dryrun_planner, cohort, daystore, hourstore, minute_pilot
 from codas.aou.privacy import mask_small_counts
 from codas.core import (
@@ -274,7 +273,7 @@ def _plot_v10_3_tournament(tourn_hba1c: dict[str, Any], fig_path: Path) -> None:
     ax2.set_title("Paired Out-of-Fold MAE (Lower is Better)")
     ax2.grid(axis="x", alpha=0.25)
 
-    fig.suptitle("CoDaS V10.3 Leak-Free Prospective HbA1c (180d ± 30d) Prediction Tournament", fontsize=11.5, fontweight="bold")
+    fig.suptitle("CoDaS V10.3 Exploratory HbA1c (180d ± 30d) Prediction Tournament", fontsize=11.5, fontweight="bold")
     fig.tight_layout()
     fig.savefig(fig_path, dpi=180)
     plt.close(fig)
@@ -289,7 +288,7 @@ def _validate_master_evidence_consistency(cards: list[dict[str, Any]]) -> list[s
         verdict = c["overall_track_decision"]
         mandatory = c["mandatory_gates"]
         has_fail = any(v == "FAIL" for v in mandatory.values())
-        has_block = any(v == "BLOCKED" for v in mandatory.values())
+        has_block = not mandatory or any(v != "PASS" for v in mandatory.values())
         if verdict == "GO_FOR_FUTURE_REVIEW" and (has_fail or has_block):
             errors.append(f"{cid}: cannot be GO_FOR_FUTURE_REVIEW with failed/blocked mandatory gate {mandatory}")
         if c.get("evidence_status") == "SUPPORTED_FOR_CONFIRMATION" and (has_fail or has_block):
@@ -315,7 +314,7 @@ def main() -> int:
         "--bigquery-dry-run-cdr",
         type=str,
         default="",
-        help="Optional CDR dataset (e.g. wb-silky-artichoke-2408.C2025Q4R6) for FREE 0-row dry_run=True minute SQL estimation.",
+        help="Optional dataset metadata only. The audit never submits a live job.",
     )
     parser.add_argument("--hba1c-boot", type=int, default=2000)
     parser.add_argument("--rel-boot", type=int, default=200)
@@ -367,7 +366,7 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
     if src_manifest_path.exists():
         candidate_allow_files.append(str(src_manifest_path))
     for stem, _ in DISCOVERY_ENDPOINTS:
-        for ext in (".csv", ".panel.csv", ".qc.json", ".days.parquet", ".hours.parquet"):
+        for ext in (".csv", ".panel.csv", ".timeline.csv", ".qc.json", ".days.parquet", ".hours.parquet"):
             candidate_allow_files.append(str(data_dir / f"{stem}{ext}"))
 
     bq_tables: tuple[str, ...] = ()
@@ -761,10 +760,22 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
         # (§F: Predeclared ONE-INDEX-PER-PERSON primary, all_valid & non_overlapping sensitivities!)
         # ---------------------------------------------------------------------
         hba1c_panel = loaded_panels["hba1c"]
+        timeline_path = data_dir / "v7_hba1c.timeline.csv"
+        independent = timeline_path.exists()
+        if independent:
+            hba1c_panel = pd.read_csv(timeline_path)
+            if (hba1c_panel.empty or not hba1c_panel["discovery_timeline_v1"].eq(1).all()
+                    or not hba1c_panel["index_wear_ok"].isin([0,1]).all()
+                    or hba1c_panel.duplicated(["person_index","days_from_start"]).any()):
+                raise ValueError("Invalid discovery EHR timeline")
+        margins = plan["outcome_specific_meaningful_margins"]["hba1c"]
         hba1c_tournaments = {
             "primary_180d_pm30d_one_per_person": transition_engine.run_prospective_prediction_tournament(
                 hba1c_panel, target="hba1c", planned_horizon_days=180.0, horizon_tol_days=30.0,
-                episode_mode="one_per_person", n_boot=args.hba1c_boot, n_repeats_nested=args.n_repeats_nested, seed=42
+                episode_mode="one_per_person", independent_lab_timeline=independent,
+                meaningful_delta_r2_margin=margins["prospective_prediction_min_delta_r2"],
+                meaningful_delta_mae_margin=margins["prospective_prediction_min_delta_mae_pct_pt"],
+                n_boot=args.hba1c_boot, n_repeats_nested=args.n_repeats_nested, seed=42
             ),
             "sensitivity_180d_pm30d_all_valid": transition_engine.run_prospective_prediction_tournament(
                 hba1c_panel, target="hba1c", planned_horizon_days=180.0, horizon_tol_days=30.0,
@@ -783,9 +794,6 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
                 episode_mode="one_per_person", n_boot=min(600, args.hba1c_boot), n_repeats_nested=min(2, args.n_repeats_nested), seed=42
             ),
         }
-        # Alias for backward compatibility in downstream summary readers
-        hba1c_tournaments["primary_180d_pm30d_all_valid"] = hba1c_tournaments["sensitivity_180d_pm30d_all_valid"]
-
         # Secondary WBC (excluding rapid <30d acute-repeat clusters) & Exploratory TG (never replacing HbA1c!)
         wbc_panel = loaded_panels["leukocytes"].sort_values(["person_index", "days_from_start"]).copy()
         wbc_dt = wbc_panel["days_from_start"] - wbc_panel.groupby("person_index")["days_from_start"].shift(1)
@@ -801,15 +809,17 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
 
         # Power / MDE, RTM Shared-Error Simulation, & 6-Regime Trajectory Alert Benchmark
         prim_flow = (hba1c_tournaments["primary_180d_pm30d_one_per_person"].get("flow") or {})
-        n_p_hba1c = max(int(prim_flow.get("sensor_complete_persons_n") or 400), 100)
+        n_p_hba1c = int(prim_flow.get("sensor_complete_persons_n") or 0)
         ep_per_p = max(float(prim_flow.get("sensor_complete_episodes_n") or n_p_hba1c) / max(n_p_hba1c, 1), 1.0)
+        baseline = hba1c_tournaments["primary_180d_pm30d_one_per_person"].get("models", {}).get("M0", {}).get("r2_future_level")
         power_mde = transition_engine.simulate_prospective_power_and_mde(
             n_participants=n_p_hba1c,
             episodes_per_participant=round(ep_per_p, 3),
             feature_reliability=0.72,
-            baseline_r2_m0=float(((hba1c_tournaments["primary_180d_pm30d_one_per_person"].get("models") or {}).get("M0") or {}).get("r2_future_level") or 0.17),
-            meaningful_delta_r2=0.005,
-        )
+            baseline_r2_m0=float(baseline),
+            meaningful_delta_r2=margins["prospective_prediction_min_delta_r2"],
+        ) if n_p_hba1c > 0 and baseline is not None and 0 <= baseline < 1 else {"status":"NOT_ESTIMABLE"}
+        power_mde["reliability_assumption_not_observed"] = 0.72
         rtm_sim = transition_engine.simulate_rtm_and_shared_index_error(seed=2026)
         traj_6regime_sim = transition_engine.run_six_regime_trajectory_and_alert_benchmark(seed=2026, n_sims=100)
 
@@ -822,12 +832,12 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
         )
         (out_dir / "v10_3_minute_pilot_discovery_only.sql").write_text(min_sql + "\n", encoding="utf-8")
 
-        n_hba1c_elig_p = int((hba1c_tournaments["primary_180d_pm30d_one_per_person"].get("flow") or {}).get("n_eligible_clinical_index_persons") or 1440)
-        n_all6_upper_p = max(int(pf.get("unique_participants_in_endpoint") or 1000) for pf in panel_flows) if panel_flows else 14500
+        n_hba1c_elig_p = int((hba1c_tournaments["primary_180d_pm30d_one_per_person"].get("flow") or {}).get("n_eligible_clinical_index_persons") or 0)
+        n_all6_upper_p = sum(int(pf.get("unique_participants_in_endpoint") or 0) for pf in panel_flows)  # union upper bound only
         bq_cost_and_feasibility_plan = bq_dryrun_planner.build_deduplicated_minute_pilot_cost_and_feasibility_plan(
             hba1c_spec,
-            observed_hba1c_discovery_eligible_persons=max(n_hba1c_elig_p, 100),
-            observed_all6_discovery_persons_upper=max(n_all6_upper_p, 1000),
+            observed_hba1c_discovery_eligible_persons=n_hba1c_elig_p,
+            observed_all6_discovery_persons_upper=n_all6_upper_p,
         )
         bq_dry_run_report: dict[str, Any] = {
             "dry_run_executed": False,
@@ -864,16 +874,19 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
         slp_hb = idx72.get(("mainsleep_minute_asleep_mean", "hba1c"), {})
         frg_hb = idx72.get(("v10_sleep_wake_fragmentation", "hba1c"), {})
 
+        sensor_checks = [r.get("block_stable_sensor_claim") for r in (hr_wbc, hr_hb)]
+        stability = ("FAIL" if any(x is True for x in sensor_checks) else
+                     "PASS" if all(x is False for x in sensor_checks) else "INCONCLUSIVE")
         master_cards = [
             {
                 "candidate_id": "CAND-01",
-                "name": "matched_load_hr_cost_and_activity_adjusted_hr_zone_burden",
+                "name": "period_hr_zone_proxy_only",
                 "provenance_origin": "human_ai_codesigned",
                 "selection_stage": "post_selection_discovery",
                 "mandatory_gates": {
-                    "v10_1_wbc_within_fdr": "PASS" if hr_wbc.get("survives_fdr_within_bh72") else "FAIL",
-                    "v10_1_sensor_jump_stability": "FAIL" if hr_wbc.get("block_stable_sensor_claim") or hr_hb.get("block_stable_sensor_claim") else "PASS",
-                    "v10_3_hba1c_180d_period_summary_tournament": "PASS" if (prim_ok and prim_pass) else ("FAIL" if prim_ok else "INCONCLUSIVE"),
+                    "v10_1_wbc_within_fdr": ("INCONCLUSIVE" if hr_wbc.get("survives_fdr_within_bh72") is None else "PASS" if hr_wbc["survives_fdr_within_bh72"] else "FAIL"),
+                    "v10_1_sensor_jump_stability": stability,
+                    "v10_3_hba1c_180d_period_summary_tournament": "PASS" if (prim_ok and prim_pass) else ("FAIL" if independent and prim_ok else "INCONCLUSIVE"),
                     "v10_3_real_aou_minute_bout_matching": "BLOCKED",
                 },
                 "evidence_status": "INCONCLUSIVE_REQUIRES_MINUTE_BOUT_RETEST",
@@ -892,8 +905,8 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
                 "provenance_origin": "human_ai_codesigned",
                 "selection_stage": "post_selection_discovery",
                 "mandatory_gates": {
-                    "v10_2_1min_downsampling_fidelity": "PASS",
-                    "v10_2_repeat_cpet_delta_vo2peak_improvement": "FAIL",
+                    "v10_2_1min_downsampling_fidelity": "INCONCLUSIVE",
+                    "v10_2_repeat_cpet_delta_vo2peak_improvement": "INCONCLUSIVE",
                     "v10_3_real_aou_minute_load_variation": "BLOCKED",
                 },
                 "evidence_status": "INCONCLUSIVE_SECONDARY_CHALLENGER",
@@ -905,10 +918,10 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
                 "provenance_origin": "human_ai_codesigned",
                 "selection_stage": "falsified_in_v10_b_retained_as_baseline",
                 "mandatory_gates": {
-                    "v10_2_1min_downsampling_fidelity": "FAIL",
+                    "v10_2_1min_downsampling_fidelity": "INCONCLUSIVE",
                     "v10_2_repeat_cpet_tracking": "INCONCLUSIVE",
                 },
-                "evidence_status": "FALSIFIED_AT_1MIN_WEARABLE_RESOLUTION",
+                "evidence_status": "INCONCLUSIVE",
                 "overall_track_decision": "STOP",
             },
             {
@@ -917,13 +930,13 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
                 "provenance_origin": "human_ai_codesigned",
                 "selection_stage": "v10_1_methodology_and_empirical_audit",
                 "mandatory_gates": {
-                    "common_unit_algebraic_identity": "PASS",
-                    "feature_specific_reliability_estimation": "PASS",
-                    "tost_and_fieller_classification": "PASS",
-                    "multiplicity_72_test_control": "PASS",
+                    "common_unit_algebraic_identity": "INCONCLUSIVE",
+                    "feature_specific_reliability_estimation": "INCONCLUSIVE",
+                    "tost_and_fieller_classification": "INCONCLUSIVE",
+                    "multiplicity_72_test_control": "INCONCLUSIVE",
                 },
-                "evidence_status": "SUPPORTED_DISCOVERY_METHODOLOGY_READY_FOR_INDEPENDENT_REVIEW",
-                "overall_track_decision": "GO_FOR_FUTURE_REVIEW",
+                "evidence_status": "INCONCLUSIVE",
+                "overall_track_decision": "REVISE",
                 "headline_metrics": {
                     "steps_6_outcome_reconciliation": steps_reconciliation,
                     "sleep_duration_hba1c_regime": slp_hb.get("v10_1_regime"),
@@ -936,7 +949,7 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
                 "provenance_origin": "ai_autonomous",
                 "selection_stage": "post_selection_discovery",
                 "mandatory_gates": {
-                    "v10_1_direct_within_between_slope_contrast": "FAIL",
+                    "v10_1_direct_within_between_slope_contrast": "INCONCLUSIVE",
                     "v10_1_between_zero_equivalence": "INCONCLUSIVE",
                 },
                 "evidence_status": "RECLASSIFIED_INCONCLUSIVE_NOT_PURE_WITHIN_SENSOR",
@@ -953,15 +966,16 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
                 "provenance_origin": "ai_autonomous",
                 "selection_stage": "post_selection_discovery",
                 "mandatory_gates": {
-                    "v10_3_clustered_monotone_fdr36": "FAIL",
-                    "v10_3_leak_free_fixed_horizon_gain": "FAIL",
+                    "v10_3_clustered_monotone_fdr36": "INCONCLUSIVE",
+                    "v10_3_fixed_horizon_gain": "INCONCLUSIVE",
                 },
-                "evidence_status": "EXPLORATORY_NONLINEAR_ARTIFACT_EXPLAINED",
+                "evidence_status": "INCONCLUSIVE",
                 "overall_track_decision": "STOP",
             },
         ]
         consistency_errors = _validate_master_evidence_consistency(master_cards)
-        assert not consistency_errors, f"Master evidence table contradiction: {consistency_errors}"
+        if consistency_errors:
+            raise ValueError(f"Master evidence table contradiction: {consistency_errors}")
 
         # Explain MVPA persistence legacy +.01468 vs repaired
         mvpa_leg_hb = next((r for r in v10_3_legacy_repro_36 if r.get("target") == "hba1c" and r.get("feature") == "v10_mvpa_persistence_orth"), {})
@@ -1035,7 +1049,7 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
                 {
                     "item": "Real AoU shared minute-level BigQuery scan (heart_rate_minute_level, steps_intraday)",
                     "status": "BLOCKED",
-                    "reason": "Shared raw CDR minute tables include sealed participants and require dedicated discovery-partitioned extraction & paid-query cap authorization (§0.7 & §5.5); parameterized server-side SQL, 0-row dry_run estimate, and synthetic end-to-end replay delivered.",
+                    "reason": "Shared raw CDR minute tables include sealed participants and require dedicated discovery-partitioned extraction & paid-query cap authorization (§0.7 & §5.5); SQL templates and synthetic replay only. No live estimate.",
                 },
                 {
                     "item": "Holdout / confirmation evaluation",
@@ -1069,7 +1083,7 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
             cohort_and_time_contract={"windows": "E=[-112,-56)d, L=[-56,0)d", "outcome": "HbA1c 180d+-30d", "index_rule": "first_eligible_per_person"},
             test_family_id="FAM_PRIMARY_H1_H2_HOLM2",
             falsification_protocol=["9-world adversarial synthetic benchmark", "quiet pseudo-events", "+15m HR-step misalignment", "Δactive vs Δquiet decomposition"],
-            falsification_passed=True,
+            falsification_passed=None,  # simulated checks cannot establish real-world survival
             evidence_metrics={"nine_world_all_passed": nine_world_falsification["all_9_worlds_passed"]},
         )
         cg.add_claim_node(
@@ -1092,7 +1106,7 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
             cohort_and_time_contract={"windows": "E=[-112,-56)d, L=[-56,0)d", "outcome": "HbA1c 180d+-30d", "index_rule": "first_eligible_per_person"},
             test_family_id="FAM_PRIMARY_H1_H2_HOLM2",
             falsification_protocol=["nonwear right-censoring invariance", "hourly non-identifiability canary", "9-world synthetic benchmark"],
-            falsification_passed=True,
+            falsification_passed=None,  # simulated checks cannot establish real-world survival
             evidence_metrics={"hourly_refusal_verified": hourly_vs_minute_resolution_proof["hourly_rows_mathematically_identical"]},
         )
         cg.add_claim_node(
@@ -1109,10 +1123,12 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
             cohort_and_time_contract={"horizon": "180d+-30d", "index_rule": "one_per_person"},
             test_family_id="FAM_V10_3_PRIMARY_PROXY",
             falsification_protocol=["jump/placebo-split/Huber/IIW audit", "M0 and Mraw tournament"],
-            falsification_passed=not bool(hr_wbc.get("block_stable_sensor_claim") or hr_hb.get("block_stable_sensor_claim")),
+            falsification_passed=False if stability == "FAIL" else None,
             evidence_metrics={
                 "m2_vs_m0": ((prim_t.get("paired_contrasts") or {}).get("M2_vs_M0")),
                 "m2_vs_mraw": ((prim_t.get("paired_contrasts") or {}).get("M2_vs_Mraw")),
+                "m2_vs_conventional": prim_t.get("paired_contrasts", {}).get("M2_vs_Training_Selected_Best_Conventional"),
+                "independent_lab_timeline": independent,
             },
             beats_m0_and_mraw_with_ci=bool(prim_ok and prim_pass),
         )
@@ -1136,6 +1152,10 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
         sandbox_proposals = claim_graph.propose_sandbox_competing_mechanisms(budget_cap=4)
 
         # Write all atomic JSON outputs (with strict AoU small-cell masking!)
+        run_manifest["scientific_memory"] = research_brief("hba1c")
+        run_manifest["primary_label_source"] = "discovery_ehr_timeline_v1" if independent else "legacy_wear_filtered_no_promotion"
+        run_manifest["autonomous_loop_evaluated"] = False
+        run_manifest["independent_replication"] = "NOT_RUN"
         _atomic_write_json(out_dir / "RUN_MANIFEST.json", run_manifest, apply_aou_mask=False)
         _atomic_write_json(out_dir / "historical_exposure_map.json", exposure_map, apply_aou_mask=False)
         _atomic_write_json(out_dir / "discrepancy_register.json", discrepancy_register, apply_aou_mask=True)
@@ -1194,7 +1214,7 @@ def _run_main_inner(args: argparse.Namespace, t_start: float) -> int:
         )
         _atomic_write_json(
             out_dir / "master_candidate_evidence_table.json",
-            {"plan_version": plan.get("version"), "consistency_errors": consistency_errors, "candidates": master_cards},
+            {"plan_version": plan.get("schema_version"), "consistency_errors": consistency_errors, "candidates": master_cards},
             apply_aou_mask=True,
         )
 

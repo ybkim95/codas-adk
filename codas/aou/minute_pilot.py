@@ -203,15 +203,15 @@ steps_dedup AS (
   GROUP BY s.person_id, minute_ts
 ),
 aligned_worn_minutes AS (
-  -- Every counted minute belongs to a >=600-HR-min valid wear day; missing step row with valid HR = 0 stationary steps.
+  -- Every counted minute belongs to a >=600-HR-min valid wear day; absent steps remain unknown, never observed rest.
   SELECT
     hd.person_id,
     hd.wear_date,
     hd.minute_ts,
     EXTRACT(HOUR FROM hd.minute_ts) AS clock_hour,
     hd.hr_bpm,
-    COALESCE(sd.steps_per_min, 0.0) AS steps_per_min,
-    (sd.steps_per_min IS NULL OR sd.steps_per_min = 0.0) AS is_confirmed_worn_zero_step,
+    sd.steps_per_min AS steps_per_min,
+    (sd.steps_per_min IS NOT NULL AND sd.steps_per_min = 0.0) AS is_confirmed_worn_zero_step,
     hd.raw_hr_rows,
     COALESCE(sd.raw_step_rows, 0) AS raw_step_rows
   FROM hr_dedup hd
@@ -228,6 +228,7 @@ SELECT
   COUNT(DISTINCT awm.wear_date) AS valid_10h_wear_days,
   SUM(awm.raw_hr_rows) AS source_hr_rows_before_dedup,
   SUM(awm.raw_step_rows) AS source_step_rows_before_dedup,
+  COUNTIF(awm.steps_per_min IS NULL) AS missing_steps_with_hr,
   COUNTIF(awm.is_confirmed_worn_zero_step) AS worn_zero_step_minutes,
   COUNTIF(awm.steps_per_min >= 60.0) AS cadence_ge60_minutes,
   AVG(IF(awm.steps_per_min <= 10.0, awm.hr_bpm, NULL)) AS quiet_worn_hr_mean,
@@ -344,7 +345,8 @@ def deduplicate_and_align_minute_streams(
     union["clock_hour"] = np.floor_divide(np.mod(union["minute_idx"].to_numpy(dtype=int), 1440), 60)
 
     has_hr = union["hr_bpm"].notna()
-    steps_fill = union["steps"].fillna(0.0)
+    steps_fill = union["steps"]
+    unknown = int((has_hr & steps_fill.isna()).sum())
     is_worn_active = has_hr & (steps_fill > 0.0)
     is_worn_zero_step = has_hr & (steps_fill == 0.0)
     is_nonwear_or_missing_hr = ~has_hr
@@ -353,14 +355,14 @@ def deduplicate_and_align_minute_streams(
     n_active = int(is_worn_active.sum())
     n_zero_worn = int(is_worn_zero_step.sum())
     n_nonwear = int(is_nonwear_or_missing_hr.sum())
-    assert n_union == (n_active + n_zero_worn + n_nonwear), "Minute conservation violation!"
+    assert n_union == (n_active + n_zero_worn + n_nonwear + unknown), "Minute conservation violation!"
 
     worn = union.loc[has_hr].copy()
-    worn["steps"] = worn["steps"].fillna(0.0)
+    # HR-only minutes count for HR wear time, never for observed steps.
     worn["is_worn_zero_step"] = worn["steps"] == 0.0
     day_counts = worn.groupby(["person_id", "day_idx"])["hr_bpm"].transform("size")
     worn["day_hr_minutes"] = day_counts
-    eligible_worn = worn.loc[worn["day_hr_minutes"] >= int(min_hr_minutes_per_day)].sort_values(
+    eligible_worn = worn.loc[(worn["day_hr_minutes"] >= int(min_hr_minutes_per_day)) & worn["steps"].notna()].sort_values(
         ["person_id", "minute_idx"]
     ).reset_index(drop=True)
 
@@ -373,8 +375,10 @@ def deduplicate_and_align_minute_streams(
         "union_unique_minutes": n_union,
         "worn_active_minutes": n_active,
         "worn_confirmed_zero_step_minutes": n_zero_worn,
+        "unknown_steps_with_hr": unknown,
+        "invalid_step_rows_excluded": n_raw_st - len(st_plausible),
         "nonwear_or_missing_hr_minutes": n_nonwear,
-        "minute_count_conserved": bool(n_union == (n_active + n_zero_worn + n_nonwear)),
+        "minute_count_conserved": bool(n_union == (n_active + n_zero_worn + n_nonwear + unknown)),
         "eligible_worn_minutes_after_daily_wear_rule": int(len(eligible_worn)),
         "min_hr_minutes_per_day": int(min_hr_minutes_per_day),
         "alignment_shift_min": int(alignment_shift_min),

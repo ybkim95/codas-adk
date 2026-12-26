@@ -28,6 +28,7 @@ Domain-agnostic (zero imports from ``codas.aou``).
 
 from __future__ import annotations
 
+import math
 import ast
 import datetime as dt
 import hashlib
@@ -399,7 +400,7 @@ _OVERCLAIM_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 
-def review_measurement_and_release_gate(
+def _preliminary_measurement_review(
     *,
     candidate_name: str,
     origin: str,
@@ -485,6 +486,15 @@ def review_measurement_and_release_gate(
     }
 
 
+def review_measurement_and_release_gate(**kwargs):
+    """Legacy flag-only reviews can reject claims, but only a graph with evidence can promote."""
+    result = _preliminary_measurement_review(**kwargs)
+    if result["promotion_permitted"]:
+        result.update(promotion_permitted=False, permissible_verdict=ClaimVerdict.BLOCKED,
+                      blocking_reasons=["EVIDENCE_GRAPH_REQUIRED"])
+    return result
+
+
 class ScientificClaimGraph:
     """Versioned DAG connecting scientific questions to competing explanations, resolution requirements,
     formulas, falsifications, machine-readable evidence, and permissible claims (§G)."""
@@ -530,7 +540,7 @@ class ScientificClaimGraph:
             origin=origin,
             required_resolution=required_resolution,
         )
-        gate = review_measurement_and_release_gate(
+        gate = _preliminary_measurement_review(
             candidate_name=feature_name,
             origin=origin,
             actual_input_resolution=actual_input_resolution,
@@ -545,6 +555,36 @@ class ScientificClaimGraph:
             beats_m0_and_mraw_with_ci=beats_m0_and_mraw_with_ci,
             meaningful_margin_justified=meaningful_margin_justified,
         )
+        if not isinstance(evidence_metrics, dict):
+            evidence_metrics = {}
+        # Never treat a plan or an agent assertion as a measured result.
+        if gate["promotion_permitted"]:
+            checks = evidence_metrics.get("checks")
+            valid = (isinstance(checks, dict) and bool(falsification_protocol)
+                     and bool(self.code_commit) and self.code_commit != "unknown"
+                     and bool(evidence_metrics.get("run_id")))
+            for name in [*falsification_protocol, *competing_explanations]:
+                record = checks.get(name) if isinstance(checks, dict) else None
+                valid = (valid and isinstance(record, dict) and record.get("status") == "PASS"
+                         and record.get("run_id") == evidence_metrics.get("run_id")
+                         and bool(record.get("artifact_id"))
+                         and type(record.get("estimate")) in (float, int) and math.isfinite(record["estimate"]))
+            for key in ("m2_vs_m0", "m2_vs_mraw", "m2_vs_conventional"):
+                pair = evidence_metrics.get(key)
+                ci = pair.get("delta_r2_future_level_ci95_conditional_oof") if isinstance(pair, dict) else None
+                point = pair.get("delta_r2_future_level") if isinstance(pair, dict) else None
+                valid = (valid and isinstance(ci, (list, tuple)) and len(ci) == 2
+                         and all(type(x) in (float,int) and math.isfinite(x) for x in (*ci, point))
+                         and 0 < ci[0] <= point <= ci[1])
+                if key == "m2_vs_conventional" and valid:
+                    gain = pair.get("delta_mae_improvement")
+                    valid = (ci[0] > 0.005 and type(gain) in (int,float) and math.isfinite(gain)
+                             and gain >= 0.01 and cohort_and_time_contract.get("outcome") == "hba1c"
+                             and evidence_metrics.get("independent_lab_timeline") is True
+                             and evidence_metrics.get("calibration_acceptable") is True)
+            if not valid:
+                gate.update(promotion_permitted=False, permissible_verdict=ClaimVerdict.BLOCKED,
+                            blocking_reasons=["INCOMPLETE_OR_INCONSISTENT_EXECUTED_EVIDENCE"])
         verdict = gate["permissible_verdict"]
         if verdict != ClaimVerdict.SUPPORTED_IN_DISCOVERY:
             reason_str = "; ".join(gate["blocking_reasons"]) or verdict

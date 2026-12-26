@@ -35,6 +35,10 @@ Lessons from earlier analyses of other outcomes on this cohort (shown only once 
 {cohort_lessons?}
 {cross_outcome_memory?}
 {domain_skill?}
+When updating a working hypothesis, cite the completed ANL id or tool:feature. Never reuse a result
+to reverse a decision. Reopen a closed claim only as CHALLENGED with new evidence and a next test.
+A refinement retains its family and must specify a new discriminating test. Avoid rescuing nulls via subgroup search.
+Working decisions are exploratory. If required tests are missing or underpowered, report unresolved.
 """
 
 # --- Phase A: Data Profiling + Literature Grounding --------------------------------------------
@@ -107,6 +111,11 @@ Leave unflagged hypotheses untouched. Finish in two sentences summarizing what w
 """
 
 HYPOTHESES = """
+Design constraints and targeted literature leads, where available:
+{research_brief?}
+For each proposed discovery, state what is established, what changes in population, measurement or horizon,
+the strongest simpler comparator, the specific evidence that would change your mind and why the question matters.
+Citation counts and journal rank cannot establish direction or relevance. Seek counterevidence.
 You are the CoDaS Researcher opening the biological-anchoring step. Before you started, the published
 literature was counted for the target {target_column?} and every construct these features measure: papers
 naming both, reviews and meta-analyses among them, the earliest year, and the most cited papers with their

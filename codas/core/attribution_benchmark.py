@@ -1,15 +1,10 @@
 """V10.1–V10.3 Six-World Scientific Attribution Audit Benchmark (§5 Deliverable 6).
 
-Compares three discovery architectures under STRICTLY IDENTICAL data, unique hypothesis budget
-(``max_unique_hypotheses = 12``), and statistical evaluator call budget (``max_evaluator_calls = 24``):
-  1. ``fixed_statistical_pipeline``: Standard multivariable screening + BH-FDR over raw columns (no feature
-     synthesis, no custom discriminating experiments).
-  2. ``single_agent_scientist``: Iterative hypothesis generator & feature synthesizer optimizing cross-validated
-     association/prediction within the 12-hypothesis budget, WITHOUT separated adversarial falsification
-     (jump/device-shift, IIW, quiet pseudo-event, common-unit slope contrast, 8-axis claim adjudicator).
-  3. ``full_codas_architecture``: Multi-role synthesis + adversarial falsification battery + V10.1–V10.3
-     statistical integrity & tournament adjudicator + provenance ancestry ledger, within the SAME 12-hypothesis
-     and 24-evaluator budget.
+The legacy names refer to deterministic simulation policies. No LLM, debate loop,
+or independent cohort is run. The policies have the same maximum budget but different
+candidate pools and realized call counts. Raw-only screening cannot recover the
+designated constructed features by name. An off-target claim can be a correlated proxy.
+This experiment cannot measure the improvement due to autonomous feature invention.
 
 Evaluated across 6 controlled worlds (over ``n_seeds`` replications each):
   1. ``null_world`` (zero true signal across all raw & synthesized features),
@@ -173,14 +168,14 @@ def _build_candidate_pool(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, dic
 
     work["synth_unadjusted_opportunity_hr_product"] = work["hrfatburn_minute_in_zone_mean"] / np.maximum(work["walking_opportunity_bouts"], 0.2)
     meta["synth_unadjusted_opportunity_hr_product"] = {
-        "origin": provenance.ProvenanceOrigin.AI_AUTONOMOUS,
+        "origin": provenance.ProvenanceOrigin.HUMAN_SEEDED,
         "kind": "synthesized_ratio",
         "parent": "hrfatburn_minute_in_zone_mean|walking_opportunity_bouts",
     }
 
     work["synth_steps_to_sleep_ratio"] = work["act_steps_mean"] / np.maximum(work["sleep_asleep_minutes_mean"], 60.0)
     meta["synth_steps_to_sleep_ratio"] = {
-        "origin": provenance.ProvenanceOrigin.AI_AUTONOMOUS,
+        "origin": provenance.ProvenanceOrigin.HUMAN_SEEDED,
         "kind": "synthesized_ratio",
         "parent": "act_steps_mean|sleep_asleep_minutes_mean",
     }
@@ -302,7 +297,7 @@ def _evaluate_three_systems_once(
     bonf_alpha = 0.05 / len(all_12_cands)
 
     for c, p_w, _ in screen_sorted[:4]:
-        if p_w > bonf_alpha:
+        if not np.isfinite(p_w) or p_w > bonf_alpha:
             rejection_ledger[c] = f"failed_familywise_within_person_gate (p={p_w:.4g} > {bonf_alpha:.4g})"
             continue
         if eval_calls_c + 3 > max_evaluator_calls:
@@ -330,7 +325,7 @@ def _evaluate_three_systems_once(
 
         if jump_blocked or pseudo_event_contaminated:
             rejection_ledger[c] = "rejected_by_adversarial_sensor_jump_or_quiet_pseudo_event_falsifier"
-        elif p_disc >= 0.01:
+        elif not np.isfinite(p_disc) or p_disc >= 0.01:
             rejection_ledger[c] = f"rejected_by_competing_opportunity_or_raw_hr_control (p_disc={p_disc:.4g})"
         else:
             claimed_c.append(c)
@@ -423,13 +418,16 @@ def run_six_world_attribution_audit(*, n_seeds: int = 12, base_seed: int = 2026)
             "total_evaluator_calls": t_s["evaluator_calls_total"],
             "total_valid_recoveries": vr,
             "total_false_claims": t_s["false_claims_total"],
-            "episode_false_discovery_rate": round(t_s["episodes_with_any_false_claim"] / max(t_s["episodes"], 1), 4),
+            "fraction_episodes_with_any_off_target_claim": round(t_s["episodes_with_any_false_claim"] / max(t_s["episodes"], 1), 4),
             "evaluator_calls_per_true_recovery": round(t_s["evaluator_calls_total"] / vr, 2) if vr > 0 else None,
             "compute_seconds_per_true_recovery": round(t_s["elapsed_sec_total"] / vr, 4) if vr > 0 else None,
         }
 
     return {
-        "benchmark_scope": "controlled_6_world_equal_budget_mechanism_attribution",
+        "benchmark_scope": "deterministic_proxy_policies_shared_caps_different_search_spaces",
+        "live_llm_evaluated": False,
+        "independent_replication": False,
+        "scoring_note": "Off-target means not the designated oracle construct, including correlated proxies. Not statistical FDR.",
         "n_worlds": len(WORLDS),
         "n_seeds_per_world": n_seeds,
         "overall_system_comparison": overall_summary,
@@ -441,7 +439,7 @@ def run_six_world_attribution_audit(*, n_seeds: int = 12, base_seed: int = 2026)
                 "Matched-load cardiac cost vs HR response gain physiological parameterization (V10.2)",
                 "Fixed-horizon 180d+-30d leak-free prospective tournament & minute bout protocol (V10.3)",
             ],
-            "autonomous_agent_execution_and_falsification_contributions": [
+            "programmed_checks_not_evidence_of_autonomy": [
                 "Automated cross-cohort D2 1-minute downsampling falsification & repeat-CPET error bounds",
                 "Automated 6/6 outcome >3.5 MAD jump-sensitivity & quiet pseudo-event artifact rejection",
                 "Automated detection that NHANES single-marker additions shrink once BPQ meds & training-only conditioning are enforced",

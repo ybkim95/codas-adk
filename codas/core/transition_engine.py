@@ -674,6 +674,8 @@ def build_fixed_horizon_prospective_episodes(
         ]
 
     extra_cand = [precomputed_candidate_col] if (precomputed_candidate_col and precomputed_candidate_col in panel.columns) else []
+    if "index_wear_ok" in panel:
+        opportunity_cols = [*opportunity_cols, "index_wear_ok"]
     all_cols = list(dict.fromkeys([person_col, time_col, target, *clinical_cols, *m1_wearable_cols, *raw_hr_cols, *opportunity_cols, *extra_cand]))
     work = panel[all_cols].apply(pd.to_numeric, errors="coerce").dropna(subset=[person_col, time_col, target]).copy()
     work[person_col] = work[person_col].astype(int)
@@ -708,7 +710,9 @@ def build_fixed_horizon_prospective_episodes(
             y_idx = float(y_arr[k])
 
             # Check sensor availability at (k-1, k) strictly at <= t_index
-            sensor_ok = True
+            sensor_ok = bool(sensor_key_cols)
+            if "index_wear_ok" in g:
+                sensor_ok = all(g.loc[j,"index_wear_ok"] == 1 for j in (k-1,k)) and sensor_ok
             for sc in sensor_key_cols:
                 if not (np.isfinite(g.loc[k, sc]) and np.isfinite(g.loc[k - 1, sc])):
                     sensor_ok = False
@@ -777,6 +781,12 @@ def build_fixed_horizon_prospective_episodes(
             "n_labeled_at_horizon": 0,
         }
 
+    # Freeze the actual first eligible row BEFORE conditioning on follow-up.
+    # Never use GroupBy.first: it splices later non-null values into this row.
+    if episode_mode == "one_per_person":
+        all_idx_df = (all_idx_df.sort_values([person_col, "t_index"])
+                      .drop_duplicates(person_col, keep="first").reset_index(drop=True))
+
     # Fit past-only logistic observation-probability / IPCW model across ALL eligible index visits!
     from sklearn.impute import SimpleImputer
     from sklearn.linear_model import LogisticRegression
@@ -800,8 +810,17 @@ def build_fixed_horizon_prospective_episodes(
     if int(obs_y.sum()) >= 20 and int((1 - obs_y).sum()) >= 20 and ipcw_covs:
         X_ipcw = all_idx_df[ipcw_covs].to_numpy(dtype=float)
         clf = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), LogisticRegression(max_iter=300))
-        clf.fit(X_ipcw, obs_y)
-        p_obs = np.clip(clf.predict_proba(X_ipcw)[:, 1], 0.05, 0.99)
+        from sklearn.model_selection import GroupKFold
+        ids = all_idx_df[person_col].to_numpy()
+        p_obs = np.full(len(ids), np.mean(obs_y))
+        if len(np.unique(ids)) > 1:
+            for tr, te in GroupKFold(min(5,len(np.unique(ids)))).split(X_ipcw, obs_y, ids):
+                if len(np.unique(obs_y[tr])) < 2 or not np.isfinite(X_ipcw[tr]).any():
+                    p_obs[te] = np.mean(obs_y[tr])
+                else:
+                    clf.fit(X_ipcw[tr], obs_y[tr])
+                    p_obs[te] = clf.predict_proba(X_ipcw[te])[:, 1]
+        p_obs = np.clip(p_obs, 0.05, 0.99)
         p_marg = float(np.mean(obs_y))
         raw_w = p_marg / p_obs
         lo_w, hi_w = float(np.percentile(raw_w, 1.0)), float(np.percentile(raw_w, 99.0))
@@ -818,9 +837,7 @@ def build_fixed_horizon_prospective_episodes(
     labeled = all_idx_df.loc[all_idx_df["is_horizon_labeled"] == 1].copy().reset_index(drop=True)
 
     # Apply requested episode subsetting mode (all_valid vs non_overlapping vs one_per_person)
-    if not labeled.empty and episode_mode == "one_per_person":
-        labeled = labeled.sort_values([person_col, "t_index"]).groupby(person_col, as_index=False).first()
-    elif not labeled.empty and episode_mode == "non_overlapping":
+    if not labeled.empty and episode_mode == "non_overlapping":
         kept_rows = []
         for _, grp in labeled.sort_values([person_col, "t_index"]).groupby(person_col, sort=False):
             last_end = -math.inf
@@ -846,6 +863,7 @@ def build_fixed_horizon_prospective_episodes(
         "n_same_day_duplicates_collapsed": n_same_day_collapsed,
         "n_unique_person_day_occasions": n_unique_occasions,
         "n_eligible_clinical_index_visits": int(len(all_idx_df)),
+        "n_sensor_eligible_before_followup": int(all_idx_df["sensor_evaluable_at_index"].sum()),
         "n_eligible_clinical_index_persons": int(all_idx_df[person_col].nunique()),
         "missing_label_flow": {
             "observed_at_horizon_visits": n_labeled_all,
@@ -1019,6 +1037,8 @@ def run_prospective_prediction_tournament(
     horizon_tol_days: float = 30.0,
     episode_mode: str = "all_valid",
     meaningful_delta_r2_margin: float = 0.005,
+    meaningful_delta_mae_margin: float = 0.01,
+    independent_lab_timeline: bool = False,
     precomputed_candidate_col: str | None = None,
     n_splits: int = 5,
     n_repeats_nested: int = 3,
@@ -1030,12 +1050,12 @@ def run_prospective_prediction_tournament(
     Compares ``No_Change``, ``Persistence``, ``M0``, ``M1``, ``Mraw``, ``M2``, all 7 ``Ablations``, and
     ``Training_Selected_Best_Conventional`` on identical participants, index visits, outer ``GroupKFold``
     splits, and loss weights — PLUS full-population evaluation with ``M0`` clinical fallback when sensor
-    data are missing, forward-time disjoint-participant split, IPCW sensitivity, calibration, and ``n_boot``
+    data are missing, wear-tenure disjoint-participant split, IPCW sensitivity, calibration, and ``n_boot``
     cluster-bootstrap convergence audit.
     """
     from sklearn.ensemble import HistGradientBoostingRegressor
     from sklearn.impute import SimpleImputer
-    from sklearn.linear_model import RidgeCV
+    from sklearn.linear_model import Ridge
     from sklearn.model_selection import GroupKFold
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
@@ -1157,7 +1177,6 @@ def run_prospective_prediction_tournament(
         "Ablation_Mraw_plus_gain_only": [*mraw_cols, *cand_gain_cols],
         "Ablation_Mraw_plus_combined_cost_and_gain": [*mraw_cols, *cand_cost_cols, *cand_gain_cols],
         "Ablation_Mraw_plus_shuffled_control": [*mraw_cols, "shuffled_cost_idx", "shuffled_delta_cost"],
-        "Ablation_Mraw_plus_time_shifted_control": [*mraw_cols, "timeshift_cost_idx", "timeshift_delta_cost"],
     }
 
     preds: dict[str, np.ndarray] = {k: np.zeros(n_ep, dtype=float) for k in [
@@ -1168,15 +1187,15 @@ def run_prospective_prediction_tournament(
     selected_conv_names: list[str] = []
     oof_cand_delta = np.full(n_ep, np.nan, dtype=float)
 
-    def _fit_nested_model(X_tr: np.ndarray, y_tr: np.ndarray, g_tr: np.ndarray, X_te: np.ndarray, fold_seed: int) -> tuple[np.ndarray, str, float]:
+    def _fit_nested_model(X_tr: np.ndarray, y_tr: np.ndarray, g_tr: np.ndarray, X_te: np.ndarray, fold_seed: int, raw=None, columns=None) -> tuple[np.ndarray, str, float]:
         n_g_in = min(3, len(np.unique(g_tr)))
         in_splits = list(GroupKFold(n_splits=n_g_in).split(X_tr, y_tr, g_tr))
         oof_lin = np.zeros(len(y_tr), dtype=float)
         oof_gb = np.zeros(len(y_tr), dtype=float)
-        use_es = len(y_tr) >= 180
+        use_es = False  # no random row-level early stopping across participants
         gb_iters = 80 if len(y_tr) >= 150 else 45
         for itr, ival in in_splits:
-            m_l = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), RidgeCV(alphas=(0.5, 5.0, 50.0, 250.0, 1000.0)))
+            m_l = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), Ridge(alpha=10.0))
             m_g = make_pipeline(
                 SimpleImputer(strategy="median"),
                 HistGradientBoostingRegressor(
@@ -1184,10 +1203,23 @@ def run_prospective_prediction_tournament(
                     l2_regularization=2.0, early_stopping=use_es, n_iter_no_change=10, random_state=fold_seed,
                 ),
             )
-            m_l.fit(X_tr[itr], y_tr[itr])
-            m_g.fit(X_tr[itr], y_tr[itr])
-            oof_lin[ival] = m_l.predict(X_tr[ival])
-            oof_gb[ival] = m_g.predict(X_tr[ival])
+            x_train, x_val = X_tr[itr], X_tr[ival]
+            if raw is not None:
+                inner = fit_training_only_candidate_transforms(raw.iloc[itr])
+                parts = []
+                for ix in (itr, ival):
+                    part = apply_training_only_candidate_transforms(
+                        raw.iloc[ix].copy(), inner, precomputed_candidate_col=precomputed_candidate_col)
+                    if "shuffled_cost_idx" in columns:
+                        perm = np.random.default_rng(fold_seed + len(ix)).permutation(len(ix))
+                        part["shuffled_cost_idx"] = part["frozen_candidate_cost_idx"].to_numpy()[perm]
+                        part["shuffled_delta_cost"] = part["delta_frozen_candidate_cost"].to_numpy()[perm]
+                    parts.append(part[columns].to_numpy(float))
+                x_train, x_val = parts
+            m_l.fit(x_train, y_tr[itr])
+            m_g.fit(x_train, y_tr[itr])
+            oof_lin[ival] = m_l.predict(x_val)
+            oof_gb[ival] = m_g.predict(x_val)
         mse_lin = float(np.mean((y_tr - oof_lin) ** 2))
         mse_gb = float(np.mean((y_tr - oof_gb) ** 2))
         use_gb = mse_gb < mse_lin
@@ -1202,7 +1234,7 @@ def run_prospective_prediction_tournament(
                 ),
             )
         else:
-            final_m = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), RidgeCV(alphas=(0.5, 5.0, 50.0, 250.0, 1000.0)))
+            final_m = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), Ridge(alpha=10.0))
         final_m.fit(X_tr, y_tr)
         return final_m.predict(X_te), chosen_cls, best_in_mse
 
@@ -1217,18 +1249,16 @@ def run_prospective_prediction_tournament(
         te_tf = apply_training_only_candidate_transforms(te_raw, tf_mod, precomputed_candidate_col=precomputed_candidate_col)
         oof_cand_delta[te] = te_tf["delta_frozen_candidate_cost"].to_numpy(dtype=float)
 
-        # Build negative-control shuffled & time-shifted columns strictly inside each fold
+        # Build negative-control shuffled columns (a row roll is not a temporal control) strictly inside each fold
         for df_part in (tr_tf, te_tf):
             perm = rng_ctrl.permutation(len(df_part))
             df_part["shuffled_cost_idx"] = df_part["frozen_candidate_cost_idx"].to_numpy(float)[perm]
             df_part["shuffled_delta_cost"] = df_part["delta_frozen_candidate_cost"].to_numpy(float)[perm]
-            df_part["timeshift_cost_idx"] = np.roll(df_part["frozen_candidate_cost_idx"].to_numpy(float), 3)
-            df_part["timeshift_delta_cost"] = np.roll(df_part["delta_frozen_candidate_cost"].to_numpy(float), 3)
 
         # Damped linear persistence baseline (target_at_index + prior_target_rate_per_90d)
         Xp_tr = tr_tf[["target_at_index", "prior_target_rate_per_90d"]].to_numpy(float)
         Xp_te = te_tf[["target_at_index", "prior_target_rate_per_90d"]].to_numpy(float)
-        m_pers = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), RidgeCV(alphas=(1.0, 10.0, 100.0)))
+        m_pers = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), Ridge(alpha=10.0))
         m_pers.fit(Xp_tr, y_level[tr])
         preds["Persistence"][te] = m_pers.predict(Xp_te)
 
@@ -1237,7 +1267,8 @@ def run_prospective_prediction_tournament(
         for m_name, cols_m in model_specs.items():
             X_tr_m = tr_tf[cols_m].to_numpy(dtype=float)
             X_te_m = te_tf[cols_m].to_numpy(dtype=float)
-            p_te, cls_name, in_mse = _fit_nested_model(X_tr_m, y_level[tr], groups[tr], X_te_m, seed + fold_idx)
+            p_te, cls_name, in_mse = _fit_nested_model(X_tr_m, y_level[tr], groups[tr], X_te_m, seed + fold_idx,
+                tr_raw if m_name not in ("M0", "M1", "Mraw") else None, cols_m)
             preds[m_name][te] = p_te
             selected_classes[m_name].append(cls_name)
             if m_name in ("M0", "M1", "Mraw"):
@@ -1330,10 +1361,10 @@ def run_prospective_prediction_tournament(
                 ]
         paired_contrasts[f"M2_vs_{comp}"] = {
             "delta_r2_future_level": round(dl, 5),
-            "delta_r2_future_level_ci95_conditional_oof": [round(float(np.percentile(arr_l, 2.5)), 5), round(float(np.percentile(arr_l, 97.5)), 5)],
+            "delta_r2_future_level_ci95_conditional_oof": np.percentile(arr_l, [2.5,97.5]).tolist(),
             "delta_r2_future_change": round(dc, 5),
             "delta_r2_future_change_ci95_conditional_oof": [round(float(np.percentile(arr_c, 2.5)), 5), round(float(np.percentile(arr_c, 97.5)), 5)],
-            "delta_mae_improvement": round(dm, 5),
+            "delta_mae_improvement": float(dm),
             "delta_mae_improvement_ci95": [round(float(np.percentile(arr_m, 2.5)), 5), round(float(np.percentile(arr_m, 97.5)), 5)],
             "bootstrap_convergence_checkpoints": conv_checkpoints,
         }
@@ -1355,10 +1386,10 @@ def run_prospective_prediction_tournament(
             tr_d = apply_training_only_candidate_transforms(sensor_df.iloc[tr_r], tf_r, precomputed_candidate_col=precomputed_candidate_col)
             te_d = apply_training_only_candidate_transforms(sensor_df.iloc[te_r], tf_r, precomputed_candidate_col=precomputed_candidate_col)
             p_mraw_r[te_r], _, _ = _fit_nested_model(tr_d[mraw_cols].to_numpy(float), y_level[tr_r], groups[tr_r], te_d[mraw_cols].to_numpy(float), seed + rep * 10 + f_id)
-            p_m2_r[te_r], _, _ = _fit_nested_model(tr_d[[*mraw_cols, *cand_cost_cols]].to_numpy(float), y_level[tr_r], groups[tr_r], te_d[[*mraw_cols, *cand_cost_cols]].to_numpy(float), seed + rep * 10 + f_id)
+            p_m2_r[te_r], _, _ = _fit_nested_model(tr_d[[*mraw_cols, *cand_cost_cols]].to_numpy(float), y_level[tr_r], groups[tr_r], te_d[[*mraw_cols, *cand_cost_cols]].to_numpy(float), seed + rep * 10 + f_id, sensor_df.iloc[tr_r], [*mraw_cols, *cand_cost_cols])
         rep_dr2_vs_mraw.append(_r2(y_level, p_m2_r) - _r2(y_level, p_mraw_r))
 
-    # Forward-time evaluation with strictly disjoint participants (early-indexed 70% participants -> late-indexed 30% participants)
+    # Wear-tenure evaluation with strictly disjoint participants (early-indexed 70% participants -> late-indexed 30% participants)
     first_t_by_p = sensor_df.groupby(person_col)["t_index"].min()
     t_cut = float(first_t_by_p.quantile(0.70))
     early_p = set(first_t_by_p.index[first_t_by_p <= t_cut].tolist())
@@ -1372,7 +1403,7 @@ def run_prospective_prediction_tournament(
         te_ft_d = apply_training_only_candidate_transforms(sensor_df.iloc[te_ft], tf_ft, precomputed_candidate_col=precomputed_candidate_col)
         p0_ft, _, _ = _fit_nested_model(tr_ft_d[m0_cols].to_numpy(float), y_level[tr_ft], groups[tr_ft], te_ft_d[m0_cols].to_numpy(float), seed + 77)
         pr_ft, _, _ = _fit_nested_model(tr_ft_d[mraw_cols].to_numpy(float), y_level[tr_ft], groups[tr_ft], te_ft_d[mraw_cols].to_numpy(float), seed + 77)
-        p2_ft, _, _ = _fit_nested_model(tr_ft_d[[*mraw_cols, *cand_cost_cols]].to_numpy(float), y_level[tr_ft], groups[tr_ft], te_ft_d[[*mraw_cols, *cand_cost_cols]].to_numpy(float), seed + 77)
+        p2_ft, _, _ = _fit_nested_model(tr_ft_d[[*mraw_cols, *cand_cost_cols]].to_numpy(float), y_level[tr_ft], groups[tr_ft], te_ft_d[[*mraw_cols, *cand_cost_cols]].to_numpy(float), seed + 77, sensor_df.iloc[tr_ft], [*mraw_cols, *cand_cost_cols])
         forward_time_eval = {
             "evaluable": True,
             "n_train_episodes": int(len(tr_ft)),
@@ -1479,15 +1510,21 @@ def run_prospective_prediction_tournament(
     loses_to_m0 = vs_m0["delta_r2_future_level"] <= 0.0
     loses_to_mraw = vs_mraw["delta_r2_future_level"] <= 0.0
     passes_meaningful_gate = (
-        vs_conv["delta_r2_future_level_ci95_conditional_oof"][0] > float(meaningful_delta_r2_margin)
+        independent_lab_timeline and "index_wear_ok" in panel
+        and {"bmi_cov","ehr_visits","glucose_lowering_use","beta_blocker_use","antihypertensive_use","statin_use"} <= set(m0_cols)
+        and "hrfatburn_minute_in_zone_mean" in mraw_cols
+        and target == "hba1c" and episode_mode == "one_per_person"
+        and planned_horizon_days == 180 and horizon_tol_days == 30
+        and meaningful_delta_r2_margin >= 0.005 and meaningful_delta_mae_margin >= 0.01
+        and vs_conv["delta_r2_future_level_ci95_conditional_oof"][0] > float(meaningful_delta_r2_margin)
         and vs_m0["delta_r2_future_level_ci95_conditional_oof"][0] > 0.0
         and vs_mraw["delta_r2_future_level_ci95_conditional_oof"][0] > 0.0
-        and vs_conv["delta_mae_improvement"] > 0.0
+        and vs_conv["delta_mae_improvement"] >= meaningful_delta_mae_margin
         and cal_ok
     )
 
     if passes_meaningful_gate:
-        decision = "GO_FOR_FUTURE_REVIEW"
+        decision = "PREDICTION_CRITERIA_MET_DISCOVERY_ONLY"
         favored_model = "M2"
     elif loses_to_m0:
         decision = "STOP_FAVOR_CLINICAL_M0"
@@ -1499,6 +1536,8 @@ def run_prospective_prediction_tournament(
         decision = "REVISE_SUB_MEANINGFUL_INCREMENTAL_GAIN"
         favored_model = "Training_Selected_Best_Conventional"
 
+    if not independent_lab_timeline or "index_wear_ok" not in panel:
+        decision = "EXPLORATORY_WEAR_FILTERED_LABELS"
     return {
         "status": "OK",
         "target": target,
@@ -1506,6 +1545,10 @@ def run_prospective_prediction_tournament(
         "horizon_tol_days": float(horizon_tol_days),
         "episode_mode": episode_mode,
         "prespecified_meaningful_delta_r2_margin": float(meaningful_delta_r2_margin),
+        "prespecified_min_mae_improvement": meaningful_delta_mae_margin,
+        "independent_lab_timeline": independent_lab_timeline and "index_wear_ok" in panel,
+        "m0_columns": m0_cols,
+        "candidate_resolution": "provided" if precomputed_candidate_col else "period_proxy",
         "identical_evaluation_sample_and_splits": {
             "n_episodes": n_ep,
             "n_persons": n_p,
@@ -1521,7 +1564,7 @@ def run_prospective_prediction_tournament(
             "delta_r2_m2_vs_mraw_sd_across_refits": round(float(np.std(rep_dr2_vs_mraw, ddof=1)), 5) if len(rep_dr2_vs_mraw) >= 2 else 0.0,
             "note": "Conditional OOF cluster-bootstrap CIs hold fold predictions fixed; repeated nested-CV SD quantifies refit and inner-selection variability.",
         },
-        "forward_time_disjoint_participants": forward_time_eval,
+        "wear_tenure_disjoint_participants": forward_time_eval,
         "full_population_with_m0_fallback": full_pop_eval,
         "subgroup_performance": subgroups,
         "clustered_monotone_association_separated": monotone_assoc,
@@ -1919,7 +1962,7 @@ def evaluate_preclinical_transition(
     """
     from sklearn.ensemble import HistGradientBoostingRegressor
     from sklearn.impute import SimpleImputer
-    from sklearn.linear_model import RidgeCV
+    from sklearn.linear_model import Ridge
     from sklearn.model_selection import GroupKFold
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
@@ -2018,7 +2061,7 @@ def evaluate_preclinical_transition(
             in_sp = list(GroupKFold(n_splits=in_g).split(tr_df, y[tr], groups[tr]))
             il = np.zeros(len(tr))
             ig = np.zeros(len(tr))
-            use_es = len(tr) >= 180
+            use_es = False  # no random row-level early stopping across participants
             gb_iters = 80 if len(tr) >= 150 else 45
             for itr, ival in in_sp:
                 if refit_fold_feature and (feature in _FOLD_ORTHOGONALIZED_CONSTRUCTS):
@@ -2030,7 +2073,7 @@ def evaluate_preclinical_transition(
                 else:
                     X_itr = tr_df.iloc[itr][cols].to_numpy(dtype=float)
                     X_ival = tr_df.iloc[ival][cols].to_numpy(dtype=float)
-                ml_i = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), RidgeCV(alphas=(0.5, 5.0, 50.0, 250.0)))
+                ml_i = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), Ridge(alpha=10.0))
                 mg_i = make_pipeline(
                     SimpleImputer(strategy="median"),
                     HistGradientBoostingRegressor(max_iter=gb_iters, max_leaf_nodes=15, min_samples_leaf=20, early_stopping=use_es, n_iter_no_change=10, random_state=seed),
@@ -2042,7 +2085,7 @@ def evaluate_preclinical_transition(
             use_gb = float(np.mean((y[tr] - ig) ** 2)) < float(np.mean((y[tr] - il) ** 2))
             X_tr_outer = tr_df[cols].to_numpy(dtype=float)
             X_te_outer = te_df[cols].to_numpy(dtype=float)
-            lin = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), RidgeCV(alphas=(0.5, 5.0, 50.0, 250.0)))
+            lin = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), Ridge(alpha=10.0))
             gb = make_pipeline(
                 SimpleImputer(strategy="median"),
                 HistGradientBoostingRegressor(max_iter=gb_iters, max_leaf_nodes=15, min_samples_leaf=20, early_stopping=use_es, n_iter_no_change=10, random_state=seed),

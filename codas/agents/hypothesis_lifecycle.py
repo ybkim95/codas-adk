@@ -66,22 +66,32 @@ def seed_from_preregistered(state: dict[str, Any]) -> list[dict[str, Any]]:
     return existing
 
 
-def _has_deeper_evidence(state: dict[str, Any], feature: str) -> list[str]:
-    """Return the names of deeper deterministic checks already run on ``feature``."""
-    found: list[str] = []
-    for rec in state.get("analyses") or []:
+def _mentions(value: Any, feature: str) -> bool:
+    if isinstance(value, dict):
+        return feature in value or any(_mentions(v, feature) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_mentions(v, feature) for v in value)
+    return isinstance(value, str) and feature in [x.strip() for x in value.split(",")]
+
+
+def _linked_checks(state, feature, ref):
+    """Link decisions to completed, feature-specific checks from this adjustment set."""
+    for rec in reversed(state.get("analyses") or []):
         tool = str(rec.get("tool") or "")
-        res = rec.get("result") or {}
-        if not isinstance(res, dict) or "error" in res:
+        res = rec.get("result")
+        if tool.removeprefix("method:") not in _DEEPER_TOOLS:
             continue
-        base_tool = tool.split(":", 1)[1] if tool.startswith("method:") else tool
-        if base_tool not in _DEEPER_TOOLS and not tool.startswith("method:"):
+        if not isinstance(res, dict) or not res or "error" in res or res.get("evaluable") is False:
             continue
-        args_s = json.dumps(rec.get("args") or {}, default=str)
-        res_s = json.dumps(res, default=str)
-        if feature in args_s or feature in res_s:
-            found.append(tool)
-    return list(dict.fromkeys(found))
+        if any(str(res.get(k, "")).upper().startswith(("BLOCK", "FAIL", "SKIP", "UNDERPOWER", "ERROR", "INCONCLUSIVE"))
+               for k in ("status", "evidence_grade")):
+            continue
+        if sorted(rec.get("confounders") or []) != sorted(state.get("confounder_columns") or []):
+            continue
+        if ref not in (rec.get("analysis_id"), tool + ":" + feature, "run_" + tool + ":" + feature):
+            continue
+        if _mentions(rec.get("args"), feature) or _mentions(res, feature):
+            yield rec
 
 
 def update_belief(
@@ -113,17 +123,34 @@ def update_belief(
     entry = next((h for h in hypotheses if h.get("feature") == feat or h.get("refined_feature") == feat
                   or h.get("id") == feat), None)
 
-    # Anti-premature-abandonment gate: never abandon an a-priori or previously supported hypothesis on
-    # a raw univariate screen alone! Require at least one deeper check (spline/subgroup/survival/sensitivity/mv).
-    if status in ("FALSIFIED", "CONCEDED") and entry is not None and entry.get("origin") == "a_priori":
-        deeper = _has_deeper_evidence(state, entry["feature"])
-        if not deeper:
-            return {
-                "error": f"Premature falsification blocked for a-priori hypothesis {entry['feature']!r}: "
-                         "run at least one deeper check (run_dose_response for nonlinearity, run_subgroup_analysis "
-                         "for effect modification, run_survival_screen/run_multivariable_model for suppression, or "
-                         "run_sensitivity_battery) before abandoning it.",
-            }
+    key = entry["feature"] if entry else feat
+    check = next(_linked_checks(state, key, ev_ref), None)
+    previous = (entry or {}).get("history", [])
+    terminal = (entry or {}).get("status") in ("FALSIFIED", "CONCEDED")
+    if status in ("SUPPORTED", "FALSIFIED", "CONCEDED") or terminal:
+        if not check:
+            return {"error": "Premature falsification blocked or unsupported update. Cite a completed "
+                    "feature-specific check by ANL id or tool:feature, with current confounders."}
+    if status == "REFINED" and not (next_test.strip() and (refined_scope.strip() or refined_feature.strip())):
+        return {"error": "A refinement requires a changed scope or feature and a discriminating next test."}
+    if status == "REFINED" and state.get("outcome_stem") and not check:
+        return {"error": "AoU refinement requires a completed check for its parent hypothesis."}
+    stamp = ""
+    if check:
+        import hashlib
+        stamp = hashlib.sha256(json.dumps([check["tool"],check.get("args"),check.get("confounders"),
+            check.get("result_sha256") or check["result"]], sort_keys=True, default=str).encode()).hexdigest()
+        if any(row.get("evidence_key") == stamp for row in previous):
+            return {"error": "Evidence already used. Keep the decision or run a new discriminating test."}
+    if terminal and (status != "CHALLENGED" or not next_test.strip()):
+        return {"error": "Reopen only as CHALLENGED with new evidence and an explicit next test."}
+    if status == "SUPPORTED" and any(c.get("status") == "open" and c.get("severity") == "high"
+                                    and c.get("feature") == key for c in state.get("open_conflicts") or []):
+        return {"error": "Resolve the high-severity conflict before support."}
+    if status == "REFINED" and any(row.get("status") == status and
+            row.get("refined_feature", "") == refined_feature.strip() and
+            row.get("refined_scope", "") == refined_scope.strip() for row in previous):
+        return {"error": "Duplicate refinement. Keep the original test family."}
 
     round_no = len(state.get("rounds") or [])
     conf = (round(max(0.0, min(1.0, float(confidence))), 3) if isinstance(confidence, (int, float))
@@ -163,6 +190,9 @@ def update_belief(
         "status": status,
         "confidence": conf,
         "evidence_ref": ev_ref[:200],
+        "evidence_key": stamp,
+        "analysis_id": (check or {}).get("analysis_id"),
+        "working_only": True,
         "rationale": why[:400],
         **({"refined_feature": refined_feature.strip()} if refined_feature.strip() else {}),
         **({"refined_scope": refined_scope.strip()} if refined_scope.strip() else {}),

@@ -9,7 +9,7 @@ Implements Sections D, E, and F of the CoDaS V10.1–V10.3 Fresh-Session Specifi
    - Lead sustained definition: `median(HR[walk min 3..5]) - median(HR[preceding 5 quiet min <=10 spm])` (bpm).
    - Locked short-onset early response: `median(HR[walk min 1..2]) - median(HR[preceding 5 quiet min])` across
      both short (2..4 min) and sustained (>=5 min) starts to quantify H2 -> H1 mechanical censoring.
-   - Primary matching within person on cadence trajectory, diurnal time band, day type, prior movement, and
+   - Primary matching within person on cadence trajectory, diurnal time band, relative weekly phase, prior movement, and
      device block (WITHOUT matching on pre-HR), plus separately labeled pre-HR-matched and conditional
      `HR_active | HR_quiet` estimands and `Δactive_HR` vs `Δquiet_HR` decomposition.
 3. H2 Active-Spell Survival & RMST(10) Engine (`extract_h2_active_spells`, `compute_discrete_km_rmst`,
@@ -95,7 +95,7 @@ def extract_h2_active_spells(
         return pd.DataFrame()
 
     spells: list[dict[str, Any]] = []
-    for pid, grp in step_stream_df.groupby("person_id", sort=False):
+    for pid, grp in step_stream_df.dropna(subset=["steps"]).groupby("person_id", sort=False):
         g = grp.sort_values("minute_idx")
         t = g["minute_idx"].to_numpy(dtype=int)
         st = g["steps"].to_numpy(dtype=float)
@@ -324,7 +324,7 @@ def extract_h1_walking_events(
         return pd.DataFrame()
 
     events: list[dict[str, Any]] = []
-    for pid, grp in worn_df.groupby("person_id", sort=False):
+    for pid, grp in worn_df.dropna(subset=["steps","hr_bpm"]).groupby("person_id", sort=False):
         g = grp.sort_values("minute_idx")
         t = g["minute_idx"].to_numpy(dtype=int)
         st = g["steps"].to_numpy(dtype=float)
@@ -389,6 +389,7 @@ def extract_h1_walking_events(
                 "has_sustained_5m": bool(has_sustained_5m),
                 "pre_quiet_hr_med": pre_hr_med,
                 "pre_quiet_steps_mean": pre_st_mean,
+                "cadence_path": tuple(st[i:i+min(dur,5)]),
                 "early_1_2m_cadence": early_cad_mean,
                 "early_1_2m_active_hr_med": early_hr_med,
                 "early_1_2m_cost_bpm": early_hr_med - pre_hr_med,
@@ -405,6 +406,10 @@ def estimate_h1_and_h2_person_shifts(
     worn_df: pd.DataFrame,
     index_day_by_person: dict[Any, int],
     *,
+    step_stream_df: pd.DataFrame | None = None,
+    min_window_days: int = 14,
+    min_minutes_per_day: int = 600,
+    match_week_phase: bool = True,
     cadence_caliper_spm: float = 10.0,
     clock_caliper_hr: int = 4,
     pre_hr_secondary_caliper_bpm: float = 6.0,
@@ -414,12 +419,25 @@ def estimate_h1_and_h2_person_shifts(
     """Compute participant-level H1 (`C_i`), H1 short-onset (`C_early,i`), H1 subtraction decomposition,
     H2 (`P_i = RMST_E(10) - RMST_L(10)`), mechanical H2->H1 5-min disappearance, and step-volume stability
     across strictly pre-index windows `E = [-112, -56)` and `L = [-56, 0)` days (§E)."""
+    if min_window_days < 1 or min_minutes_per_day < 1:
+        raise ValueError("Positive observation requirements are mandatory")
+    def valid_stream(frame, required):
+        stream = frame.dropna(subset=required).copy()
+        if stream.duplicated(["person_id", "minute_idx"]).any():
+            raise ValueError("Deduplicate minutes before matching")
+        if "day_idx" not in stream:
+            stream["day_idx"] = stream["minute_idx"] // 1440
+        size = stream.groupby(["person_id","day_idx"])["minute_idx"].transform("size")
+        return stream.loc[size >= min_minutes_per_day]
+    steps_source = valid_stream(worn_df if step_stream_df is None else step_stream_df, ["steps"])
+    worn_df = valid_stream(worn_df, ["steps","hr_bpm"])
     h1_events = extract_h1_walking_events(worn_df)
     h1_pseudo = extract_h1_walking_events(worn_df, extract_quiet_pseudo=True)
-    h2_spells = extract_h2_active_spells(worn_df, grace_dip_minutes=1)
-    h2_nograce = extract_h2_active_spells(worn_df, grace_dip_minutes=0)
+    # H2 accepts an independent, wear-qualified step stream. Never manufacture rest from gaps.
+    h2_spells = extract_h2_active_spells(steps_source, grace_dip_minutes=1)
+    h2_nograce = extract_h2_active_spells(steps_source, grace_dip_minutes=0)
 
-    w_by_p = {p: g for p, g in worn_df.groupby("person_id", sort=False)} if (worn_df is not None and not worn_df.empty) else {}
+    w_by_p = {p:g for p,g in steps_source.groupby("person_id", sort=False)}
     e_by_p = {p: g for p, g in h1_events.groupby("person_id", sort=False)} if not h1_events.empty else {}
     ps_by_p = {p: g for p, g in h1_pseudo.groupby("person_id", sort=False)} if not h1_pseudo.empty else {}
     s_by_p = {p: g for p, g in h2_spells.groupby("person_id", sort=False)} if not h2_spells.empty else {}
@@ -438,6 +456,11 @@ def estimate_h1_and_h2_person_shifts(
         cstl = ev_l[cost_col].to_numpy(float)
         acte = ev_e[act_col].to_numpy(float)
         actl = ev_l[act_col].to_numpy(float)
+        # Modulo seven matches relative phase within one person, never a named weekday.
+        width = 2 if cad_col.startswith("early") else 5
+        paths_e, paths_l = [np.array([seq[:width] for seq in ev.cadence_path]) for ev in (ev_e,ev_l)]
+        phase_e, phase_l = [ev.day_idx.to_numpy() % 7 for ev in (ev_e,ev_l)]
+        pre_e, pre_l = [ev.pre_quiet_steps_mean.to_numpy() for ev in (ev_e,ev_l)]
         avail = np.ones(len(ev_e), dtype=bool)
 
         dc_list, da_list, dp_list, cad_diffs = [], [], [], []
@@ -449,6 +472,10 @@ def estimate_h1_and_h2_person_shifts(
             hd = np.minimum(raw_hd, 24 - raw_hd)
             pd_diff = np.abs(pl[idx_l] - pe)
             feas = avail & (cd <= cadence_caliper_spm) & (hd <= clock_caliper_hr)
+            feas &= np.max(np.abs(paths_e - paths_l[idx_l]), axis=1) <= cadence_caliper_spm
+            feas &= np.abs(pre_e - pre_l[idx_l]) <= 5
+            if match_week_phase:
+                feas &= phase_e == phase_l[idx_l]
             if match_pre_hr:
                 feas = feas & (pd_diff <= pre_hr_secondary_caliper_bpm)
             if not feas.any():
@@ -509,7 +536,7 @@ def estimate_h1_and_h2_person_shifts(
         day_st_e = we.groupby("day_idx")["steps"].sum() if not we.empty else pd.Series(dtype=float)
         day_st_l = wl.groupby("day_idx")["steps"].sum() if not wl.empty else pd.Series(dtype=float)
         n_days_e, n_days_l = int(len(day_st_e)), int(len(day_st_l))
-        vol_obs = (n_days_e >= 3) and (n_days_l >= 3)
+        vol_obs = min(n_days_e,n_days_l) >= min_window_days
         st_e = float(day_st_e.mean()) if vol_obs else math.nan
         st_l = float(day_st_l.mean()) if vol_obs else math.nan
         # NEVER fill missing E or L step change with 0.0!
@@ -625,7 +652,16 @@ def estimate_h1_and_h2_person_shifts(
             "delta_long_bout_step_share": d_long_share,
             "delta_starts_per_day": d_starts,
         })
-    return pd.DataFrame(records)
+    result = pd.DataFrame(records)
+    if not result.empty:
+        for col in ("c_sustained_5m_bpm","c_pre_hr_matched_secondary_bpm","c_early_onset_1_2m_bpm",
+                    "p_rmst10_shift_min","p_rmst10_nograce_shift_min"):
+            result.loc[~result["volume_observable_both_windows"], col] = math.nan
+    result["h2_independent_step_source"] = step_stream_df is not None
+    result["relative_week_phase_matched"] = match_week_phase
+    result["min_window_days"] = min_window_days
+    result["min_minutes_per_day"] = min_minutes_per_day
+    return result
 
 
 def evaluate_joint_h1_h2_hypotheses(
@@ -865,7 +901,9 @@ def run_nine_world_h1_h2_falsification_benchmark(
                 })
 
             worn_sim = pd.DataFrame(hr_rows)
-            shifts_df = estimate_h1_and_h2_person_shifts(worn_sim, idx_map, min_matched_pairs=2)
+            shifts_df = estimate_h1_and_h2_person_shifts(
+                worn_sim, idx_map, min_matched_pairs=2, min_window_days=3,
+                min_minutes_per_day=180, match_week_phase=False)  # compact synthetic fixture only
             full_df = pd.DataFrame(clin_rows).merge(shifts_df, on="person_id")
             joint_res = evaluate_joint_h1_h2_hypotheses(
                 full_df, outcome_col="future_hba1c_180d", baseline_outcome_col="index_hba1c", covariate_cols=["hospital_visits_pre"]

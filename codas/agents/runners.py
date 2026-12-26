@@ -197,8 +197,8 @@ class SupervisorMonitor(BaseAgent):
         latest_passing = (rounds[-1].get("passing_candidates") if rounds else []) or []
         design_changed = int(state.get("design_revision") or 0) > int((rounds[-1].get("design_revision") or 0) if rounds else 0)
         unscreened = int(state.get("unscreened_features") or 0) > 0
-        all_ap_closed = bool(hyps) and all(
-            h.get("status") in ("FALSIFIED", "CONCEDED") for h in hyps if h.get("origin") == "a_priori"
+        all_working_closed = bool(hyps) and all(
+            h.get("status") in ("FALSIFIED", "CONCEDED") for h in hyps
         )
         any_live_hyp = any(h.get("status") in ("SUPPORTED", "REFINED") for h in hyps)
         fast_fail_enabled = os.getenv("CODAS_FAST_FAIL", "1").strip().lower() not in ("0", "false", "no", "off")
@@ -209,7 +209,7 @@ class SupervisorMonitor(BaseAgent):
             and not design_changed
             and not unscreened
             and not any_live_hyp
-            and (round_no >= 2 or (round_no >= 1 and all_ap_closed))
+            and (round_no >= 2 or (round_no >= 1 and all_working_closed))
         )
 
         # 5. Build concise Supervisor Directive for downstream / next-round agents

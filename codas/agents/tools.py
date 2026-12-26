@@ -2542,6 +2542,12 @@ def check_convergence(tool_context: ToolContext) -> dict[str, Any]:
                       "them empirically before stopping.",
             "rounds_completed": len(rounds),
         }
+    if len(rounds) == 1 and any(
+        h.get("origin") == "a_priori" and h.get("status") in ("UNDER_TEST", "CHALLENGED", "REFINED")
+        for h in tool_context.state.get("working_hypotheses") or []
+    ) and current.get("validated_count") == 0:
+        return {"converged": False, "reason": "One bounded follow-up for unresolved prior hypotheses. "
+                "Prefer an orthogonal falsification test, then stop if uninformative.", "rounds_completed": 1}
     if tool_context.state.get("fast_fail_null"):
         tool_context.actions.escalate = True
         return {

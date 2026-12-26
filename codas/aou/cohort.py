@@ -1189,11 +1189,13 @@ def panel_columns(spec: CohortSpec) -> list[str]:
     return cols
 
 
-def build_panel_sql(spec: CohortSpec, cdr: str) -> tuple[str, list[QueryParam]]:
+def build_panel_sql(spec: CohortSpec, cdr: str, *, discovery_timeline: bool = False) -> tuple[str, list[QueryParam]]:
     """SQL for the repeated-measures panel: every qualifying outcome value at least ``period_days``
     after the first valid wear day (values on the same day averaged), with each wearable source's days,
     means and SDs over the ``period_days`` before it; occasions with fewer than ``min_days`` primary
-    wear days in that period are dropped. Carries the same holdout flag as the cohort."""
+    wear days in that period are dropped in legacy mode only. In discovery_timeline mode
+    preserve every outcome after the initial run-in, even when later wearable records vanish.
+    Use only on an authorized discovery-isolated source. Never join ranks across extracts."""
     spec.validate()
     if not has_panel(spec):
         raise ValueError("The spec has no panel or its outcome is not a measurement.")
@@ -1238,6 +1240,11 @@ def build_panel_sql(spec: CohortSpec, cdr: str) -> tuple[str, list[QueryParam]]:
     select = ["DENSE_RANK() OVER (ORDER BY o.person_id) AS person_index", f"o.outcome_value AS {spec.outcome.name}",
               "DATE_DIFF(o.occasion, o.first_wear_date, DAY) AS days_from_start"]
     joins = []
+    if discovery_timeline:
+        if spec.holdout_fraction != 0.5 or spec.split_salt != 0 or spec.discovery_share != "A":
+            raise ValueError("Timeline requires the original V10 discovery partition")
+        select += [f"CASE WHEN v0.{primary.prefix}_days >= @panel_min_days THEN 1 ELSE 0 END AS index_wear_ok",
+                   "1 AS discovery_timeline_v1"]
     for i, source in enumerate(spec.wearables):
         aggregates = [f"COUNT(DISTINCT DATE(s.{source.date_column})) AS {source.prefix}_days"]
         for column in source.columns:
@@ -1256,8 +1263,47 @@ def build_panel_sql(spec: CohortSpec, cdr: str) -> tuple[str, list[QueryParam]]:
         select.append(f"v{i}.{source.prefix}_days")
         for column in source.columns:
             select += [f"v{i}.{source.prefix}_{column}_mean", f"v{i}.{source.prefix}_{column}_sd"]
-        joins.append(f"{'JOIN' if i == 0 else 'LEFT JOIN'} v{i} ON v{i}.person_id = o.person_id "
+        joins.append(f"{'JOIN' if i == 0 and not discovery_timeline else 'LEFT JOIN'} v{i} ON v{i}.person_id = o.person_id "
                      f"AND v{i}.occasion = o.occasion")
+    if discovery_timeline:
+        # Keep prior clinical records on the same participant/occasion key. Resolution
+        # against the target CDR must precede this query (never guess drug identifiers).
+        for i, cov in enumerate(spec.covariates):
+            if cov.name not in {"bmi_cov", "ehr_visits", "glucose_lowering_use",
+                                "beta_blocker_use", "antihypertensive_use", "statin_use"}:
+                continue
+            join = ""
+            if cov.kind == "visits":
+                table, day = "visit_occurrence", "visit_start_date"
+                agg = "COUNT(DISTINCT r.visit_start_date)"
+            elif cov.kind in ("measurement", "drug"):
+                if not cov.concept_ids:
+                    raise ValueError(f"Resolve timeline covariate before SQL generation: {cov.name}")
+                table, col, day = _COVARIATE_TABLES[cov.kind]
+                params.append((f"tc{i}", "ARRAY<INT64>", list(cov.concept_ids)))
+                concepts = f"SELECT concept_id FROM UNNEST(@tc{i}) AS concept_id"
+                if cov.include_descendants:
+                    concepts += (f" UNION DISTINCT SELECT descendant_concept_id FROM {t('concept_ancestor')}"
+                                 f" WHERE ancestor_concept_id IN UNNEST(@tc{i})")
+                join = f" JOIN ({concepts}) cc ON cc.concept_id = r.{col}"
+                agg = ("ARRAY_AGG(r.value_as_number ORDER BY r.measurement_date DESC, "
+                       "r.measurement_id DESC LIMIT 1)[OFFSET(0)]" if cov.kind == "measurement" else "1")
+            else:
+                continue
+            where = f"r.{day} < o.occasion"
+            if cov.lookback_days is not None:
+                where += f" AND r.{day} >= DATE_SUB(o.occasion, INTERVAL {int(cov.lookback_days)} DAY)"
+            if cov.kind == "measurement":
+                where += " AND r.value_as_number IS NOT NULL"
+                for bound, op in ((cov.value_min, ">="), (cov.value_max, "<=")):
+                    if bound is not None:
+                        where += f" AND r.value_as_number {op} {float(bound)}"
+            ctes.append(f"hist{i} AS (SELECT o.person_id, o.occasion, {agg} AS x FROM occasions o "
+                        f"JOIN {t(table)} r ON o.person_id = r.person_id{join} "
+                        f"WHERE {where} GROUP BY o.person_id, o.occasion)")
+            joins.append(f"LEFT JOIN hist{i} ON hist{i}.person_id = o.person_id AND hist{i}.occasion = o.occasion")
+            expr = f"hist{i}.x" if cov.kind == "measurement" else f"COALESCE(hist{i}.x, 0)"
+            select.append(f"{expr} AS {cov.name}")
     if spec.include_demographics:
         select[3:3] = ["EXTRACT(YEAR FROM o.occasion) - p.year_of_birth AS age",
                        "CASE LOWER(sc.concept_name) WHEN 'female' THEN 1 WHEN 'male' THEN 0 END AS female"]
@@ -1268,10 +1314,12 @@ def build_panel_sql(spec: CohortSpec, cdr: str) -> tuple[str, list[QueryParam]]:
                    ("split_salt", "INT64", int(spec.split_salt))]
         ctes.append(f"split AS (\n  SELECT person_id, {sealed_condition(spec)} AS {HOLDOUT_COLUMN}\n"
                     "  FROM (SELECT DISTINCT person_id FROM occasions)\n)")
-        select.append(f"sp.{HOLDOUT_COLUMN}")
+        if not discovery_timeline:
+            select.append(f"sp.{HOLDOUT_COLUMN}")
         joins.append("JOIN split sp ON sp.person_id = o.person_id")
     sql = ("WITH " + ",\n".join(ctes) + "\nSELECT\n  " + ",\n  ".join(select) + "\nFROM occasions o\n"
-           + "\n".join(joins) + f"\nWHERE v0.{primary.prefix}_days >= @panel_min_days")
+           + "\n".join(joins) + (f"\nWHERE NOT sp.{HOLDOUT_COLUMN}" if discovery_timeline else
+                                 f"\nWHERE v0.{primary.prefix}_days >= @panel_min_days"))
     return sql, params
 
 

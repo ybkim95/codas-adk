@@ -1,0 +1,5 @@
+# Persistent project guidance for Antigravity
+
+Follow AGENTS.md and docs/V104_SCIENCE.md in this checkout. In particular, preserve missingness,
+freeze the first eligible index before attaching follow-up, and never promote claims based on flags alone.
+Check the active code version in Workbench before attributing any result to a local fix.

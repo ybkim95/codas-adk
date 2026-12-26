@@ -18,7 +18,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from sklearn.linear_model import RidgeCV
+from sklearn.linear_model import Ridge, RidgeCV
 from sklearn.model_selection import GroupKFold, KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -228,8 +228,9 @@ def evaluate_repeat_cpet_delta_prediction(
                             part_df["delta_end_hr_conditioned_recovery"] = d_d2 - b_c[1] * d_he - (b_c[2] * d_hp if len(b_c) > 2 else 0.0)
                 X_tr = np.nan_to_num(X_tr_df[cols].to_numpy(dtype=float), nan=0.0)
                 X_te = np.nan_to_num(X_te_df[cols].to_numpy(dtype=float), nan=0.0)
-                mdl = make_pipeline(StandardScaler(), RidgeCV(alphas=(0.5, 2.0, 10.0, 50.0, 200.0)))
-                mdl.fit(X_tr, y[tr], ridgecv__sample_weight=wt[tr])
+                # Repeated pairs share people. Do not tune via row-wise leave-one-out.
+                mdl = make_pipeline(StandardScaler(), Ridge(alpha=10.0))
+                mdl.fit(X_tr, y[tr], ridge__sample_weight=wt[tr])
                 preds[te] = mdl.predict(X_te)
             return preds
 
@@ -430,7 +431,7 @@ def run_malaga_cpet_validation(malaga_dir: Path) -> dict[str, Any]:
         }
 
     # 4. Compare First-Test-Only vs All-Tests-Clustered vs Repeat-Pairs (Mundlak + Fieller + TOST!)
-    first_tests = min1_tw.sort_values(["ID", "test_seq"]).groupby("ID", as_index=False).first()
+    first_tests = min1_tw.sort_values(["ID", "test_seq"]).drop_duplicates("ID", keep="first")
     m1_covs = ["Age", "Sex", "bmi", "hr_pre_mean"]
     first_test_partials = {}
     for m in ("matched_load_hr_cost", "hr_at_ref_load", "hr_response_gain", "end_hr_conditioned_recovery", "post_activity_recovery"):
