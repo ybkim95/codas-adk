@@ -51,3 +51,29 @@ def test_d16_hc3():
     c,b,l,h=robust(x,y,z)
     assert l<b<h<0 and c<0
     with pytest.raises(ValueError):robust(x,y,x[:,1])
+
+def test_redundancy():
+    from codas.core.signal_overlap import precheck,summarize
+    r=np.random.default_rng(616)
+    v,w,a=r.normal(size=(3,220))
+    m=precheck(['A','B','C'],np.column_stack([v+2*a,-v+a,w]),a[:,None])
+    assert m['overlap']==[['A','B',-1.]] and not m['multiplicity_reduction']
+    with pytest.raises(ValueError):precheck(['A'],a[:,None],a[:,None])
+    with pytest.raises(ValueError):summarize(['a','b'],[[1,2],[2,1]],n=100)
+    with pytest.raises(ValueError):summarize(['a','a'],np.eye(2),n=100)
+def test_rebuild():
+    from scripts.aou.d16_eval import screen
+    from scripts.aou.d16_audit import audit
+    from codas.core.signal_overlap import precheck
+    from scripts.aou.d16_eval import design
+    a,p=fixture(550)
+    rng=np.random.default_rng(6160)
+    a[rng.random(a.shape[:4])<.05]=np.nan
+    x,h,z=design(a,p)
+    pre=precheck(['P10','P11','P12'],z[:,1,0]-z[:,0,0],x)
+    p['pid']=np.arange(len(p))
+    def raw(v):
+        return json.dumps([dict(idx=i,lagday=28*j+t+1,st=s,lt=l,mv=m,wear=w,burn=b,upper_m=u)
+              for i in range(2) for j in range(2) for t,(s,l,m,w,b,u) in enumerate(v[i,j]) if np.isfinite(s)])
+    p['days_json']=[raw(v) for v in a]
+    assert pre['participation']==audit(p,screen(a,p))['participation']

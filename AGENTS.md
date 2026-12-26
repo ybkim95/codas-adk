@@ -50,3 +50,9 @@ both model rounds abstained, no reserved clinical scoring. Retain the original
 SQL for provenance only. Use explicit scalar projections and dry-run and result
 schema checks via scripts.aou.discovery_schema before new data ingestion.
 Exclude nested identifiers. Never treat absent encounters as verified health.
+
+Read docs/D16.md. Keep hb16 plus all six prior receipts. Hb is distinct
+from HbA1c. All three model candidates failed association and recency.
+Preserve reserved results unscored. No alternate windows. Before effects
+use codas.core.signal_overlap.precheck for aligned signal families.
+Count redundancy separately. Do not reduce family size or change gates.
