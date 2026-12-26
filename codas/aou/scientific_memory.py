@@ -30,6 +30,10 @@ RULES = (
     "D06 signed quiet pulse contrast contradicted and displaced controls failed. Both closed on discovery. "
     "Use compiled units and direction. Quarantine opposing signs before review. Treat each time control separately. "
     "Withhold individual claims without person-level repeatability and an independent sample. "
+    "D07 follow-up depends on baseline data. Plan with paired people, not rows. "
+    "D08 ED vs outpatient contrasts missed thresholds. Never promote the ED-only observation. "
+    "D09 low steps and high zone totals can coexist. Inspect zeros and coverage separately. "
+    "Use design_preflight before new paired studies and check all required controls. "
     "Before omics integration check temporal overlap, technical replicates, known exclusions and external compatibility. "
     "Do not reopen the sealed partition or present adaptive discovery as independent replication."
 )

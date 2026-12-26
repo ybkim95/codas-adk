@@ -21,3 +21,8 @@ Read docs/D05_D06.md. D05 reference missed the gain margin, L abstained.
 D06 P01 was opposite to the signed prediction and failed displaced controls.
 Preserve both closures. Require typed units, direction conflict checks, and
 separate negative controls. Do not infer individual performance from group means.
+
+Read docs/D07_D09.md. D08 both contrasts closed, internal not scored.
+Plan on complete paired people, verify predicted measurement availability,
+record very low step days, use design_preflight before new paired studies.
+Keep the cumulative D02 events08 cost entry and all prior exclusions.

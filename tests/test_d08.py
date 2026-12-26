@@ -53,3 +53,21 @@ def test_reconstructed_match():
     a,low=reconstruct(rows)
     assert np.allclose(a[:,0],true)
     assert influence(a[:,0],np.zeros(110,bool),.05)['low_mass'] is None
+def test_power_and_no_promotion():
+    from codas.core.design_preflight import PairedPlan,feasibility
+    review=dict(measurement_review=True,ascertainment_review=True,variance_source='external_pilot')
+    x=PairedPlan(550,1.38,.05,.1,2)
+    r=feasibility(x,**review)
+    assert not r['ready_for_design_review'] and 7200<r['n_required']<7400
+    y=PairedPlan(r['n_required'],1.38,.05,.1,2)
+    a=feasibility(y,**review)
+    assert a['ready_for_design_review'] and not a['claim_permitted'] and a['approximate_power']>=.8
+    assert not feasibility(y,**{**review,'measurement_review':'yes'})['ready_for_design_review']
+    with pytest.raises(ValueError):PairedPlan(550,1,.05,.05,2).assess()
+
+def test_null_vs_rejected():
+    from scripts.aou.d08_close import assess
+    r=dict(main=[550,[-.08,-.2,.04]],net=[-.08,-.2,.04],placebo=[0,-.1,.1],op=[0,-.1,.1],ed=[-.08,-.1,-.06],
+        strict=[250,[-.1,-.2,-.05]],skip=[250,[-.1,-.2,-.05]],full=[250,[-.1,-.2,-.05]],passed=False)
+    assert not assess(r,'R',.01)['primary']
+    with pytest.raises(ValueError):assess(dict(r,passed=True),'R',.01)
