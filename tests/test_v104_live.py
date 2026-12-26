@@ -99,3 +99,24 @@ def test_schema_and_cost_reference():
     assert plan['analytical_byte_and_cost_estimates']['historical_scan_reference']['v104a_reference_usd']==33.42
     assert discovery_timeline.availability({'table_name':['steps_intraday','heart_rate_intraday']})['minute_pair']=={'heart_rate_intraday':True,'steps_intraday':True}
 
+def test_record_failed_evidence_without_claiming_absent_effect():
+    from scripts.aou.v104_receipt import graph_for_run
+    d={'tournament_decision':dict(passes_prespecified_confirmation_recommendation_gate=False,
+        development_verdict='STOP_FAVOR_CLINICAL_M0'),'paired_contrasts':{}}
+    q={k:dict(passed=False) for k in ['H1','H2']}
+    s={k:dict(blocked_by=['RELIABILITY_OR_SUPPORT'],primary=None,holm=1) for k in q}
+    g=graph_for_run(d,q,dict(s,promotion=False),'demo')
+    assert len(g['negative_result_memory'])==3
+    assert all(not n['release_gate']['promotion_permitted'] for n in g['nodes'])
+    with pytest.raises(ValueError):
+        graph_for_run(d,q,dict(s,promotion=True),'demo')
+
+def test_subgroup_bootstrap_with_singleton_nuisance():
+    from scripts.aou.v104_robustness import bootstrap,RAW
+    rng=np.random.default_rng(8029)
+    f=pd.DataFrame(rng.normal(size=(145,len(RAW))),columns=RAW)
+    f['H2']=rng.normal(size=len(f))
+    f['future_target']=.5*f.H2
+    f['beta_blocker_use']=0
+    f.loc[0,'beta_blocker_use']=1
+    assert np.allclose(bootstrap(f,'H2',20),.5*f.H2.std(ddof=0))
