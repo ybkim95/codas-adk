@@ -18,3 +18,8 @@ Read docs/DISCOVERY_20261226.md and protocols/m03.md. D01–D04 clinical gates
 closed. M03 consumed D04 reserved BMI-indexed sensor data for measurement only.
 Require explicit review of formula, time order, direction, priors and controls.
 Preserve failures and the D02 cost record. Do not reuse this billing authority.
+
+Read docs/D05_D06.md. D05 reference missed the gain margin, L abstained.
+D06 P01 was opposite to the signed prediction and failed displaced controls.
+Preserve both closures. Require typed units, direction conflict checks, and
+separate negative controls. Do not infer individual performance from group means.

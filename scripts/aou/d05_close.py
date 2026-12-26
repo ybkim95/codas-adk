@@ -10,6 +10,8 @@ def audit(root):
     files=sorted((root/'model').glob('*.json'))
     if sorted(f.stem for f in files)!=['P'+str(i) for i in range(6)]+['R00','R01','R10','R11']:
         raise ValueError('missing receipt')
+    if sha(root/'tournament.json')!='017ce4aef3653dd13f217a718aa4ec8550415518596e0e8d83bd9787ab820bc2':
+        raise ValueError('frozen proposals')
     z=json.loads((root/'tournament.json').read_text())
     if z['hashes']!={p.name:sha(p) for p in files}: raise ValueError('model receipt')
     run(root/'model')

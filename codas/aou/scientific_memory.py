@@ -26,6 +26,10 @@ RULES = (
     "Internal participant split and outside replication are distinct. Cross-round assignments can overlap. "
     "M03 passed internal measurement contrasts only. D04 reserved BMI-indexed sensor days were used. "
     "Do not call them untouched or infer sensor accuracy, clinical validation or causation. "
+    "D05 low-step day forecast failed the gain margin. No consensus among model proposals. "
+    "D06 signed quiet pulse contrast contradicted and displaced controls failed. Both closed on discovery. "
+    "Use compiled units and direction. Quarantine opposing signs before review. Treat each time control separately. "
+    "Withhold individual claims without person-level repeatability and an independent sample. "
     "Before omics integration check temporal overlap, technical replicates, known exclusions and external compatibility. "
     "Do not reopen the sealed partition or present adaptive discovery as independent replication."
 )

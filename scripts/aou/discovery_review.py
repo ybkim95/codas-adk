@@ -5,10 +5,11 @@ from scripts.aou.d01_close import reconcile
 from scripts.aou.d04_eval import registry,BLOCK
 def gate(spec,review):
     """Require reviewed measurement, temporal direction and baseline before a future lock."""
-    if not spec.get('expression') or spec.get('direction') not in (-1,1): return 'invalid'
+    if (not isinstance(spec.get('expression'),str) or not spec['expression'].strip()
+        or type(spec.get('direction')) is not int or spec['direction'] not in (-1,1)): return 'invalid'
     if review.get('expression')!=spec['expression']: return 'unreviewed_expression'
-    if not review.get('source_verified') or not review.get('endpoint_verified'): return 'unsupported_prior_or_endpoint'
-    if review.get('prose_direction')!=spec['direction']: return 'direction_conflict'
+    if review.get('source_verified') is not True or review.get('endpoint_verified') is not True: return 'unsupported_prior_or_endpoint'
+    if type(review.get('prose_direction')) is not int or review['prose_direction']!=spec['direction']: return 'direction_conflict'
     if review.get('temporal_order') not in ('predictor_before_target','explicit_same_day_summary'): return 'time_ambiguous'
     if review.get('new_relative_to_baseline') is not True: return 'baseline_overlap'
     if review.get('falsifier_logic_verified') is not True: return 'unverified_falsifier'
