@@ -673,6 +673,19 @@ def build_fixed_horizon_prospective_episodes(
             if c in panel.columns
         ]
 
+    if precomputed_candidate_col and precomputed_candidate_col not in panel.columns:
+        raise ValueError("Requested candidate is absent")
+    reserved = {
+        person_col, time_col, target, "target_at_index", "target_earlier",
+        "repeated_baseline_target_mean", "prior_target_change", "prior_target_rate_per_90d",
+        "prior_visit_count_up_to_index", "dt_prior_days", "t_earlier", "t_index",
+        "index_occasion_rank", "planned_horizon_days", "label_status", "is_horizon_labeled",
+        "non_overlapping_prior_window_flag", "sensor_evaluable_at_index",
+        "horizon_obs_prob", "ipcw_weight", "label", "conflict"
+    }
+    for name in [*clinical_cols, *m1_wearable_cols, *raw_hr_cols, *opportunity_cols, precomputed_candidate_col]:
+        if name and (name in reserved or "future" in name.lower() or name.startswith("_diag_")):
+            raise ValueError("Predictor collides with a reserved episode field")
     extra_cand = [precomputed_candidate_col] if (precomputed_candidate_col and precomputed_candidate_col in panel.columns) else []
     if "index_wear_ok" in panel:
         opportunity_cols = [*opportunity_cols, "index_wear_ok"]
@@ -884,6 +897,17 @@ def build_fixed_horizon_prospective_episodes(
     return labeled, flow
 
 
+def _combined_log_zone(frame: pd.DataFrame, prefix: str = "") -> np.ndarray:
+    """Preserve observed zeros. Both components are required for this constructed proxy."""
+    result = np.zeros(len(frame))
+    for name in ("hrfatburn_minute_in_zone_mean", "hrcardio_minute_in_zone_mean"):
+        if prefix + name not in frame:
+            return np.full(len(frame), np.nan)
+        v = pd.to_numeric(frame[prefix + name], errors="coerce").to_numpy(float, na_value=np.nan)
+        result += np.where(np.isfinite(v) & (v >= 0), v, np.nan)
+    return np.log1p(result)
+
+
 def fit_training_only_candidate_transforms(train_df: pd.DataFrame) -> dict[str, Any]:
     """Fit activity-adjusted HR-zone burden (working cost candidate) and HR-per-step gain proxy
     STRICTLY on ``train_df`` so validation-fold distributions can NEVER influence feature transforms (§4.3)."""
@@ -924,14 +948,8 @@ def fit_training_only_candidate_transforms(train_df: pd.DataFrame) -> dict[str, 
         model_info["means_idx"][c] = mu
         model_info["stds_idx"][c] = sd
 
-    fb = pd.to_numeric(train_df.get("hrfatburn_minute_in_zone_mean"), errors="coerce").fillna(0.0).clip(lower=0.0)
-    cd = (
-        pd.to_numeric(train_df.get("hrcardio_minute_in_zone_mean"), errors="coerce").fillna(0.0).clip(lower=0.0)
-        if "hrcardio_minute_in_zone_mean" in train_df.columns
-        else pd.Series(0.0, index=train_df.index)
-    )
-    y_z = np.log1p((fb + cd).to_numpy(dtype=float))
-    ok = pd.to_numeric(train_df["hrfatburn_minute_in_zone_mean"], errors="coerce").notna().to_numpy()
+    y_z = _combined_log_zone(train_df)
+    ok = np.isfinite(y_z)
     if int(ok.sum()) >= 15:
         X_parts = [np.ones(int(ok.sum()), dtype=float)]
         for c in act_cols:
@@ -968,13 +986,7 @@ def apply_training_only_candidate_transforms(
         act_cols = transform["act_cols"]
 
         def _eval_at(prefix: str) -> np.ndarray:
-            fb_col = f"{prefix}hrfatburn_minute_in_zone_mean"
-            cd_col = f"{prefix}hrcardio_minute_in_zone_mean"
-            if fb_col not in out.columns:
-                return np.full(len(out), np.nan, dtype=float)
-            fb_s = pd.to_numeric(out[fb_col], errors="coerce")
-            cd_s = pd.to_numeric(out[cd_col], errors="coerce").fillna(0.0) if cd_col in out.columns else pd.Series(0.0, index=out.index)
-            y_val = np.log1p(np.clip(fb_s.fillna(0.0).to_numpy(float) + cd_s.clip(lower=0.0).to_numpy(float), 0.0, None))
+            y_val = _combined_log_zone(out, prefix)
             X_p = [np.ones(len(out), dtype=float)]
             for c in act_cols:
                 col_n = f"{prefix}{c}"
@@ -983,7 +995,7 @@ def apply_training_only_candidate_transforms(
                 z = (v - transform["means_idx"][c]) / transform["stds_idx"][c]
                 X_p.extend([z, z ** 2])
             res = y_val - (np.column_stack(X_p) @ beta)
-            return np.where(fb_s.notna().to_numpy(), res, np.nan)
+            return res
 
         c_idx = _eval_at("")
         c_prev = _eval_at("prev_")
@@ -991,18 +1003,9 @@ def apply_training_only_candidate_transforms(
         out["frozen_candidate_cost_prev"] = c_prev
         out["delta_frozen_candidate_cost"] = np.where(np.isfinite(c_idx) & np.isfinite(c_prev), c_idx - c_prev, np.nan)
     else:
-        # Fallback proxy when HR-zone columns are absent (e.g. minimal synthetic fixture): NEVER invent missing prior steps!
-        hr_c = pd.to_numeric(out.get("hr_mean_mean", pd.Series(np.nan, index=out.index)), errors="coerce")
-        st_c_raw = pd.to_numeric(out.get("act_steps_mean", pd.Series(np.nan, index=out.index)), errors="coerce")
-        st_c = st_c_raw.where(st_c_raw.isna(), st_c_raw.clip(lower=500.0))
-        out["frozen_candidate_cost_idx"] = hr_c - 0.0005 * st_c
-        hr_p = pd.to_numeric(out.get("prev_hr_mean_mean", pd.Series(np.nan, index=out.index)), errors="coerce")
-        st_p_raw = pd.to_numeric(out.get("prev_act_steps_mean", pd.Series(np.nan, index=out.index)), errors="coerce")
-        st_p = st_p_raw.where(st_p_raw.isna(), st_p_raw.clip(lower=500.0))
-        out["frozen_candidate_cost_prev"] = hr_p - 0.0005 * st_p
-        c_i_fb = out["frozen_candidate_cost_idx"].to_numpy(dtype=float)
-        c_p_fb = out["frozen_candidate_cost_prev"].to_numpy(dtype=float)
-        out["delta_frozen_candidate_cost"] = np.where(np.isfinite(c_i_fb) & np.isfinite(c_p_fb), c_i_fb - c_p_fb, np.nan)
+        # Insufficient support must not silently change the estimand.
+        for col in ("frozen_candidate_cost_idx", "frozen_candidate_cost_prev", "delta_frozen_candidate_cost"):
+            out[col] = np.nan
 
     dt_p = np.maximum(pd.to_numeric(out.get("dt_prior_days", 90.0), errors="coerce").fillna(90.0).to_numpy(float), 14.0)
     out["rate90_frozen_candidate_cost"] = 90.0 * pd.to_numeric(out["delta_frozen_candidate_cost"], errors="coerce").to_numpy(float) / dt_p
@@ -1077,6 +1080,8 @@ def run_prospective_prediction_tournament(
             "flow": flow,
         }
 
+    if not np.isfinite(episodes["future_target"].to_numpy(float)).all():
+        raise ValueError("nonfinite target")
     # Verify strict security invariant: realized future gap NEVER appears in any predictor list!
     assert "_diag_realized_future_gap_days" in episodes.columns
 
@@ -1179,7 +1184,7 @@ def run_prospective_prediction_tournament(
         "Ablation_Mraw_plus_shuffled_control": [*mraw_cols, "shuffled_cost_idx", "shuffled_delta_cost"],
     }
 
-    preds: dict[str, np.ndarray] = {k: np.zeros(n_ep, dtype=float) for k in [
+    preds: dict[str, np.ndarray] = {k: np.full(n_ep, np.nan, dtype=float) for k in [
         "No_Change", "Persistence", *model_specs.keys(), "Training_Selected_Best_Conventional"
     ]}
     preds["No_Change"] = y_idx_level.copy()
@@ -1262,8 +1267,16 @@ def run_prospective_prediction_tournament(
         m_pers.fit(Xp_tr, y_level[tr])
         preds["Persistence"][te] = m_pers.predict(Xp_te)
 
-        conv_mses: dict[str, float] = {}
-        conv_te_preds: dict[str, np.ndarray] = {}
+        # Use the identical inner grouped folds for both simple reference forecasts.
+        p_inner = np.full(len(tr), np.nan)
+        for i, j in GroupKFold(min(3, len(np.unique(groups[tr])))).split(Xp_tr, y_level[tr], groups[tr]):
+            reference = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), Ridge(alpha=10.0))
+            p_inner[j] = reference.fit(Xp_tr[i], y_level[tr[i]]).predict(Xp_tr[j])
+        conv_mses = {
+            "No_Change": float(np.mean((y_level[tr] - y_idx_level[tr])**2)),
+            "Persistence": float(np.mean((y_level[tr] - p_inner)**2)),
+        }
+        conv_te_preds = {k: preds[k][te] for k in conv_mses}
         for m_name, cols_m in model_specs.items():
             X_tr_m = tr_tf[cols_m].to_numpy(dtype=float)
             X_te_m = te_tf[cols_m].to_numpy(dtype=float)
@@ -1275,6 +1288,8 @@ def run_prospective_prediction_tournament(
                 conv_mses[m_name] = in_mse
                 conv_te_preds[m_name] = p_te
 
+        if not np.isfinite(list(conv_mses.values())).all():
+            raise ValueError("invalid inner comparison")
         best_conv = min(conv_mses, key=lambda k: conv_mses[k])
         selected_conv_names.append(best_conv)
         preds["Training_Selected_Best_Conventional"][te] = conv_te_preds[best_conv]
@@ -1302,6 +1317,8 @@ def run_prospective_prediction_tournament(
             "mean_bias": round(float(np.mean(yp - yt)), 5),
         }
 
+    if any(not np.isfinite(v).all() for v in preds.values()):
+        raise ValueError("incomplete outer prediction")
     model_scoreboard: dict[str, Any] = {}
     for m_name, yp in preds.items():
         yp_chg = yp - y_idx_level
@@ -1320,7 +1337,7 @@ def run_prospective_prediction_tournament(
     g_to_idx = [np.where(inv_g == k)[0] for k in range(len(uniq_g))]
     rng_b = np.random.default_rng(seed + 101)
 
-    comparators = ["Training_Selected_Best_Conventional", "M0", "M1", "Mraw"]
+    comparators = ["Training_Selected_Best_Conventional", "M0", "M1", "Mraw", "Persistence", "No_Change"]
     boot_dr2_lvl: dict[str, list[float]] = {c: [] for c in comparators}
     boot_dr2_chg: dict[str, list[float]] = {c: [] for c in comparators}
     boot_dmae: dict[str, list[float]] = {c: [] for c in comparators}
@@ -1375,8 +1392,8 @@ def run_prospective_prediction_tournament(
         perm_g = np.random.default_rng(seed + 500 + rep).permutation(uniq_g)
         remap = {g_old: pos % n_outer for pos, g_old in enumerate(perm_g)}
         fold_ids = np.asarray([remap[g] for g in groups], dtype=int)
-        p_mraw_r = np.zeros(n_ep, dtype=float)
-        p_m2_r = np.zeros(n_ep, dtype=float)
+        p_mraw_r = np.full(n_ep, np.nan)
+        p_m2_r = np.full(n_ep, np.nan)
         for f_id in range(n_outer):
             te_r = np.where(fold_ids == f_id)[0]
             tr_r = np.where(fold_ids != f_id)[0]
@@ -1387,6 +1404,8 @@ def run_prospective_prediction_tournament(
             te_d = apply_training_only_candidate_transforms(sensor_df.iloc[te_r], tf_r, precomputed_candidate_col=precomputed_candidate_col)
             p_mraw_r[te_r], _, _ = _fit_nested_model(tr_d[mraw_cols].to_numpy(float), y_level[tr_r], groups[tr_r], te_d[mraw_cols].to_numpy(float), seed + rep * 10 + f_id)
             p_m2_r[te_r], _, _ = _fit_nested_model(tr_d[[*mraw_cols, *cand_cost_cols]].to_numpy(float), y_level[tr_r], groups[tr_r], te_d[[*mraw_cols, *cand_cost_cols]].to_numpy(float), seed + rep * 10 + f_id, sensor_df.iloc[tr_r], [*mraw_cols, *cand_cost_cols])
+        if not (np.isfinite(p_mraw_r).all() and np.isfinite(p_m2_r).all()):
+            raise ValueError("incomplete repeated prediction")
         rep_dr2_vs_mraw.append(_r2(y_level, p_m2_r) - _r2(y_level, p_mraw_r))
 
     # Wear-tenure evaluation with strictly disjoint participants (early-indexed 70% participants -> late-indexed 30% participants)
@@ -1421,7 +1440,9 @@ def run_prospective_prediction_tournament(
     if len(episodes) > len(sensor_df) and int(episodes[person_col].nunique()) >= n_outer:
         y_all_l = episodes["future_target"].to_numpy(float)
         g_all = episodes[person_col].to_numpy(int)
-        p_m0_all = np.zeros(len(episodes), dtype=float)
+        p_m0_all = np.full(len(episodes), np.nan)
+        p_hybrid = p_m0_all.copy()
+        has_sensor = episodes["sensor_evaluable_at_index"].to_numpy(int) == 1
         for f_idx, (tr_a, te_a) in enumerate(GroupKFold(n_splits=n_outer).split(episodes, y_all_l, g_all)):
             p_m0_all[te_a], _, _ = _fit_nested_model(
                 episodes.iloc[tr_a][m0_cols].to_numpy(float),
@@ -1430,11 +1451,22 @@ def run_prospective_prediction_tournament(
                 episodes.iloc[te_a][m0_cols].to_numpy(float),
                 seed + 900 + f_idx,
             )
-        # Hybrid policy: use M2 where sensor_evaluable_at_index == 1, fallback seamlessly to M0 otherwise
-        p_hybrid = p_m0_all.copy()
-        sens_pos = np.where(episodes["sensor_evaluable_at_index"].to_numpy(int) == 1)[0]
-        if len(sens_pos) == len(p_m2):
-            p_hybrid[sens_pos] = p_m2
+            # The hybrid and clinical policies must exclude precisely the same outer people.
+            p_hybrid[te_a] = p_m0_all[te_a]
+            st, sv = tr_a[has_sensor[tr_a]], te_a[has_sensor[te_a]]
+            if not len(sv):
+                continue
+            if len(np.unique(g_all[st])) < 3:
+                raise ValueError("insufficient training people for hybrid")
+            train = episodes.iloc[st]
+            tf = fit_training_only_candidate_transforms(train)
+            pair = [apply_training_only_candidate_transforms(
+                episodes.iloc[ix], tf, precomputed_candidate_col=precomputed_candidate_col
+            )[model_specs["M2"]].to_numpy(float) for ix in (st, sv)]
+            p_hybrid[sv], _, _ = _fit_nested_model(
+                pair[0], y_all_l[st], g_all[st], pair[1], seed + 900 + f_idx, train, model_specs["M2"])
+        if not (np.isfinite(p_m0_all).all() and np.isfinite(p_hybrid).all()):
+            raise ValueError("incomplete hybrid prediction")
         full_pop_eval.update({
             "sensor_coverage_fraction": round(len(sensor_df) / max(len(episodes), 1), 4),
             "r2_m0_full_population": round(_r2(y_all_l, p_m0_all), 5),
@@ -1505,14 +1537,19 @@ def run_prospective_prediction_tournament(
     vs_m0 = paired_contrasts["M2_vs_M0"]
     vs_mraw = paired_contrasts["M2_vs_Mraw"]
     cal_m2 = model_scoreboard["M2"]["calibration"]
-    cal_ok = 0.85 <= float(cal_m2["slope"]) <= 1.15
+    sl_raw = np.polyfit(p_m2, y_level, 1)[0] if np.std(p_m2) > 1e-9 else np.nan
+    cal_ok = bool(0.85 <= sl_raw <= 1.15)
+    observable = np.isfinite(oof_cand_delta)
+    measurable = bool(observable.sum() >= 100 and np.unique(groups[observable]).size >= 100
+                      and np.std(oof_cand_delta[observable]) > 1e-9)
 
     loses_to_m0 = vs_m0["delta_r2_future_level"] <= 0.0
     loses_to_mraw = vs_mraw["delta_r2_future_level"] <= 0.0
     passes_meaningful_gate = (
         independent_lab_timeline and "index_wear_ok" in panel
         and {"bmi_cov","ehr_visits","glucose_lowering_use","beta_blocker_use","antihypertensive_use","statin_use"} <= set(m0_cols)
-        and "hrfatburn_minute_in_zone_mean" in mraw_cols
+        and {"hrfatburn_minute_in_zone_mean", "hrcardio_minute_in_zone_mean"} <= set(mraw_cols)
+        and measurable and n_boot >= 2000 and n_splits == 5
         and target == "hba1c" and episode_mode == "one_per_person"
         and planned_horizon_days == 180 and horizon_tol_days == 30
         and meaningful_delta_r2_margin >= 0.005 and meaningful_delta_mae_margin >= 0.01
@@ -1549,6 +1586,9 @@ def run_prospective_prediction_tournament(
         "independent_lab_timeline": independent_lab_timeline and "index_wear_ok" in panel,
         "m0_columns": m0_cols,
         "candidate_resolution": "provided" if precomputed_candidate_col else "period_proxy",
+        "n_observed_candidate_changes": int(observable.sum()),
+        "paired_full_population_folds": True,
+        "conventional_comparators": comparators[1:],
         "identical_evaluation_sample_and_splits": {
             "n_episodes": n_ep,
             "n_persons": n_p,
