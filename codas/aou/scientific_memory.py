@@ -45,6 +45,10 @@ RULES = (
     "The similar-step test of log1p MV minus log1p light failed. Treat as volume dependent until new evidence. "
     "Do not infer individual outcomes, return to baseline, equal workload, or treatment effects. "
     "Both stay13 partitions within A are exposed for this question. Preserve the withdrawn first prompt and all receipts. "
+    "D14 model tournament abstained. Only the investigator first-week step benchmark replicated over history. "
+    "A simple duration, pooled pre and early log-step model was numerically stronger. No clinical outcome. "
+    "Both stay13 partitions exposed to individual sensor forecasting. No tuning on those outcomes. "
+    "Use reviewed_tournament before ranking and verify signed narratives, source and falsifier. "
     "Before omics integration check temporal overlap, technical replicates, known exclusions and external compatibility. "
     "Do not reopen the sealed partition or present adaptive discovery as independent replication."
 )

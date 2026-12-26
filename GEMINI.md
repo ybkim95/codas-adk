@@ -37,3 +37,8 @@ Read docs/D13.md. Preserve both stay13 partitions as exposed for post-stay
 trajectories and keep the stay13 cost receipt. P03 replicated as a group
 trajectory only. The volume challenge failed. Never claim incremental
 prediction, actual functional recovery, or independent validation.
+
+Read docs/D14.md. Both stay13 partitions were used to forecast observed
+week-five steps. Benchmark R passed vs history only. The tournament abstained.
+Retain the three-variable incumbent. For new rankings, use reviewed_tournament
+with digest-bound checks of prose, direction, comparison, source and falsifier.
