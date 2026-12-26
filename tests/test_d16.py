@@ -27,3 +27,27 @@ def test_d16_query():
     s=sql(d)
     assert len(validate(s,d))==10
     assert 'BETWEEN 90 AND 540' in s and 'BETWEEN 1 AND 42' in s
+
+def test_d16_effect():
+    from scripts.aou.d16_eval import design,screen,parts
+    a,p=fixture(850)
+    rng=np.random.default_rng(899)
+    a[rng.random(a.shape[:4])<.07]=np.nan
+    x,h,z=design(a,p)
+    assert x.shape[1]==28
+    idx=masks(a,p)['main']
+    p.loc[idx,'h1']=h[:,0]-7*(z[:,1,0,0]-z[:,0,0,0])+rng.normal(0,1,len(x))
+    out=screen(a,p)
+    assert out['results']['P10']['passed']
+    with pytest.raises(ValueError):screen(a,p,['P10'])
+    p.loc[idx,'h1']=h[:,0]-7*(z[:,1,1,0]-z[:,0,1,0])+rng.normal(0,1,len(x))
+    assert not screen(a,p)['results']['P10']['passed']
+def test_d16_hc3():
+    from scripts.aou.d16_eval import robust
+    r=np.random.default_rng(170)
+    x=np.column_stack([np.ones(250),r.normal(size=250)])
+    z=r.normal(size=250)
+    y=r.normal(size=250)-.5*z
+    c,b,l,h=robust(x,y,z)
+    assert l<b<h<0 and c<0
+    with pytest.raises(ValueError):robust(x,y,x[:,1])
