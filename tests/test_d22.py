@@ -95,3 +95,13 @@ def test_fixed_histogram():
         assert np.isclose(z[1,j],(n*1440/mask.sum(1)).mean())
     assert np.allclose(z[1],z[2])
     assert calc(h,np.zeros_like(h),total)==(None,None)
+def test_zone_integrity():
+    from codas.core.zone_integrity import check_boundaries
+    x=np.array([[30,85,120,145],[30,84,120,144],[30,85,120,145]],float)
+    y=np.c_[x[:,1:],np.repeat(220,3)]
+    m=np.ones(3,bool)
+    with pytest.raises(ValueError):check_boundaries(x,y,m,claim='fixed')
+    assert check_boundaries(x,y,m,claim='as_recorded')['moved']==(True,False,True)
+    assert check_boundaries(x,y,[True,False,True],claim='fixed')['within_person_constant']
+    y[1,0]=np.nan
+    with pytest.raises(ValueError):check_boundaries(x,y,m,claim='transition')

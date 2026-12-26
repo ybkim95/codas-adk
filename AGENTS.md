@@ -95,3 +95,12 @@ per-log value. Never score old D21 effects, infer no sleep from missingness,
 or promote an identical secondary result with a lower threshold. Use
 family_gate and check the actual record masks where permitted. Preserve
 direction conflicts and the limits of pre-outcome probe-only correction.
+
+Read docs/D22.md. zones22 is closed in both partitions. Retain all 15
+receipts. Internal V failed net, T11 cannot replace it. D22m is a post hoc
+sensitivity illustration in D01 dev only, no actual device cutpoints.
+Do not equate vendor zone minutes with fixed-intensity exposure. For new
+work retain all edges and apply zone_integrity.check_boundaries before
+assuming constant cutpoints. Never infer age, birthdays or actual device
+from edge changes. Validate signed formula predictions on counterfactual
+fixtures before scoring. Distinguish model choices from computed signs.
