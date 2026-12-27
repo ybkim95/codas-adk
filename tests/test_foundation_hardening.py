@@ -1296,6 +1296,70 @@ def test_p0_gate_m_blocks_raw_and_synthesized_candidates_before_outcome_computat
     assert "error" in promo and promo.get("gate_m_status") == "MISSING_RECEIPT"
 
 
+def test_p0_default_arg_clinical_tools_and_codeact_physically_exclude_disallowed_candidates(tmp_path):
+    """Real default-argument integration test: run_survival_screen(features_csv=''), run_codeact_analysis(),
+    and run_discovery_round() MUST NEVER expose disallowed candidates alongside outcome columns."""
+    rng = np.random.default_rng(42)
+    n = 160
+    df = pd.DataFrame({
+        "verified_feat": rng.normal(0, 1, n),
+        "sleep_rate_rem_light_std": rng.normal(0, 1, n),
+        "baseline_htn": rng.binomial(1, 0.3, n),
+        "followup_days": rng.uniform(60, 1200, n),
+        "incident_cvd_hf": rng.binomial(1, 0.25, n),
+    })
+    csv_p = tmp_path / "gate_m_int.csv"
+    df.to_csv(csv_p, index=False)
+
+    st: dict[str, Any] = {
+        "csv_path": str(csv_p),
+        "target_column": "incident_cvd_hf",
+        "survival_time_column": "followup_days",
+        "time_column": "followup_days",
+        "confounder_columns": ["baseline_htn"],
+        "adjusted_screen": True,
+        "enforce_gate_m_allowlist": True,
+        "allowed_clinical_features": ["verified_feat"],
+        "measurement_receipts": {
+            "verified_feat": {"status": "PASS_STATIC_RELIABILITY", "static_reliability_icc": 0.90},
+            "sleep_rate_rem_light_std": {"status": "FAIL_MEASUREMENT_VALIDITY", "static_reliability_icc": 0.50},
+        },
+        "rounds": [{"round": 0}],
+        "latest_report": {
+            "candidates": [
+                {"feature": "verified_feat", "verdict": "validated"},
+                {"feature": "sleep_rate_rem_light_std", "verdict": "validated"},
+            ],
+        },
+    }
+    ctx = SimpleNamespace(agent_name="critic_agent", state=st)
+
+    # 1. Default-arg run_survival_screen(features_csv='') MUST screen ONLY verified_feat
+    scr = tools.run_survival_screen(ctx)
+    screened_feats = [r.get("feature") for r in (scr.get("results") or [])]
+    assert "sleep_rate_rem_light_std" not in screened_feats
+    assert "verified_feat" in screened_feats
+
+    # 2. run_codeact_analysis MUST physically strip sleep_rate_rem_light_std from df before execution
+    ca = tools.run_codeact_analysis(
+        "probe_cols",
+        "Verify disallowed column is physically absent alongside outcome.",
+        "def analyze(df):\n    return {'has_bad': 'sleep_rate_rem_light_std' in df.columns, 'has_good': 'verified_feat' in df.columns}\n",
+        ctx,
+    )
+    assert ca.get("metrics", {}).get("has_bad") is False
+    assert ca.get("metrics", {}).get("has_good") is True
+
+    # 3. run_discovery_round MUST automatically exclude sleep_rate_rem_light_std from screening
+    st["rounds"] = []
+    dr = tools.run_discovery_round(ctx)
+    assert "error" not in dr
+    assert "sleep_rate_rem_light_std" in (dr.get("excluded_features") or [])
+    passing_feats = [c.get("feature") for c in (dr.get("passing_candidates") or []) if isinstance(c, dict)]
+    assert "sleep_rate_rem_light_std" not in passing_feats
+
+
+
 
 
 

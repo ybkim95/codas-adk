@@ -1125,11 +1125,28 @@ def run_discovery_round(tool_context: ToolContext, csv_path: str = "", target_co
         else _ROUND_RESAMPLES
     )
 
+    excluded_for_round = list(tool_context.state.get("excluded_columns") or [])
+    if _gate_m_allowlist_active(tool_context.state):
+        allowed_gm = _verified_allowed_features(tool_context.state)
+        hdr_cols_all = list(pd.read_csv(path, nrows=0).columns)
+        keep_non_cand = {
+            target,
+            str(tool_context.state.get("participant_id_column") or "").strip(),
+            str(tool_context.state.get("time_column") or "").strip(),
+            str(tool_context.state.get("survival_time_column") or "").strip(),
+            str(tool_context.state.get("competing_event_column") or "").strip(),
+            *(tool_context.state.get("confounder_columns") or []),
+            *(tool_context.state.get("context_columns") or []),
+            *(tool_context.state.get("availability_columns") or []),
+        }
+        for c in hdr_cols_all:
+            if c not in keep_non_cand and c not in allowed_gm and c not in excluded_for_round:
+                excluded_for_round.append(c)
     request = DiscoveryRequest(
         target_column=target,
         participant_id_column=str(tool_context.state.get("participant_id_column") or "").strip() or None,
         time_column=str(tool_context.state.get("time_column") or "").strip() or None,
-        excluded_columns=list(tool_context.state.get("excluded_columns") or []),
+        excluded_columns=excluded_for_round,
         confounder_columns=list(tool_context.state.get("confounder_columns") or []),
         context_columns=list(tool_context.state.get("context_columns") or []),
         proposed_features=list(tool_context.state.get("proposed_features") or []),
@@ -1162,7 +1179,7 @@ def run_discovery_round(tool_context: ToolContext, csv_path: str = "", target_co
     summary = _round_summary(round_index, ratio_features, top_k, report)
     # The design this round ran on, so the GapChecker can tell a saturated search from a revised one.
     summary["design_revision"] = int(tool_context.state.get("design_revision") or 0)
-    summary["excluded_features"] = list(tool_context.state.get("excluded_columns") or [])
+    summary["excluded_features"] = list(excluded_for_round)
     if tool_context.state.get("exclusion_log"):
         summary["exclusion_log"] = list(tool_context.state["exclusion_log"])
     summary["confounders"] = list(tool_context.state.get("confounder_columns") or [])
@@ -2063,6 +2080,7 @@ def _analysis_setup(tool_context: ToolContext) -> tuple[pd.DataFrame, dict[str, 
     if path is None or not target:
         raise _Refused("No dataset or target in memory yet; the Scout sets them first.")
     frame = _read_csv_cached(path)
+    frame = _filter_frame_for_gate_m(frame, state)
     time = str(state.get("survival_time_column") or "").strip() or None
     if time and time not in frame.columns:
         raise _Refused(
@@ -2088,8 +2106,11 @@ def _analysis_setup(tool_context: ToolContext) -> tuple[pd.DataFrame, dict[str, 
                            for p in state.get("proposed_features") or []},
                         **{s.get("column"): {"synthesized": s}
                            for s in state.get("synthesized_phenotypes") or [] if s.get("column")}},
-        "candidates": [c.get("feature") for c in (state.get("latest_report") or {}).get("candidates") or []
-                       if c.get("verdict") in {"validated", "conditional"}],
+        "candidates": [
+            c.get("feature") for c in (state.get("latest_report") or {}).get("candidates") or []
+            if c.get("verdict") in {"validated", "conditional"}
+            and (not _gate_m_allowlist_active(state) or c.get("feature") in _verified_allowed_features(state))
+        ],
         "state": state,
     }
     return frame, design
@@ -2214,6 +2235,38 @@ def _gate_m_receipt_for_feature(state: dict[str, Any], feature: str) -> dict[str
                 gm = s.get("measurement_validity_gate")
                 return gm if isinstance(gm, dict) else {"status": "MISSING_RECEIPT"}
     return {"status": "MISSING_RECEIPT"}
+
+
+def _gate_m_allowlist_active(state: dict[str, Any]) -> bool:
+    allowlist = state.get("allowed_clinical_features")
+    return bool(state.get("enforce_gate_m_allowlist") or (isinstance(allowlist, (list, set, tuple)) and len(allowlist) > 0))
+
+
+def _verified_allowed_features(state: dict[str, Any]) -> set[str]:
+    allowed_raw = set(state.get("allowed_clinical_features") or [])
+    out: set[str] = set()
+    for f in allowed_raw:
+        gm = _gate_m_receipt_for_feature(state, str(f))
+        if str(gm.get("status") or "") in {"PASS", "PASS_STATIC_RELIABILITY"}:
+            out.add(str(f))
+    return out
+
+
+def _filter_frame_for_gate_m(frame: pd.DataFrame, state: dict[str, Any]) -> pd.DataFrame:
+    """Physically drop disallowed candidate columns from outcome-bearing frames when Gate M allowlist is active."""
+    if not _gate_m_allowlist_active(state):
+        return frame
+    allowed = _verified_allowed_features(state)
+    keep = {
+        str(state.get(k) or "").strip()
+        for k in ("target_column", "survival_time_column", "time_column", "competing_event_column", "participant_id_column")
+    }
+    keep.discard("")
+    for key in ("confounder_columns", "context_columns", "availability_columns"):
+        keep |= {str(c).strip() for c in (state.get(key) or []) if str(c).strip()}
+    keep |= allowed
+    cols = [c for c in frame.columns if c in keep]
+    return frame[cols].copy()
 
 
 def _check_gate_m_before_clinical_tool(state: dict[str, Any], feature: str) -> str | None:

@@ -187,13 +187,30 @@ async def _run_pilot(
         initial_state["sleep_signals_path"] = str(sleep_signals_path)
     if day_signals_path is not None and day_signals_path.exists():
         initial_state["days_path"] = str(day_signals_path)
-    # Wire pre-outcome Gate M measurement receipts & clinical allowlist directly into the pilot state
+    # Fail-closed Gate M measurement receipt & clinical allowlist binding (REQUIRED before any model call)
     gm_path = csv_path.parent / "gate_m_baseline_receipts.json"
-    if gm_path.exists():
-        gm_art = json.loads(gm_path.read_text(encoding="utf-8"))
-        initial_state["enforce_gate_m_allowlist"] = True
-        initial_state["measurement_receipts"] = dict(gm_art.get("measurement_receipts") or {})
-        initial_state["allowed_clinical_features"] = list(gm_art.get("allowed_clinical_features") or [])
+    if not gm_path.exists():
+        raise RuntimeError(
+            f"PREFLIGHT FAILED: required gate_m_baseline_receipts.json missing alongside {csv_path.name}. "
+            "Run the outcome-blind Gate M measurement stage before clinical discovery."
+        )
+    gm_art = json.loads(gm_path.read_text(encoding="utf-8"))
+    if gm_art.get("outcome_blind") is not True or not gm_art.get("criteria"):
+        raise RuntimeError("PREFLIGHT FAILED: gate_m_baseline_receipts.json must declare outcome_blind=True and frozen criteria.")
+    if str(gm_art.get("build_version") or "").strip() != bver:
+        raise RuntimeError(
+            f"PREFLIGHT FAILED: gate_m_baseline_receipts.json build_version={gm_art.get('build_version')!r} != manifest {bver!r}."
+        )
+    if str(gm_art.get("csv_sha256") or "") != actual_csv_sha:
+        raise RuntimeError("PREFLIGHT FAILED: gate_m_baseline_receipts.json csv_sha256 mismatch.")
+    if sleep_signals_path is not None and str(gm_art.get("sleep_aux_sha256") or "") != actual_sleep_sha:
+        raise RuntimeError("PREFLIGHT FAILED: gate_m_baseline_receipts.json sleep_aux_sha256 mismatch.")
+    gm_allowed = list(gm_art.get("allowed_clinical_features") or [])
+    if not gm_allowed:
+        raise RuntimeError("PREFLIGHT FAILED: gate_m_baseline_receipts.json has empty allowed_clinical_features.")
+    initial_state["enforce_gate_m_allowlist"] = True
+    initial_state["measurement_receipts"] = dict(gm_art.get("measurement_receipts") or {})
+    initial_state["allowed_clinical_features"] = gm_allowed
 
     svc = InMemorySessionService()
     app = App(name="codas_e2e_share_a_pilot", root_agent=agent_mod.root_agent)
