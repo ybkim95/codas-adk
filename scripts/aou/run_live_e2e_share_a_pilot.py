@@ -303,7 +303,7 @@ async def _run_pilot(
         ],
         "a_priori_hypotheses_count": len(st.get("a_priori_hypotheses") or []),
         "hypothesis_review_count": len(st.get("hypothesis_review") or []),
-        "debates_count": len(st.get("debates") or []),
+        "debates_count": len(st.get("candidate_debates") or st.get("debates") or []),
         "squads_and_gates_fired": {
             "eda_squad": bool({"eda_geometry_analyst", "eda_validity_analyst"} & agents_set),
             "literature_squad": len({"lit_physiology_scholar", "lit_sleep_circadian_scholar", "lit_clinical_omics_scholar"} & agents_set),
@@ -316,9 +316,32 @@ async def _run_pilot(
             "report_reviser": "report_reviser_pass" in agents_set or "report_reviser" in agents_set,
             "lessons_agent": "lessons_agent" in agents_set,
         },
-        "grounding_audit": st.get("report_grounding_audit") or st.get("grounding_audit") or {},
-        "checkpoint_exists": ckpt_path.exists(),
+        "grounding_audit": st.get("verification_audit") or st.get("report_grounding_audit") or st.get("grounding_audit") or {},
+        "grounding_issues": st.get("grounding_issues") or {},
+        "evidence_id_integrity": __import__("codas.agents.tools", fromlist=["verify_evidence_id_integrity"]).verify_evidence_id_integrity(list(st.get("analyses") or [])),
+        "checkpoint_exists": True,
     }
+
+    # Save final AoU-masked checkpoint and complete evidence ledger (including Phase D-F analyses & grounding audits)
+    from codas.agents.runtime import save_checkpoint as _save_final_ckpt
+    _save_final_ckpt(st, ckpt_path)
+    final_ledger = mask_small_counts({
+        "evidence_id_integrity": execution["evidence_id_integrity"],
+        "verification_audit": execution["grounding_audit"],
+        "grounding_issues": execution["grounding_issues"],
+        "candidate_debates": list(st.get("candidate_debates") or []),
+        "analyses_index": [
+            {
+                "analysis_id": a.get("analysis_id") or (a.get("result") or {}).get("analysis_id"),
+                "tool": a.get("tool"),
+                "feature": (a.get("args") or {}).get("feature") or (a.get("result") or {}).get("feature"),
+                "round": a.get("round"),
+                "result_sha256": a.get("result_sha256") or (a.get("result") or {}).get("result_sha256"),
+            }
+            for a in (st.get("analyses") or []) if isinstance(a, dict)
+        ],
+    })
+    (out_dir / "final_evidence_ledger.json").write_text(json.dumps(final_ledger, indent=2, ensure_ascii=False), encoding="utf-8")
 
     masked_exec = mask_small_counts(execution)
     (out_dir / "execution.json").write_text(json.dumps(masked_exec, indent=2, ensure_ascii=False), encoding="utf-8")

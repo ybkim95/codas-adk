@@ -1082,5 +1082,47 @@ def test_p0_clinical_eval_fixed_horizon_tau_and_ipcw_weighted_metrics():
     assert o_full_fail["discrimination"]["m2_with_candidate"] is not None
 
 
+def test_p0_parallel_evidence_id_uniqueness_and_ambiguous_ref_block():
+    class _RecorderAgent(BaseAgent):
+        tool_label: str = "tool_a"
+        feat_label: str = "feat_a"
+
+        async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+            tctx = SimpleNamespace(state=ctx.session.state)
+            tools._record(tctx, self.tool_label, {"feature": self.feat_label}, {"effect": 1.25, "p": 0.01})
+            yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch)
+
+    merger = runners.ParallelStateMerger(
+        name="par_anl",
+        sub_agents=[
+            _RecorderAgent(name="b1", tool_label="sensitivity_battery", feat_label="f1"),
+            _RecorderAgent(name="b2", tool_label="equity_audit", feat_label="f2"),
+        ],
+    )
+    init_state: dict[str, Any] = {
+        "analyses": [{"analysis_id": "ANL-0001", "result_sha256": "aaaa1111", "tool": "survival_screen", "args": {"feature": "f0"}, "result": {"analysis_id": "ANL-0001"}}],
+    }
+    ctx = _FakeInvocationCtx(init_state)
+    asyncio.run(_drain(merger.run_async(ctx), ctx.session.state))
+    integrity = ctx.session.state["evidence_id_integrity"]
+    assert integrity["ok"] is True and integrity["collision_count"] == 0
+    assert integrity["unique_ids"] == integrity["total_with_id"] == 3
+
+    # Ambiguous collided evidence_ref MUST be blocked from promoting working hypotheses
+    corrupted_ctx = SimpleNamespace(
+        agent_name="statistical_interpreter",
+        state={
+            "analyses": [
+                {"analysis_id": "ANL-0003", "result_sha256": "hash_a", "tool": "sensitivity_battery", "args": {"feature": "f1"}, "result": {"analysis_id": "ANL-0003"}},
+                {"analysis_id": "ANL-0003", "result_sha256": "hash_b", "tool": "equity_audit", "args": {"feature": "f1"}, "result": {"analysis_id": "ANL-0003"}},
+            ],
+            "working_hypotheses": [{"feature": "f1", "status": "UNDER_TEST"}],
+        },
+    )
+    blocked = tools.update_working_hypothesis("f1", "SUPPORTED", "promotes", "ANL-0003", corrupted_ctx)
+    assert "error" in blocked and "ANL-0003" in blocked["error"]
+
+
+
 
 

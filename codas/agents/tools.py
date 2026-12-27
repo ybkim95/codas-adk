@@ -2072,6 +2072,53 @@ def _covariate(frame: pd.DataFrame, design: dict[str, Any], name: str) -> str:
     return name
 
 
+_ANALYSIS_SEQ = 0
+
+
+def _next_analysis_id(prev: list[dict[str, Any]]) -> str:
+    """Mint a run-wide unique monotonic ANL-NNNN identifier across concurrent parallel branches."""
+    global _ANALYSIS_SEQ
+    max_seen = 0
+    for rec in prev:
+        if not isinstance(rec, dict):
+            continue
+        aid = str(rec.get("analysis_id") or (rec.get("result") or {}).get("analysis_id") or "")
+        if aid.startswith("ANL-") and aid[4:].isdigit():
+            max_seen = max(max_seen, int(aid[4:]))
+    _ANALYSIS_SEQ = max(_ANALYSIS_SEQ, max_seen) + 1
+    return f"ANL-{_ANALYSIS_SEQ:04d}"
+
+
+def verify_evidence_id_integrity(analyses: list[dict[str, Any]]) -> dict[str, Any]:
+    """Audit analyses for duplicate ANL-NNNN IDs pointing to distinct (tool, result_sha256) payloads."""
+    by_id: dict[str, set[tuple[str, str, str]]] = {}
+    total = 0
+    for rec in analyses or []:
+        if not isinstance(rec, dict):
+            continue
+        res = rec.get("result") if isinstance(rec.get("result"), dict) else {}
+        aid = str(rec.get("analysis_id") or res.get("analysis_id") or "").strip()
+        if not aid:
+            continue
+        total += 1
+        tool_name = str(rec.get("tool") or "")
+        feat = str((rec.get("args") or {}).get("feature") or res.get("feature") or "")
+        sha = str(rec.get("result_sha256") or res.get("result_sha256") or "")
+        by_id.setdefault(aid, set()).add((tool_name, feat, sha))
+    collisions = [
+        {"analysis_id": aid, "variants": [{"tool": t, "feature": f, "result_sha256": s} for (t, f, s) in sorted(sigs)]}
+        for aid, sigs in sorted(by_id.items())
+        if len(sigs) > 1
+    ]
+    return {
+        "ok": len(collisions) == 0,
+        "total_with_id": total,
+        "unique_ids": len(by_id),
+        "collision_count": len(collisions),
+        "collisions": collisions[:25],
+    }
+
+
 def _record(tool_context: ToolContext, tool: str, args: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     import hashlib
 
@@ -2079,7 +2126,7 @@ def _record(tool_context: ToolContext, tool: str, args: dict[str, Any], result: 
     res_sha = hashlib.sha256(json.dumps(result, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
     with _LOCK:
         prev = list(tool_context.state.get("analyses") or [])
-        anl_id = f"ANL-{len(prev) + 1:04d}"
+        anl_id = _next_analysis_id(prev)
         if isinstance(result, dict):
             result = {**result, "analysis_id": anl_id, "result_sha256": res_sha}
         tool_context.state["analyses"] = prev + [
@@ -2690,6 +2737,17 @@ def update_working_hypothesis(
     (dose-response, subgroup, survival/multivariable, or sensitivity) have been run. Use REFINED to record
     evidence-driven operationalization or subgroup scope updates and queue ``next_test``."""
     with _LOCK:
+        import re as _re
+        ref_ids = _re.findall(r"ANL-\d{4,}", str(evidence_ref or ""))
+        if ref_ids:
+            integrity = verify_evidence_id_integrity(list(tool_context.state.get("analyses") or []))
+            collided_ids = {c["analysis_id"] for c in integrity.get("collisions") or []}
+            bad_refs = [rid for rid in ref_ids if rid in collided_ids]
+            if bad_refs:
+                return {
+                    "error": f"Ambiguous evidence_ref blocked: {bad_refs} map to multiple distinct analysis hashes; re-run or cite an unambiguous analysis_id.",
+                    "collided_ids": bad_refs,
+                }
         res = hypothesis_lifecycle.update_belief(
             tool_context.state,
             feature=feature,

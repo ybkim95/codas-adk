@@ -47,6 +47,7 @@ from codas.agents.tools import (
     debate_candidates,
     run_discovery_round,
     run_method_batch,
+    verify_evidence_id_integrity,
 )
 from codas.aou.privacy import aou_mode, mask_small_counts, mask_small_counts_in_text, sanitize_shared_state
 
@@ -962,6 +963,7 @@ class CandidateDebate(BaseAgent):
             "candidate_debates": debates,
             "open_conflicts": merged_conflicts,
             "agent_board": merged_board,
+            "evidence_id_integrity": verify_evidence_id_integrity(merged_analyses),
         }
         if merged_conflicts or merged_board:
             cb = blackboard.format_board(merged_board, merged_conflicts)
@@ -1286,6 +1288,7 @@ class ParallelStateMerger(BaseAgent):
             dig = analyses_digest(merged_analyses)
             delta.update(
                 analyses=merged_analyses,
+                evidence_id_integrity=verify_evidence_id_integrity(merged_analyses),
                 methods_explored=merged_explored,
                 analyses_digest=mask_small_counts_in_text(dig) if aou_mode() else dig,
                 analyses_counts=analyses_counts(merged_analyses),
