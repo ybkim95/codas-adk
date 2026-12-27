@@ -2198,15 +2198,44 @@ def verify_evidence_id_integrity(analyses: list[dict[str, Any]]) -> dict[str, An
     }
 
 
-def _gate_m_receipt_for_feature(state: dict[str, Any], feature: str) -> dict[str, Any] | None:
-    """Return Gate M measurement validity receipt for a synthesized feature, if present."""
+def _gate_m_receipt_for_feature(state: dict[str, Any], feature: str) -> dict[str, Any]:
+    """Return Gate M measurement validity receipt for ANY feature (raw OR synthesized).
+
+    Checks ``state['measurement_receipts'][feature]`` first, then ``synthesized_phenotypes`` for
+    synthesized features. Never returns None for candidate features so raw features like
+    ``sleep_rate_rem_light_std`` cannot bypass Gate M."""
     feat = str(feature or "").strip()
-    if not feat.startswith(("syn_", "phen_", "dsl_")):
-        return None
-    for s in (state.get("synthesized_phenotypes") or []):
-        if isinstance(s, dict) and s.get("column") == feat:
-            return s.get("measurement_validity_gate") if isinstance(s.get("measurement_validity_gate"), dict) else {}
+    receipts = state.get("measurement_receipts") if isinstance(state.get("measurement_receipts"), dict) else {}
+    if feat in receipts and isinstance(receipts[feat], dict):
+        return receipts[feat]
+    if feat.startswith(("syn_", "phen_", "dsl_")):
+        for s in (state.get("synthesized_phenotypes") or []):
+            if isinstance(s, dict) and s.get("column") == feat:
+                gm = s.get("measurement_validity_gate")
+                return gm if isinstance(gm, dict) else {"status": "MISSING_RECEIPT"}
     return {"status": "MISSING_RECEIPT"}
+
+
+def _check_gate_m_before_clinical_tool(state: dict[str, Any], feature: str) -> str | None:
+    """Block clinical evaluation BEFORE outcome computation when Gate M allowlist enforcement is active
+    and the candidate (raw OR synthesized) lacks a passing pre-outcome measurement receipt."""
+    feat = str(feature or "").strip()
+    if not feat:
+        return None
+    gm = _gate_m_receipt_for_feature(state, feat)
+    gm_st = str(gm.get("status") or "MISSING_RECEIPT")
+    if gm_st == "FAIL_MEASUREMENT_VALIDITY":
+        return f"Gate M BLOCKED before outcome computation: {feat!r} failed measurement validity ({gm})."
+    allowlist = state.get("allowed_clinical_features")
+    if state.get("enforce_gate_m_allowlist") or (isinstance(allowlist, (list, set, tuple)) and len(allowlist) > 0):
+        allowed_set = set(allowlist or [])
+        if feat not in allowed_set or gm_st not in {"PASS", "PASS_STATIC_RELIABILITY"}:
+            return (
+                f"Gate M BLOCKED before outcome computation: {feat!r} is not in allowed_clinical_features "
+                f"with a passing pre-outcome measurement receipt (gate_m_status={gm_st!r}). "
+                "Classify as EXPLORATORY_ONLY until repeatability & conditional-noise checks pass."
+            )
+    return None
 
 
 def _record(tool_context: ToolContext, tool: str, args: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
@@ -2216,15 +2245,14 @@ def _record(tool_context: ToolContext, tool: str, args: dict[str, Any], result: 
     feat_arg = str((args or {}).get("feature") or (result.get("feature") if isinstance(result, dict) else "") or "").strip()
     if isinstance(result, dict) and feat_arg:
         gm = _gate_m_receipt_for_feature(tool_context.state, feat_arg)
-        if gm is not None:
-            gm_st = str(gm.get("status") or "MISSING_RECEIPT")
-            passed_gm = gm_st in {"PASS", "PASS_STATIC_RELIABILITY"}
-            result = {
-                **result,
-                "gate_m_status": gm_st,
-                "gate_m_passed": passed_gm,
-                **({"evidence_scope": "EXPLORATORY_ONLY_UNVERIFIED_MEASUREMENT"} if not passed_gm else {}),
-            }
+        gm_st = str(gm.get("status") or "MISSING_RECEIPT")
+        passed_gm = gm_st in {"PASS", "PASS_STATIC_RELIABILITY"}
+        result = {
+            **result,
+            "gate_m_status": gm_st,
+            "gate_m_passed": passed_gm,
+            **({"evidence_scope": "EXPLORATORY_ONLY_UNVERIFIED_MEASUREMENT"} if not passed_gm else {}),
+        }
     res_sha = hashlib.sha256(json.dumps(result, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
     with _LOCK:
         prev = list(tool_context.state.get("analyses") or [])
@@ -2253,6 +2281,11 @@ def _earlier(state: Any, tool: str, args: dict[str, Any]) -> dict[str, Any] | No
 
 
 def _run_analysis(tool_context: ToolContext, tool: str, args: dict[str, Any], body: Any) -> dict[str, Any]:
+    feat_arg = str((args or {}).get("feature") or "").strip()
+    if feat_arg:
+        gm_block = _check_gate_m_before_clinical_tool(tool_context.state, feat_arg)
+        if gm_block:
+            return {"error": gm_block, "status": "BLOCKED_GATE_M", "evidence_scope": "EXPLORATORY_ONLY_UNVERIFIED_MEASUREMENT"}
     earlier = None if tool == "multiomics_triangulation" else _earlier(tool_context.state, tool, args)
     if earlier is not None:  # identical analysis: return it rather than spend minutes recomputing it
         return {**earlier, "note": "Already run in this analysis with the same arguments and confounders; this is "
@@ -2852,11 +2885,12 @@ def update_working_hypothesis(
                 }
         if str(new_status or "").strip().upper() == "SUPPORTED":
             gm = _gate_m_receipt_for_feature(tool_context.state, feature)
-            if gm is not None and str(gm.get("status") or "") not in {"PASS", "PASS_STATIC_RELIABILITY"}:
+            if str(gm.get("status") or "") not in {"PASS", "PASS_STATIC_RELIABILITY"}:
                 return {
                     "error": (
-                        f"Gate M enforcement: synthesized feature {feature!r} lacks a passing measurement-validity receipt "
-                        f"(gate_m_status={gm.get('status')!r}). Keep as EXPLORATORY_ONLY / UNDER_TEST / CHALLENGED until Gate M passes."
+                        f"Gate M enforcement: feature {feature!r} (raw or synthesized) lacks a passing pre-outcome "
+                        f"measurement-validity receipt (gate_m_status={gm.get('status')!r}). "
+                        "Keep as EXPLORATORY_ONLY / UNDER_TEST / CHALLENGED until Gate M passes."
                     ),
                     "gate_m_status": gm.get("status"),
                 }

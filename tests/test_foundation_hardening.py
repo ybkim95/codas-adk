@@ -1252,6 +1252,34 @@ def test_p0_aux_table_participant_complete_sampling_preserves_consecutive_days_a
         assert abs(float(excess_var.mean())) < 5e-5, f"Signed excess_var biased at N={n_opp}: {excess_var.mean()}"
 
 
+def test_p0_gate_m_blocks_raw_and_synthesized_candidates_before_outcome_computation():
+    # Raw feature (sleep_rate_rem_light_std) MUST NOT return None or bypass Gate M
+    st_strict = {
+        "enforce_gate_m_allowlist": True,
+        "allowed_clinical_features": ["verified_feat"],
+        "measurement_receipts": {
+            "verified_feat": {"status": "PASS_STATIC_RELIABILITY", "static_reliability_icc": 0.72},
+        },
+        "working_hypotheses": [{"feature": "sleep_rate_rem_light_std", "status": "UNDER_TEST"}],
+    }
+    ctx_strict = SimpleNamespace(agent_name="critic_agent", state=st_strict)
+    body_called = False
+
+    def _body(frame, design):
+        nonlocal body_called
+        body_called = True
+        return {"effect": 1.45}
+
+    out = tools._run_analysis(ctx_strict, "incumbent_benchmark", {"feature": "sleep_rate_rem_light_std"}, _body)
+    assert out.get("status") == "BLOCKED_GATE_M" and "error" in out
+    assert body_called is False, "Clinical outcome computation MUST NOT execute when Gate M blocks raw candidate"
+
+    # Promotion to SUPPORTED is also blocked for raw features without a passing Gate M receipt
+    promo = tools.update_working_hypothesis("sleep_rate_rem_light_std", "SUPPORTED", "raw sd", "ANL-0001", ctx_strict)
+    assert "error" in promo and promo.get("gate_m_status") == "MISSING_RECEIPT"
+
+
+
 
 
 
