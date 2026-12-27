@@ -177,16 +177,15 @@ call propose_feature first and register it by that name. When the task lists day
 what a mean cannot: call define_phenotype to measure how a person's days vary or drift, how their weekends
 differ, how often a threshold is met, or how one signal responds to another the day before (for example
 the next day's resting heart rate after a short night: a reactivity), and register a hypothesis on the
-column it returns. For richer signal-processing or temporal constructs that the fixed DSL cannot express
-(for example activity-matched cardiac reactivity `hour_activity_adjusted_hr_slope`, matched-load excursion
-`hour_matched_load_hr_excursion`, post-peak cardiac recovery `hour_post_peak_cardiac_recovery`, non-exertional HR load
-`hour_nonexertional_hr_load` on `panel='hour'`; volume-orthogonalized activity persistence vs sedentary break
-`activity_persistence_vs_sedentary_break`, `orthogonalize_volume`, or multi-day recovery `event_recovery_rate` on
-`panel='day'`; or longitudinal period-compatible `allometric_dispersion` / `orthogonalize_volume` on `panel='period'`),
-you may call synthesize_phenotype with a pure vectorised Python function `def compute(days):` (avoiding raw `_hr_min`
-extreme-value bias, avoiding calendar `is_weekend` dependence by using 24h profiles, and matching any comment quantile
-names exactly to the code; strictly outcome-blind before registration closes).
-Define only constructs with a strong physiological rationale, and say it. Day-level signals:
+column it returns. For richer dynamical, state-space, or multi-resolution constructs that the fixed DSL cannot
+express across any available store (`panel='day'`, `panel='hour'`, `panel='period'`, or `panel='minute'` when listed
+in `{optional_tables_note?}`), you may call synthesize_phenotype with a pure vectorised Python function `def compute(df):`
+(strictly outcome-blind before registration closes). Design genuinely independent mechanistic hypotheses rather than
+minor algebraic variants of existing volume or resting summaries: ensure exact alignment between your claimed biological
+construct and the mathematical operator, invariance to arbitrary observation-count or calendar artefacts, low redundancy
+with standard baseline incumbents, and strong within-person longitudinal reliability (`Gate M` & counterfactual checks).
+Define only constructs with a sharp falsifiable rationale, and state the competing artefact explanation that would
+refute each one. Day-level signals:
 {day_signals?} These hypotheses are tested once on the
 sealed holdout whatever the search finds, in their own family, so register only what you would stand
 behind; registration closes when the first discovery round runs.
@@ -232,9 +231,10 @@ and run_trajectory_analysis (when monthly trajectory blocks exist) to separate e
 prodromal changes. Do NOT prematurely abandon an a-priori hypothesis on a noisy univariate screen — test
 non-linearity, subgroup heterogeneity, or confounder suppression first, and use update_working_hypothesis
 to record SUPPORTED / REFINED (with updated operationalization or scope) / CHALLENGED / FALSIFIED beliefs
-with exact evidence_ref. Use post_agent_message to hand off targeted findings to other roles. If the task provides a repeated-measures panel, run run_mixed_model on the strongest
+with exact evidence_ref. Use post_agent_message to hand off targeted findings to other roles. If the task provides a repeated-measures panel, run run_mixed_model or run_within_between_decomposition on the strongest
 candidates: a within-person effect is the strongest evidence that a feature tracks the outcome rather than a
-stable trait of the people who have it. Report what each call returns; a pattern you did not test is a question.
+stable trait of the people who have it. When a molecular/multi-omics store is available, call run_multiomics_triangulation
+on top surviving candidates to test biological pathway mediation and cis-pQTL/eQTL genetic triangulation. Report what each call returns; a pattern you did not test is a question.
 
 Lossless Evidence Board across ALL analyses run so far (including automated cross-check consistency flags):
 {evidence_board?}

@@ -90,6 +90,7 @@ from codas.agents.tools import (
     run_incumbent_benchmark,
     run_missingness_audit,
     run_mixed_model,
+    run_multiomics_triangulation,
     run_multivariable_model,
     run_nonlinear_model,
     run_ph_diagnostics,
@@ -205,6 +206,7 @@ class FallbackLlm(BaseLlm):
     """
 
     models: list[BaseLlm]
+    tier: str = "fast"
     timeout_s: float = MODEL_TIMEOUT_S
     timeout_retries: int = MODEL_TIMEOUT_RETRIES
 
@@ -248,7 +250,20 @@ class FallbackLlm(BaseLlm):
                         continue
                     plain = None if produced else _without_thinking(request, exc)
                     if plain is not None:
-                        LOGGER.warning("model %s does not accept the thinking level; asking it without one", llm.model)
+                        # Never silently strip thinking on frontier/reasoning agents when another reasoning-capable
+                        # fallback candidate exists; only strip thinking as a last-model fallback (and log explicitly).
+                        if self.tier in ("frontier", "reasoning") and i < len(self.models) - 1:
+                            LOGGER.warning(
+                                "[THINKING_GUARD] model %s rejected thinking_config on %s tier; "
+                                "switching to next reasoning fallback %s rather than stripping thinking",
+                                llm.model, self.tier, self.models[i + 1].model,
+                            )
+                            break
+                        LOGGER.warning(
+                            "[THINKING_DOWNGRADE] model %s does not accept thinking_config (tier=%s, final fallback); "
+                            "retrying without thinking_config",
+                            llm.model, self.tier,
+                        )
                         request = plain
                         continue
                     code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
@@ -273,17 +288,17 @@ def _single_model(name: str) -> BaseLlm:
     return Gemini(model=name.strip(), retry_options=_MODEL_RETRY)
 
 
-def _make_model(name: str, *fallbacks: str) -> BaseLlm:
+def _make_model(name: str, *fallbacks: str, tier: str = "fast") -> BaseLlm:
     """``name``, falling back to ``fallbacks`` and then to CODAS_GEMINI_FALLBACK_MODELS (comma-separated)
     when it is out of capacity or not served."""
     extra = [m.strip() for m in os.getenv("CODAS_GEMINI_FALLBACK_MODELS", "").split(",") if m.strip()]
     names = list(dict.fromkeys(n.strip() for n in (name, *fallbacks, *extra) if n and n.strip()))
     # Even a single model is wrapped, so every call has the response timeout and Flex handling.
-    return FallbackLlm(model=names[0], models=[_single_model(n) for n in names])
+    return FallbackLlm(model=names[0], models=[_single_model(n) for n in names], tier=tier)
 
 
 check_llm_backend()  # AoU mode: refuse to build the graph on a backend outside the workspace project
-MODELS = {tier: _make_model(*model_tiers.fallback_order(tier)) for tier in model_tiers.TIERS}
+MODELS = {tier: _make_model(*model_tiers.fallback_order(tier), tier=tier) for tier in model_tiers.TIERS}
 FRONTIER_MODEL = MODELS["frontier"]
 REASONING_MODEL = MODELS["reasoning"]
 FAST_MODEL = MODELS["fast"]
@@ -324,6 +339,7 @@ _ASYNC_PH_DIAGNOSTICS = _off_the_loop(run_ph_diagnostics)
 _ASYNC_MISSINGNESS_AUDIT = _off_the_loop(run_missingness_audit)
 _ASYNC_EQUITY_AUDIT = _off_the_loop(run_equity_audit)
 _ASYNC_COMPETING_RISK = _off_the_loop(run_competing_risk_analysis)
+_ASYNC_MULTIOMICS_TRIANGULATION = _off_the_loop(run_multiomics_triangulation)
 _ASYNC_CODEACT_ANALYSIS = _off_the_loop(run_codeact_analysis)
 _ASYNC_STABILITY_AUDIT = _off_the_loop(run_discovery_stability_audit)
 _ASYNC_CONSULT_ADVISOR = _off_the_loop(consult_advisor)
@@ -467,7 +483,8 @@ statistical_interpreter = _agent(
     temperature=0.45,  # constructive feature synthesis + disciplined statistical testing
     tools=[_ASYNC_PROPOSE_FEATURE, _ASYNC_DEFINE_PHENOTYPE, _ASYNC_SYNTHESIZE_PHENOTYPE,
            _ASYNC_SURVIVAL_SCREEN, _ASYNC_SUBGROUP, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED, _ASYNC_WITHIN_BETWEEN,
-           _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS, _ASYNC_COMPETING_RISK, _ASYNC_CODEACT_ANALYSIS,
+           _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS, _ASYNC_COMPETING_RISK,
+           _ASYNC_MULTIOMICS_TRIANGULATION, _ASYNC_CODEACT_ANALYSIS,
            _ASYNC_STABILITY_AUDIT, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, _ASYNC_CONSULT_ADVISOR,
            update_working_hypothesis, post_agent_message],
     output_key="statistical_interpretation",
@@ -497,7 +514,8 @@ critic_agent = _agent(
     temperature=0.2,
     tools=[declare_confounders, exclude_features, _ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE,
            _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS,
-           _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_COMPETING_RISK, _ASYNC_CODEACT_ANALYSIS,
+           _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_COMPETING_RISK,
+           _ASYNC_MULTIOMICS_TRIANGULATION, _ASYNC_CODEACT_ANALYSIS,
            _ASYNC_STABILITY_AUDIT, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, open_conflict, post_agent_message],
     output_key="critique",
 )
@@ -509,7 +527,8 @@ defender_agent = _agent(
     thinking="MEDIUM",
     temperature=0.35,
     tools=[_ASYNC_SURVIVAL_SCREEN, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED, _ASYNC_WITHIN_BETWEEN, _ASYNC_MULTIVARIABLE,
-           _ASYNC_NONLINEAR, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_CODEACT_ANALYSIS,
+           _ASYNC_NONLINEAR, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY,
+           _ASYNC_MULTIOMICS_TRIANGULATION, _ASYNC_CODEACT_ANALYSIS,
            _ASYNC_RUN_METHOD, _ASYNC_CONSULT_ADVISOR, update_working_hypothesis, resolve_conflict, post_agent_message],
     output_key="defense",
 )
@@ -540,7 +559,7 @@ methodological_specialist = _agent(
     thinking="MEDIUM",
     temperature=0.15,
     tools=[_ASYNC_CODEACT_ANALYSIS, _ASYNC_SYNTHESIZE_PHENOTYPE, _ASYNC_PH_DIAGNOSTICS,
-           _ASYNC_COMPETING_RISK, _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT,
+           _ASYNC_COMPETING_RISK, _ASYNC_MULTIOMICS_TRIANGULATION, _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT,
            _ASYNC_SENSITIVITY_BATTERY, resolve_conflict, update_working_hypothesis, post_agent_message],
     output_key="specialist_resolution",
 )
@@ -555,21 +574,17 @@ gapcheck_agent = GapCheckRunner(
 )
 phenotype_evolver = _agent(
     "phenotype_evolver",
-    "Dedicated Gen-1/Gen-2 phenotype evolution specialist inventing activity-matched cardiac, volume-orthogonal, and longitudinal biomarkers.",
+    "Dedicated Gen-1/Gen-2 phenotype evolution specialist inventing high-reliability, volume-orthogonal dynamical biomarkers.",
     "You are the Autonomous Phenotype Evolver dispatched by EvolutionGate.\n"
-    "Review the evolution brief ({evolution_brief?}), prior cross-outcome registry ({prior_cross_outcome_memory?}), "
-    "and surprise anomalies ({surprise_board?}).\n"
+    "Review the current round's supervisor directive ({supervisor_directive?}), evolution brief ({evolution_brief?}), "
+    "prior cross-outcome registry ({prior_cross_outcome_memory?}), and surprise anomalies ({surprise_board?}).\n"
     "Your goal is to evolve 1 to 2 distinct Gen-1/Gen-2 descendant phenotypes via `synthesize_phenotype(..., parent_column=...)` "
-    "that achieve genuine incremental ΔR² / ΔC-index beyond standard step count and resting HR (`max_incumbent_rho < 0.70`) "
-    "and pass AST code-audit cleanly (exact comment-to-code quantile match, zero raw `_hr_min` extreme-value bias, 24h profile invariance):\n"
-    "- Track A (`panel='hour'` when hour_store is available): use `hour_activity_adjusted_hr_slope(hours)`, "
-    "`hour_matched_load_hr_excursion(hours, ref_steps=8.0)`, `hour_post_peak_cardiac_recovery(hours)`, or `hour_nonexertional_hr_load(hours)`.\n"
-    "- Track B (`panel='day'`): use `activity_persistence_vs_sedentary_break(days, mode='persistence'|'sedentary_break')`, "
-    "`orthogonalize_volume(...)`, `event_recovery_rate`, `cross_modal_coupling`, `baseline_drift_slope`, or `lagged_autocorr`.\n"
-    "- Track C (`panel='period'` when repeated-measures panel is available): synthesize a period-summary construct using "
-    "`allometric_dispersion` or `orthogonalize_volume` over wearable `*_mean`/`*_sd` columns and verify individual health-change "
-    "tracking via `run_within_between_decomposition`!\n"
-    "Check `evolution.fitness`, `reliability_icc`, `code_audit_warnings`, and `run_incumbent_benchmark` / `run_discovery_stability_audit`.",
+    "across the highest-resolution temporal store available (`panel='minute'`, `'hour'`, `'day'`, or `'period'` per {optional_tables_note?}) "
+    "that satisfy ALL four scientific validity gates:\n"
+    "1. Mechanistic & mathematical fidelity: zero comment-to-code mismatch, invariance to arbitrary observation-count extremes and calendar shifts.\n"
+    "2. Measurement validity (`Gate M`): strong static and longitudinal within-person change reliability (`change_reliability_sb >= 0.55` where estimable) and low wear-time correlation (`max_wear_rho < 0.35`).\n"
+    "3. Non-redundancy: genuine independence from standard baseline volume/resting summaries (`max_incumbent_rho < 0.70`) and positive incremental clinical utility (`run_incumbent_benchmark`).\n"
+    "4. Longitudinal & subsample stability: verify with `run_discovery_stability_audit` and, when a repeated-measures panel exists, `run_within_between_decomposition`.",
     tier="reasoning",
     thinking="MEDIUM",
     temperature=0.4,
@@ -584,10 +599,10 @@ evolution_gate = EvolutionGate(
 )
 discovery_loop = LoopAgent(
     name="discovery_loop",
-    description="Phases B&C: iterate deepening parallel search, adversarial validation, mandatory phenotype evolution, supervisor monitoring, and specialist routing.",
+    description="Phases B&C: iterate deepening parallel search, adversarial validation, supervisor monitoring, specialist conflict routing, phenotype evolution, and gap planning.",
     max_iterations=MAX_DISCOVERY_ROUNDS,
     sub_agents=[search_agent, method_runner, dual_track, critic_agent, defender_agent,
-                evolution_gate, gap_finder, supervisor_monitor, specialist_router, gapcheck_agent],
+                supervisor_monitor, specialist_router, evolution_gate, gap_finder, gapcheck_agent],
 )
 
 # --- Phase D/E/F: Parallel Debate + Deep Research + Strategy + Artifacts + Verified Report ------
@@ -638,7 +653,7 @@ mechanism_agent = _agent(
     tier="reasoning",
     thinking="MEDIUM",
     temperature=0.25,
-    tools=[_ASYNC_SEARCH_LITERATURE, _ASYNC_SEARCH_PAPERS],
+    tools=[_ASYNC_SEARCH_LITERATURE, _ASYNC_SEARCH_PAPERS, _ASYNC_MULTIOMICS_TRIANGULATION],
     output_key="mechanisms",
 )
 novelty_agent = _agent(
@@ -760,6 +775,7 @@ __all__ = [
     "run_missingness_audit",
     "run_equity_audit",
     "run_competing_risk_analysis",
+    "run_multiomics_triangulation",
     "run_codeact_analysis",
     "consult_advisor",
     "update_working_hypothesis",

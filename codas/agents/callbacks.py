@@ -257,14 +257,14 @@ def before_tool_guardrail(tool: Any, args: dict[str, Any], tool_context: Any) ->
             if n > cap:
                 LOGGER.warning("Tool turn cap (%d) reached for %s", cap, key[1])
                 err_msg = (
-                    f"Tool call budget for this agent turn ({cap}) reached; synthesize your findings "
-                    "from the results already returned instead of calling more tools."
+                    f"Tool call budget for this agent turn ({cap}) reached (registration notice: expected turn cap); "
+                    "synthesize your findings from the results already returned instead of calling more tools."
                 )
                 _record_tool_event_in_state(
                     tool_context, tool_name=tool_name, args=args,
-                    disposition="GENUINE_FAILURE", error_msg=err_msg, stage="before_tool_guardrail",
+                    disposition="EXPECTED_REJECTION", error_msg=err_msg, stage="before_tool_guardrail",
                 )
-                return {"error": err_msg}
+                return {"error": err_msg, "status": "BLOCKED", "reason": err_msg, "do_not_retry": True}
     LOGGER.info("Tool start: %s args=%s", getattr(tool, "name", tool), {k: v for k, v in args.items() if k != "csv_path"})
     return None
 

@@ -172,7 +172,7 @@ def _live_nli_batch(pairs: list[dict[str, str]]) -> list[dict[str, Any]]:
     """Run one batched, low-cost Semantic NLI check via the lite LLM tier (temperature=0.0)."""
     from google import genai
     from google.genai import types
-    from codas.agents import model_tiers
+    from codas.core import model_tiers
 
     project = os.getenv("GOOGLE_CLOUD_PROJECT") or None
     location = os.getenv("GOOGLE_CLOUD_LOCATION") or "global"
@@ -193,7 +193,7 @@ def _live_nli_batch(pairs: list[dict[str, str]]) -> list[dict[str, Any]]:
         + json.dumps(payload, ensure_ascii=False)
     )
     resp = client.models.generate_content(
-        model=model_tiers.MODELS["lite"],
+        model=model_tiers.model("lite"),
         contents=prompt,
         config=types.GenerateContentConfig(
             temperature=0.0,

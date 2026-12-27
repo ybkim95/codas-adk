@@ -106,6 +106,7 @@ _TOPK_STEP = int(os.getenv("CODAS_ROUND_TOPK_STEP", "5"))
 # The battery is specified at 1,000 resamples, so a round runs at that depth by default rather than
 # reporting a verdict earned at a third of it. Lower it via the env var when iterating locally.
 _ROUND_RESAMPLES = int(os.getenv("CODAS_ROUND_RESAMPLES", "1000"))
+_EARLY_ROUND_RESAMPLES = int(os.getenv("CODAS_EARLY_ROUND_RESAMPLES", "300"))
 # GapChecker thresholds: a round "pays off" only if it validates a new candidate OR lifts the held-out
 # model metric by at least this much. Below that, deeper search is judged to have saturated.
 _MIN_METRIC_GAIN = float(os.getenv("CODAS_CONVERGENCE_MIN_METRIC_GAIN", "0.01"))
@@ -720,6 +721,13 @@ def run_discovery_round(tool_context: ToolContext, csv_path: str = "", target_co
     round_index = len(rounds)
     ratio_features = min(_RATIO_FEATURES_BASE + _RATIO_FEATURES_STEP * round_index, _RATIO_FEATURES_MAX)
     top_k = _TOPK_BASE + _TOPK_STEP * round_index
+    staged_resamples = os.getenv("CODAS_STAGED_RESAMPLES", "0").strip().lower() in ("1", "true", "yes", "on")
+    round_limit = int(tool_context.state.get("round_limit") or 0)
+    resamples = (
+        min(_ROUND_RESAMPLES, _EARLY_ROUND_RESAMPLES)
+        if (staged_resamples and round_index == 0 and round_limit != 1)
+        else _ROUND_RESAMPLES
+    )
 
     request = DiscoveryRequest(
         target_column=target,
@@ -731,7 +739,7 @@ def run_discovery_round(tool_context: ToolContext, csv_path: str = "", target_co
         proposed_features=list(tool_context.state.get("proposed_features") or []),
         top_k=top_k,
         max_ratio_features=ratio_features,
-        validation_resamples=_ROUND_RESAMPLES,
+        validation_resamples=resamples,
         covariate_imputations=int(tool_context.state.get("covariate_imputations") or 0),
         # The screen ranks the way the holdout tests: adjusted for the confounders, and for a time to event
         # with a Cox model on the follow-up time (on when the runner asks for it).
@@ -1136,8 +1144,8 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
         if registration_open(state)
         else f"discovery_round_{len(state.get('rounds') or [])}"
     )
-    if panel_kind not in ("day", "hour", "period"):
-        return {"error": f"panel must be 'day', 'hour', or 'period', got {panel!r}."}
+    if panel_kind not in ("day", "hour", "period", "minute"):
+        return {"error": f"panel must be 'day', 'hour', 'period', or 'minute', got {panel!r}."}
     path = _resolve_csv_path(state.get("csv_path"), "")
     if path is None or not path.exists():
         return {"error": "No dataset in memory yet: call set_target first."}
@@ -1155,7 +1163,148 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
                 author_agent=author_agent,
             )
 
-    if panel_kind == "period":
+    minute_gate_meta: dict[str, Any] = {}
+    if panel_kind == "minute":
+        min_raw = str(state.get("minute_signals_path") or "").strip()
+        if not min_raw or not Path(min_raw).exists():
+            return {"error": "This run has no continuous minute-level signal store (minute_signals_path); use panel='hour', 'day', or 'period'."}
+        from codas.core import physiological_state_space as pss
+
+        # Built-in state-space primitives (or sandboxed DataFrame compute when minute parquet/csv is supplied)
+        min_path = Path(min_raw)
+        clean_primitive = str(code or "").strip()
+        allowed_prims = (
+            "cardiac_gain", "walk60_hr", "recovery_overhang_gain",
+            "semi_param_ambulatory_cost", "active_spell_log_persistence", "quiet_baseline_hr",
+        )
+        # Accept either a bare estimand name or a JSON ContinuousPhysiologySpec string
+        parsed_spec_dict: dict[str, Any] | None = None
+        if clean_primitive.startswith("{"):
+            try:
+                parsed_spec_dict = json.loads(clean_primitive)
+            except Exception:
+                parsed_spec_dict = None
+        if min_path.suffix == ".npy" or clean_primitive in allowed_prims or parsed_spec_dict is not None:
+            prim = (
+                str(parsed_spec_dict.get("estimand") or "cardiac_gain")
+                if isinstance(parsed_spec_dict, dict)
+                else (clean_primitive if clean_primitive in allowed_prims else "cardiac_gain")
+            )
+            expected_sign = int(
+                parsed_spec_dict.get("expected_hba1c_sign", -1 if prim == "active_spell_log_persistence" else 1)
+                if isinstance(parsed_spec_dict, dict)
+                else (-1 if prim == "active_spell_log_persistence" else 1)
+            )
+            clean_cid = "".join(ch if (ch.isalnum() or ch == "_") else "_" for ch in str(name or "cand").strip()) or "cand"
+            pss_spec = pss.ContinuousPhysiologySpec(
+                candidate_id=clean_cid,
+                origin=f"adk_agent:{author_agent}",
+                estimand=prim,
+                workload_transform=str((parsed_spec_dict or {}).get("workload_transform") or "log1p60"),
+                tau_fast_min=float((parsed_spec_dict or {}).get("tau_fast_min") or 2.0),
+                tau_slow_min=float((parsed_spec_dict or {}).get("tau_slow_min") or 8.0),
+                min_kernel_weight=float((parsed_spec_dict or {}).get("min_kernel_weight") or 0.70),
+                change_operator=str((parsed_spec_dict or {}).get("change_operator") or "eb_shrunk_change"),
+                expected_hba1c_sign=expected_sign,
+                cadence_threshold_spm=int((parsed_spec_dict or {}).get("cadence_threshold_spm") or 30),
+                mechanism=str(rationale or "")[:240],
+            )
+            cf_check = pss.verify_counterfactual_sign_and_specificity(pss_spec)
+            if not cf_check.get("coherent"):
+                msg = f"Counterfactual specificity gate failed for {prim!r}: {cf_check}"
+                _log_rejected_mutation(msg)
+                return {"error": f"Synthesized minute state-space phenotype rejected by Gate M: {msg}",
+                        "panel": panel_kind, "counterfactual_audit": cf_check}
+            np_mod = __import__("numpy")
+            arr = np_mod.load(min_path, mmap_mode="r")
+            base_df = _read_csv_cached(path)
+            if arr.shape[0] != len(base_df):
+                return {"error": f"minute_signals_path rows ({arr.shape[0]}) do not align with cohort rows ({len(base_df)})."}
+            # Support canonical 4D (N, 2, D, 1440) or (N, D, 1440, 2) uint8 arrays, as well as 3D (N, D*1440, 2)
+            n_rows = arr.shape[0]
+            if arr.ndim == 4 and arr.shape[1] == 2:
+                n_days = arr.shape[2]
+                get_hr_st = lambda i: (np_mod.asarray(arr[i, 0]), np_mod.asarray(arr[i, 1]))
+            elif arr.ndim == 4 and arr.shape[3] == 2:
+                n_days = arr.shape[1]
+                get_hr_st = lambda i: (np_mod.asarray(arr[i, :, :, 0]), np_mod.asarray(arr[i, :, :, 1]))
+            elif arr.ndim == 3 and arr.shape[2] == 2 and arr.shape[1] % 1440 == 0:
+                n_days = arr.shape[1] // 1440
+                get_hr_st = lambda i: (
+                    np_mod.asarray(arr[i, :, 0]).reshape(n_days, 1440),
+                    np_mod.asarray(arr[i, :, 1]).reshape(n_days, 1440),
+                )
+            else:
+                return {"error": f"Unsupported minute_signals_path tensor shape {arr.shape}."}
+
+            if n_days == 112:
+                person_rows = []
+                for idx_r in range(n_rows):
+                    hr_2d, st_2d = get_hr_st(idx_r)
+                    qual_d = ((hr_2d != 255) & np_mod.isfinite(hr_2d)).sum(axis=1) >= 240
+                    person_rows.append(pss.evaluate_person_windows(
+                        hr_2d.astype(np_mod.uint8), st_2d.astype(np_mod.uint8), qual_d, pss_spec,
+                    ))
+                scored = pss.score_cohort_outcome_blind(person_rows, pss_spec)
+                series = pd.Series(scored["change"], index=range(n_rows), dtype=float)
+                sb_rel = (scored.get("fit_stats") or {}).get("change_sb")
+                if isinstance(sb_rel, float):
+                    sb_rel = round(sb_rel, 4)
+            else:
+                half_d = max(1, n_days // 2)
+                min_req = max(1, min(14, half_d // 2))
+                vals = []
+                odd_d, even_d = [], []
+                days_idx = np_mod.arange(n_days)
+                for idx_r in range(n_rows):
+                    hr_2d, st_2d = get_hr_st(idx_r)
+                    hr_u8, st_u8 = hr_2d.astype(np_mod.uint8), st_2d.astype(np_mod.uint8)
+                    qual_d = ((hr_u8 != 255)).sum(axis=1) >= 240
+                    ev_m, _ = pss.fit_window_state_space(hr_u8, st_u8, qual_d & (days_idx < half_d), pss_spec, min_days=min_req)
+                    lv_m, _ = pss.fit_window_state_space(hr_u8, st_u8, qual_d & (days_idx >= half_d), pss_spec, min_days=min_req)
+                    vals.append(float(lv_m - ev_m) if (math.isfinite(ev_m) and math.isfinite(lv_m)) else float("nan"))
+                    if half_d >= 4:
+                        odd_m = (days_idx % 2) == 1
+                        eo, _ = pss.fit_window_state_space(hr_u8, st_u8, qual_d & (days_idx < half_d) & odd_m, pss_spec, min_days=max(1, min_req // 2))
+                        lo, _ = pss.fit_window_state_space(hr_u8, st_u8, qual_d & (days_idx >= half_d) & odd_m, pss_spec, min_days=max(1, min_req // 2))
+                        ee, _ = pss.fit_window_state_space(hr_u8, st_u8, qual_d & (days_idx < half_d) & (~odd_m), pss_spec, min_days=max(1, min_req // 2))
+                        le, _ = pss.fit_window_state_space(hr_u8, st_u8, qual_d & (days_idx >= half_d) & (~odd_m), pss_spec, min_days=max(1, min_req // 2))
+                        odd_d.append(float(lo - eo) if (math.isfinite(eo) and math.isfinite(lo)) else float("nan"))
+                        even_d.append(float(le - ee) if (math.isfinite(ee) and math.isfinite(le)) else float("nan"))
+                series = pd.Series(vals, index=range(n_rows), dtype=float)
+                sb_rel = None
+                if len(odd_d) >= 20:
+                    r_oe, _, _ = safe_spearman(pd.Series(odd_d), pd.Series(even_d))
+                    if math.isfinite(r_oe):
+                        sb_rel = round(float(2.0 * max(0.0, r_oe) / (1.0 + max(0.0, r_oe))), 4)
+
+            from dataclasses import asdict as _asdict
+            spec_json_str = json.dumps(_asdict(pss_spec), sort_keys=True, separators=(",", ":"))
+            col_m = feature_sandbox.column_name(name, spec_json_str)
+            cov_m = round(float(series.notna().mean()), 4) if len(series) else 0.0
+            meta = {
+                "name": str(name).strip(),
+                "column": col_m,
+                "code": spec_json_str,
+                "sha256": pss_spec.digest(),
+                "coverage": cov_m,
+                "reliability_icc": sb_rel,
+            }
+            minute_gate_meta = {
+                "change_reliability_sb": sb_rel,
+                "counterfactual_passed": True,
+                "counterfactual_audit": cf_check,
+            }
+        else:
+            min_df = daystore.read_days(min_path) if min_path.suffix == ".parquet" else read_csv_dataset(min_path)
+            sig_cols = [c for c in min_df.columns if c not in ("row", "minute", "day")]
+            try:
+                series, meta = feature_sandbox.verify_and_compute(name, code, min_df)
+            except feature_sandbox.SandboxError as exc:
+                _log_rejected_mutation(str(exc))
+                return {"error": f"Synthesized minute phenotype rejected: {exc}",
+                        "panel": panel_kind, "available_signals": sig_cols}
+    elif panel_kind == "period":
         base_df = _read_csv_cached(path)
         sig_cols = [
             c for c in _candidate_columns(base_df, state)
@@ -1200,7 +1349,34 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             return {"error": f"Synthesized phenotype rejected: {exc}",
                     "panel": panel_kind, "available_signals": sig_cols}
 
-    code_audit = claim_adjudicator.audit_synthesized_code(code, rationale)
+    code_audit = (
+        {"warnings": []}
+        if panel_kind == "minute" and minute_gate_meta.get("counterfactual_passed")
+        else claim_adjudicator.audit_synthesized_code(code, rationale)
+    )
+    # Outcome-Blind Measurement Validity Gate (Gate M): longitudinal change reliability + code/wear audit.
+    change_sb = minute_gate_meta.get("change_reliability_sb")
+    if change_sb is None and panel_kind == "period":
+        p_csv_raw = str(state.get("panel_csv_path") or "").strip()
+        if p_csv_raw and Path(p_csv_raw).exists():
+            try:
+                p_df_rel = read_csv_dataset(Path(p_csv_raw))
+                from codas.core.analyses import rebuild_feature
+                p_ser = rebuild_feature(p_df_rel, meta["column"], {"synthesized": {**meta, "panel": "period"}})
+                if p_ser is not None and "person_index" in p_df_rel.columns:
+                    tmp_p = pd.DataFrame({"pid": p_df_rel["person_index"], "val": pd.to_numeric(p_ser, errors="coerce")}).dropna()
+                    cnts = tmp_p.groupby("pid")["val"].count()
+                    elig_pids = cnts[cnts >= 3].index
+                    if len(elig_pids) >= 25:
+                        sub_p = tmp_p[tmp_p["pid"].isin(elig_pids)]
+                        d1 = sub_p.groupby("pid")["val"].nth(1) - sub_p.groupby("pid")["val"].nth(0)
+                        d2 = sub_p.groupby("pid")["val"].nth(-1) - sub_p.groupby("pid")["val"].nth(0)
+                        common_i = d1.index.intersection(d2.index)
+                        r_chg, _, _ = safe_spearman(d1.loc[common_i], d2.loc[common_i])
+                        if math.isfinite(r_chg):
+                            change_sb = round(float(max(0.0, r_chg)), 4)
+            except Exception:  # noqa: BLE001
+                change_sb = None
     col = meta["column"]
     with _LOCK:
         existing = list(state.get("synthesized_phenotypes") or [])
@@ -1252,6 +1428,25 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
 
         parent = (parent_column or "").strip()
         parent_gen = next((int(s.get("generation", 0)) for s in existing if s.get("column") == parent), -1)
+        static_icc = meta.get("reliability_icc")
+        cf_ok = minute_gate_meta.get("counterfactual_passed")
+        if (change_sb is not None and change_sb < 0.25) or (isinstance(static_icc, (int, float)) and static_icc < 0.25) or max_wear >= 0.50:
+            gate_m_status = "FAIL_MEASUREMENT_VALIDITY"
+        elif change_sb is not None and change_sb >= 0.55 and not code_audit["warnings"] and max_wear < 0.35:
+            gate_m_status = "PASS"
+        elif isinstance(static_icc, (int, float)) and static_icc >= 0.55 and not code_audit["warnings"] and max_wear < 0.35:
+            gate_m_status = "PASS_STATIC_RELIABILITY" if change_sb is None else "WARN_MODERATE_CHANGE_RELIABILITY"
+        else:
+            gate_m_status = "WARN_CHECK_RELIABILITY_OR_AUDIT"
+        measurement_gate = {
+            "status": gate_m_status,
+            "static_reliability_icc": static_icc,
+            "change_reliability_sb": change_sb,
+            "counterfactual_passed": cf_ok,
+            "max_wear_rho": round(max_wear, 4),
+            "ast_warning_count": len(code_audit["warnings"]),
+            **(minute_gate_meta if minute_gate_meta else {}),
+        }
         record: dict[str, Any] = {
             **meta,
             "panel": panel_kind,
@@ -1261,6 +1456,7 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             "max_wear_rho": round(max_wear, 4),
             "max_incumbent_rho": round(max_inc, 4),
             "code_audit_warnings": code_audit["warnings"],
+            "measurement_validity_gate": measurement_gate,
             "cross_outcome_duplicate": dup_info if dup_info.get("is_duplicate") or dup_info.get("empirical_incumbent_duplicate") else None,
         }
 
@@ -1270,6 +1466,7 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             "sha256": meta["sha256"],
             "coverage": meta["coverage"],
             "reliability_icc": meta["reliability_icc"],
+            "measurement_validity_gate": measurement_gate,
             "distribution": summary,
             "max_wear_rho": record["max_wear_rho"],
             "incumbent_correlations": inc_rhos,
@@ -1494,24 +1691,58 @@ def _analysis_setup(tool_context: ToolContext) -> tuple[pd.DataFrame, dict[str, 
                            for s in state.get("synthesized_phenotypes") or [] if s.get("column")}},
         "candidates": [c.get("feature") for c in (state.get("latest_report") or {}).get("candidates") or []
                        if c.get("verdict") in {"validated", "conditional"}],
+        "state": state,
     }
     return frame, design
 
 
-def _with_features(frame: pd.DataFrame, design: dict[str, Any], names: list[str]) -> pd.DataFrame:
+def _resolve_feature_alias(name: str, frame: pd.DataFrame, state: Any, definitions: dict[str, Any]) -> str:
+    """Resolve an unambiguous short feature/phenotype name (e.g. ``cardiac_slope`` or ``syn_cardiac_slope``)
+    to its full materialized column name (e.g. ``syn_cardiac_slope_7f3a1b9c`` or ``phen_...``) so agents do
+    not fail with ``Unknown feature`` when omitting the 8-hex code SHA suffix."""
+    clean = str(name or "").strip()
+    if not clean or clean in frame.columns or clean in definitions:
+        return clean
+    matches: list[str] = []
+    for rec in (state.get("synthesized_phenotypes") or []):
+        col = str(rec.get("column") or "")
+        rname = str(rec.get("name") or "")
+        if not col:
+            continue
+        if rname == clean or col == clean or (clean.startswith("syn_") and col.startswith(clean + "_")) or col.startswith(f"syn_{clean}_"):
+            if col not in matches:
+                matches.append(col)
+    for rec in (state.get("defined_phenotypes") or []):
+        col = str(rec.get("column") or "")
+        rname = str(rec.get("name") or "")
+        if col and (rname == clean or col == clean):
+            if col not in matches:
+                matches.append(col)
+    for rec in (state.get("proposed_features") or []):
+        pcol = str(rec.get("name") or "")
+        if pcol and pcol == clean and pcol not in matches:
+            matches.append(pcol)
+    return matches[0] if len(matches) == 1 else clean
+
+
+def _with_features(frame: pd.DataFrame, design: dict[str, Any], names: list[str], state: Any = None) -> pd.DataFrame:
     from codas.core.analyses import rebuild_feature
 
     if not names:
         raise _Refused("Name at least one feature (a column, a proposed feature, or a candidate from the round).")
+    eff_state = state if state is not None else design.get("state")
     out = frame.copy()
-    for name in names[:_MAX_ANALYSIS_FEATURES]:
+    for raw_name in names[:_MAX_ANALYSIS_FEATURES]:
+        name = _resolve_feature_alias(raw_name, frame, eff_state or {}, design["definitions"]) if eff_state is not None else raw_name
         if name in design["blocked_features"]:
             raise _Refused(f"{name} is the target, the follow-up time, an excluded column, or an adjustment-only "
                            "column, so it cannot be analysed as a candidate feature.")
         series = rebuild_feature(frame, name, design["definitions"].get(name))
         if series is None:
-            raise _Refused(f"Unknown feature {name!r}: not a column, a proposed feature, or a candidate of the latest round.")
+            raise _Refused(f"Unknown feature {raw_name!r}: not a column, a proposed feature, or a candidate of the latest round.")
         out[name] = series
+        if raw_name != name and raw_name not in out.columns:
+            out[raw_name] = series
     return out
 
 
@@ -1658,7 +1889,7 @@ def run_mixed_model(feature: str, tool_context: ToolContext) -> dict[str, Any]:
     socioeconomic position cannot produce it) and a between-person part. A feature that only tracks a
     stable trait shows a between-person effect and a within-person effect near zero."""
     def body(frame, design):
-        name = feature.strip()
+        name = _resolve_feature_alias(feature.strip(), frame, tool_context.state, design["definitions"])
         path = str(tool_context.state.get("panel_csv_path") or "")
         if not path or not Path(path).exists():
             return {
@@ -1702,7 +1933,7 @@ def run_within_between_decomposition(feature: str, tool_context: ToolContext) ->
     ``PURE_WITHIN_PERSON_SENSOR``, ``STABLE_TRAIT_BETWEEN_ONLY``). Supports standard features, ``propose_feature``
     ratios, AND ``synthesize_phenotype(..., panel='period')`` longitudinal constructs."""
     def body(frame, design):
-        name = feature.strip()
+        name = _resolve_feature_alias(feature.strip(), frame, tool_context.state, design["definitions"])
         path = str(tool_context.state.get("panel_csv_path") or "")
         if not path or not Path(path).exists():
             return {
@@ -1758,7 +1989,7 @@ def run_preclinical_transition_analysis(feature: str, tool_context: ToolContext)
     index lab + habitual step volume, intensity, sleep, resting HR, and prior lab trend), including within the
     habitually stable-activity subgroup."""
     def body(frame, design):
-        name = feature.strip()
+        name = _resolve_feature_alias(feature.strip(), frame, tool_context.state, design["definitions"])
         path = str(tool_context.state.get("panel_csv_path") or "")
         if not path or not Path(path).exists():
             return {
@@ -1964,8 +2195,8 @@ def run_discovery_stability_audit(feature: str, tool_context: ToolContext) -> di
     from codas.core import stability as stability_mod
 
     def body(frame, design):
-        name = feature.strip()
-        data = _with_features(frame, design, [name])
+        name = _resolve_feature_alias(feature.strip(), frame, tool_context.state, design["definitions"])
+        data = _with_features(frame, design, [name], tool_context.state)
         res = stability_mod.assess_stability(
             data, name, design["target"], design["confounders"],
             time_col=design["time"], n_resamples=24,
@@ -2041,7 +2272,7 @@ def _call_frontier_advisor(prompt: str) -> str:
     location = os.getenv("GOOGLE_CLOUD_LOCATION") or "global"
     client = genai.Client(vertexai=True, project=project, location=location)
     resp = client.models.generate_content(
-        model=model_tiers.MODELS["frontier"],
+        model=model_tiers.model("frontier"),
         contents=prompt,
         config=types.GenerateContentConfig(
             temperature=0.15,
@@ -2198,11 +2429,136 @@ def resolve_conflict(
     return _json_safe(res)
 
 
+def run_multiomics_triangulation(feature: str, tool_context: ToolContext, top_k: int = 15) -> dict[str, Any]:
+    """Multi-omics pathway & cis-pQTL/cis-eQTL genetic triangulation on the discovery share (when an omics
+    matrix such as Olink Explore HT plasma proteomics or blood RNA-seq is attached via ``omics_store_path``).
+
+    Screens ``feature`` against molecular assays adjusted for declared confounders and optional blood-draw
+    lag, applies Benjamini-Hochberg FDR across all tested proteins/transcripts, quantifies indirect molecular
+    mediation toward the clinical target on top hits, and runs cis-QTL Mendelian Randomization triangulation
+    when ``omics_qtl_instruments_path`` is provided. Returns ``status='BLOCKED'`` cleanly if no omics store
+    is attached to this run."""
+    def body(frame, design):
+        raw_name = feature.strip()
+        name = _resolve_feature_alias(raw_name, frame, tool_context.state, design["definitions"])
+        omics_raw = str(tool_context.state.get("omics_store_path") or "").strip()
+        if not omics_raw or not Path(omics_raw).exists():
+            return {
+                "feature": name,
+                "status": "BLOCKED",
+                "evidence_grade": "BLOCKED",
+                "do_not_retry": True,
+                "reason": "No multi-omics molecular store (omics_store_path: Olink proteomics / RNA-seq) is attached to this run.",
+            }
+        omics_path = Path(omics_raw)
+        omics_df = pd.read_parquet(omics_path) if omics_path.suffix == ".parquet" else read_csv_dataset(omics_path)
+        data = _with_features(frame, design, [name], tool_context.state)
+        join_key = next((k for k in ("row", "person_index", "participant_id") if k in omics_df.columns and k in data.columns), None)
+        if join_key is not None:
+            merged = data.merge(omics_df, on=join_key, how="inner", suffixes=("", "_omics"))
+        elif len(omics_df) == len(data):
+            merged = pd.concat([data.reset_index(drop=True), omics_df.reset_index(drop=True)], axis=1)
+            merged = merged.loc[:, ~merged.columns.duplicated()]
+        else:
+            return {
+                "feature": name,
+                "status": "BLOCKED",
+                "evidence_grade": "BLOCKED",
+                "do_not_retry": True,
+                "reason": "Multi-omics store could not be aligned with cohort rows (missing row/person_index key).",
+            }
+        reserved = {
+            name, raw_name, design["target"], design.get("time"), design.get("competing"),
+            "row", "person_index", "participant_id", "blood_draw_lag_days",
+            *design["confounders"], *design["blocked_features"], *set(frame.columns),
+        }
+        assay_cols = [c for c in omics_df.columns if c not in reserved and pd.api.types.is_numeric_dtype(merged[c])]
+        if not assay_cols:
+            return {"feature": name, "status": "BLOCKED", "evidence_grade": "BLOCKED", "reason": "Zero numeric molecular assay columns found in omics store."}
+
+        from codas.core import statistics as stats_mod
+        cov_cols = [c for c in [*design["confounders"], "blood_draw_lag_days"] if c in merged.columns and c != name]
+        x_vec = pd.to_numeric(merged[name], errors="coerce").to_numpy(dtype=float)
+        cov_mat = merged[cov_cols].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float) if cov_cols else None
+        pvals: list[float] = []
+        raw_hits: list[dict[str, Any]] = []
+        for ac in assay_cols:
+            m_vec = pd.to_numeric(merged[ac], errors="coerce").to_numpy(dtype=float)
+            if cov_mat is not None and cov_mat.shape[1] > 0:
+                rho, p_val, n_obs = stats_mod.partial_spearman(x_vec, m_vec, cov_mat)
+            else:
+                rho, p_val, n_obs = safe_spearman(pd.Series(x_vec), pd.Series(m_vec))
+            if math.isfinite(rho) and math.isfinite(p_val) and n_obs > SMALL_CELL_MAX:
+                raw_hits.append({"assay": ac, "partial_rho": float(rho), "p": float(p_val), "n": int(n_obs)})
+                pvals.append(float(p_val))
+        if not raw_hits:
+            return {"feature": name, "n_assays_tested": 0, "fdr_significant_count": 0, "top_molecular_hits": []}
+
+        # Benjamini-Hochberg FDR across all tested proteins/transcripts
+        m_tot = len(pvals)
+        order = sorted(range(m_tot), key=lambda i: pvals[i])
+        qvals = [1.0] * m_tot
+        running = 1.0
+        for rank_rev in range(m_tot - 1, -1, -1):
+            idx_o = order[rank_rev]
+            running = min(running, pvals[idx_o] * m_tot / float(rank_rev + 1))
+            qvals[idx_o] = running
+        for idx_h, h in enumerate(raw_hits):
+            h["q_fdr"] = round(float(qvals[idx_h]), 6)
+            h["partial_rho"] = round(float(h["partial_rho"]), 4)
+
+        raw_hits.sort(key=lambda h: (h["q_fdr"], -abs(h["partial_rho"])))
+        k_lim = max(1, min(int(top_k or 15), 30))
+        top_hits = raw_hits[:k_lim]
+
+        # Test molecular-to-outcome association & indirect mediation alignment for top hits
+        y_vec = pd.to_numeric(merged[design["target"]], errors="coerce").to_numpy(dtype=float)
+        for h in top_hits[:10]:
+            m_vec = pd.to_numeric(merged[h["assay"]], errors="coerce").to_numpy(dtype=float)
+            if cov_mat is not None and cov_mat.shape[1] > 0:
+                ry, py, _ = stats_mod.partial_spearman(m_vec, y_vec, cov_mat)
+            else:
+                ry, py, _ = safe_spearman(pd.Series(m_vec), pd.Series(y_vec))
+            if math.isfinite(ry) and math.isfinite(py):
+                h["assay_to_target_partial_rho"] = round(float(ry), 4)
+                h["assay_to_target_p"] = float(f"{py:.4g}")
+                h["mediation_sign_product"] = round(float(h["partial_rho"] * ry), 4)
+
+        # Optional cis-pQTL / cis-eQTL summary MR triangulation when instrument summary JSON is attached
+        qtl_raw = str(tool_context.state.get("omics_qtl_instruments_path") or "").strip()
+        mr_results: list[dict[str, Any]] = []
+        if qtl_raw and Path(qtl_raw).exists():
+            try:
+                from codas.core import mendelian
+                qtl_map = json.loads(Path(qtl_raw).read_text(encoding="utf-8"))
+                for h in top_hits[:10]:
+                    insts = qtl_map.get(h["assay"])
+                    if isinstance(insts, list) and insts:
+                        bx = [float(iv["beta_exposure"]) for iv in insts if "beta_exposure" in iv and "beta_outcome" in iv]
+                        by = [float(iv["beta_outcome"]) for iv in insts if "beta_exposure" in iv and "beta_outcome" in iv]
+                        sy = [float(iv.get("se_outcome", 0.05)) for iv in insts if "beta_exposure" in iv and "beta_outcome" in iv]
+                        if bx and hasattr(mendelian, "ivw_summary"):
+                            mr_out = mendelian.ivw_summary(bx, by, sy)
+                            mr_results.append({"assay": h["assay"], **mr_out})
+            except Exception:  # noqa: BLE001
+                pass
+
+        return {
+            "feature": name,
+            "n_assays_tested": m_tot,
+            "adjusted_for": cov_cols,
+            "fdr_significant_count": sum(1 for h in raw_hits if h["q_fdr"] < 0.05),
+            "top_molecular_hits": top_hits,
+            **({"cis_qtl_triangulation": mr_results} if mr_results else {}),
+        }
+    return _run_analysis(tool_context, "multiomics_triangulation", {"feature": feature.strip(), "top_k": int(top_k or 15)}, body)
+
+
 ANALYSIS_TOOLS = [run_survival_screen, run_subgroup_analysis, run_multivariable_model, run_nonlinear_model,
                   run_dose_response, run_mixed_model, run_within_between_decomposition,
                   run_preclinical_transition_analysis, run_incumbent_benchmark,
                   run_sensitivity_battery, run_trajectory_analysis, run_ph_diagnostics, run_missingness_audit,
-                  run_equity_audit, run_competing_risk_analysis, run_codeact_analysis]
+                  run_equity_audit, run_competing_risk_analysis, run_multiomics_triangulation, run_codeact_analysis]
 
 
 # --- method pools: the deterministic runner and the gap finder's requests ------------------------

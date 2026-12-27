@@ -41,7 +41,7 @@ def post_message(
     ev = str(evidence_ref or "").strip()
     if not text or not ev:
         return {"error": "Both summary and evidence_ref are required (no ungrounded handoffs)."}
-    board = list(state.get("agent_board") or [])
+    board = [dict(m) for m in (state.get("agent_board") or [])]
     entry = {
         "id": f"M{len(board) + 1}",
         "round": len(state.get("rounds") or []),
@@ -54,7 +54,7 @@ def post_message(
     }
     board.append(entry)
     state["agent_board"] = board
-    state["collaboration_board"] = format_board(board, list(state.get("open_conflicts") or []))
+    state["collaboration_board"] = format_board(board, [dict(c) for c in (state.get("open_conflicts") or [])])
     return {"posted": entry}
 
 
@@ -79,11 +79,11 @@ def open_conflict(
     sev = str(severity or "high").strip().lower()
     if sev not in SEVERITIES:
         sev = "medium"
-    conflicts = list(state.get("open_conflicts") or [])
+    conflicts = [dict(c) for c in (state.get("open_conflicts") or [])]
     # Deduplicate same-feature still-open conflict
     for existing in conflicts:
         if existing.get("status") == "open" and existing.get("feature") == feat and existing.get("deciding_test") == test:
-            return {"conflict": existing, "note": "identical conflict already open"}
+            return {"conflict": dict(existing), "note": "identical conflict already open"}
     entry = {
         "id": f"C{len(conflicts) + 1}",
         "round": len(state.get("rounds") or []),
@@ -120,18 +120,20 @@ def resolve_conflict(
     ev = str(evidence_ref or "").strip()
     if not (cid and res_txt and ev):
         return {"error": "resolve_conflict requires conflict_id, resolution, and evidence_ref."}
-    conflicts = list(state.get("open_conflicts") or [])
-    target = next((c for c in conflicts if str(c.get("id") or "").upper() == cid), None)
-    if target is None:
+    conflicts = [dict(c) for c in (state.get("open_conflicts") or [])]
+    idx = next((i for i, c in enumerate(conflicts) if str(c.get("id") or "").upper() == cid), None)
+    if idx is None:
         return {"error": f"Unknown conflict_id {conflict_id!r}."}
+    target = dict(conflicts[idx])
     target["status"] = "resolved"
     target["resolved_by"] = resolved_by or "agent"
     target["winning_position"] = str(winning_position or "")[:200]
     target["resolution"] = res_txt[:400]
     target["resolution_evidence"] = ev[:200]
+    conflicts[idx] = target
     state["open_conflicts"] = conflicts
-    state["collaboration_board"] = format_board(list(state.get("agent_board") or []), conflicts)
-    return {"resolved": target}
+    state["collaboration_board"] = format_board([dict(m) for m in (state.get("agent_board") or [])], conflicts)
+    return {"resolved": dict(target)}
 
 
 def audit_handoff_text(state: dict[str, Any], keys: tuple[str, ...] = (

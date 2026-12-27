@@ -25,6 +25,7 @@ Control-flow orchestrators close epistemic and verification loops:
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import os
 from pathlib import Path
@@ -380,6 +381,7 @@ class EvolutionGate(BaseAgent):
         has_panels = bool(
             state.get("days_path") or state.get("hours_path")
             or state.get("days_csv_path") or state.get("hours_csv_path")
+            or state.get("panel_csv_path") or state.get("minute_signals_path")
         )
         gen_ge1 = sum(1 for s in syn if int(s.get("generation") or 0) >= 1)
         evo_runs = int(state.get("evolution_gate_runs") or 0)
@@ -408,26 +410,26 @@ class EvolutionGate(BaseAgent):
         # Build concise failure-informed evolution brief for phenotype_evolver
         lines = [
             f"Mandatory Phenotype Evolution Pass #{evo_runs + 1} (after round {round_no}, budget {len(syn)}/{_SYNTHESIS_BUDGET}):",
-            "Current synthesized phenotypes & fitness diagnostics:",
+            "Current synthesized phenotypes, Gate-M measurement validity & fitness diagnostics:",
         ]
         for s in syn:
             ev = s.get("evolution") or {}
+            gm = s.get("measurement_validity_gate") or {}
             warns = ", ".join(s.get("code_audit_warnings") or []) or "none"
             lines.append(
                 f"- `{s.get('column')}` (panel={s.get('panel', 'day')}, gen={s.get('generation', 0)}, "
-                f"ICC={s.get('reliability_icc')}, wear_rho={s.get('max_wear_rho')}, "
+                f"ICC={s.get('reliability_icc')}, gate_m={gm.get('status', 'n/a')}, "
+                f"change_sb={gm.get('change_reliability_sb')}, wear_rho={s.get('max_wear_rho')}, "
                 f"inc_rho={s.get('max_incumbent_rho')}, fitness={ev.get('fitness')}, "
                 f"inc_r2={ev.get('incremental_r2_est')}, resid_p={ev.get('residual_p')}, "
                 f"half_ok={ev.get('half_split_consistent')}, code_warnings={warns}, "
                 f"reason={s.get('fitness_reason')})"
             )
         lines.append(
-            "Mechanism-preserving mutation guidance: "
-            "(1) if inc_rho >= 0.70, orthogonalize against volume via `orthogonalize_volume(...)` or `activity_persistence_vs_sedentary_break`; "
-            "(2) if `panel='hour'` is available, test 24h date-shift-invariant activity-matched cardiac adaptation (`hour_activity_adjusted_hr_slope`, "
-            "`hour_matched_load_hr_excursion`, `hour_post_peak_cardiac_recovery`, `hour_nonexertional_hr_load`) avoiding `_hr_min` and `is_weekend`; "
-            "(3) if repeated-measures `panel.csv` is available, synthesize at least one `panel='period'` longitudinal construct (e.g. `allometric_dispersion` "
-            "or `orthogonalize_volume` over `*_mean`/`*_sd`) so within-person health-change tracking can be verified."
+            "Mechanism-first & measurement-validity mutation guidance: "
+            "(1) if inc_rho >= 0.70, evolve an orthogonal dynamical construct that removes shared volume or resting baseline collinearity; "
+            "(2) if gate_m warns on low longitudinal change reliability (change_sb < 0.55) or static ICC, use variance-stabilized / shrinkage / multi-bin aggregation invariant to observation count and calendar shifts; "
+            "(3) exploit the highest-resolution longitudinal or intraday store available in optional_tables_note (`minute`, `hour`, `day`, or `period`) and ensure exact mathematical fidelity to the claimed physiological mechanism."
         )
         flags = list(state.get("consistency_flags") or [])
         if flags:
@@ -530,9 +532,24 @@ class CandidateDebate(BaseAgent):
         base_analyses = list(parent_state.get("analyses") or [])
         base_explored = list(parent_state.get("methods_explored") or [])
 
+        _ISOLATED_MUTABLE_KEYS = (
+            "analyses", "methods_explored", "open_conflicts", "agent_board",
+            "working_hypotheses", "tool_event_ledger", "tool_error_telemetry", "tool_blocked_telemetry",
+        )
+        _STRIP_CHILD_DELTA_KEYS = (
+            "analyses", "analyses_digest", "analyses_counts", "methods_explored",
+            "evidence_ledger", "consistency_flags", "evidence_board",
+            "open_conflicts", "agent_board", "collaboration_board",
+            "working_hypotheses", "hypothesis_board",
+            "tool_event_ledger", "tool_error_telemetry", "tool_blocked_telemetry",
+        )
+
         async def _debate_one(idx: int, candidate: dict[str, Any]) -> tuple[dict[str, Any], list[Event], dict[str, Any]]:
             child_state = dict(parent_state)
-            child_state["analyses"] = list(base_analyses)
+            for mk in _ISOLATED_MUTABLE_KEYS:
+                if mk in parent_state and parent_state[mk] is not None:
+                    child_state[mk] = copy.deepcopy(parent_state[mk])
+            child_state["analyses"] = copy.deepcopy(base_analyses)
             child_state["methods_explored"] = list(base_explored)
             child_state.update(debate_candidate=candidate, candidate_critique="", candidate_defense="",
                                debate_verdict={})
@@ -555,10 +572,7 @@ class CandidateDebate(BaseAgent):
                         # Strip child-local keys from forwarded events so parent state is merged cleanly once.
                         cleaned = {k: v for k, v in event.actions.state_delta.items()
                                    if k not in _CHILD_TEMP_KEYS
-                                   and k not in ("analyses", "analyses_digest", "analyses_counts", "methods_explored",
-                                                 "evidence_ledger", "consistency_flags", "evidence_board",
-                                                 "open_conflicts", "agent_board", "collaboration_board",
-                                                 "working_hypotheses", "hypothesis_board")
+                                   and k not in _STRIP_CHILD_DELTA_KEYS
                                    and (k not in parent_state or parent_state[k] != v)}
                         event = event.model_copy(update={
                             "actions": event.actions.model_copy(update={"state_delta": cleaned})
@@ -582,10 +596,7 @@ class CandidateDebate(BaseAgent):
                         child_session.state.update(event.actions.state_delta)
                         cleaned = {k: v for k, v in event.actions.state_delta.items()
                                    if k not in _CHILD_TEMP_KEYS
-                                   and k not in ("analyses", "analyses_digest", "analyses_counts", "methods_explored",
-                                                 "evidence_ledger", "consistency_flags", "evidence_board",
-                                                 "open_conflicts", "agent_board", "collaboration_board",
-                                                 "working_hypotheses", "hypothesis_board")
+                                   and k not in _STRIP_CHILD_DELTA_KEYS
                                    and (k not in parent_state or parent_state[k] != v)}
                         event = event.model_copy(update={
                             "actions": event.actions.model_copy(update={"state_delta": cleaned})
@@ -626,22 +637,111 @@ class CandidateDebate(BaseAgent):
                     merged_explored.append(m)
             yield self._event(ctx, f"Verdict on {candidate['feature']}: {entry['verdict']}.", {})
 
-        # Merge any conflict resolutions made by candidate_judge across parallel debate branches.
-        merged_conflicts = [dict(c) for c in parent_state.get("open_conflicts") or []]
+        # Merge conflict resolutions, new conflicts, blackboard messages, working hypotheses, and tool telemetry
+        # deterministically across parallel debate branches (zero lost updates, zero shared-dict races).
+        merged_conflicts = [copy.deepcopy(c) for c in parent_state.get("open_conflicts") or []]
         by_cid = {c.get("id"): c for c in merged_conflicts if c.get("id")}
+        by_c_sig = {
+            (c.get("feature"), c.get("deciding_test"), c.get("position_a")): c
+            for c in merged_conflicts
+        }
+        base_board = [copy.deepcopy(m) for m in parent_state.get("agent_board") or []]
+        seen_msg_sigs = {
+            (m.get("from"), m.get("to"), m.get("type"), m.get("feature"), m.get("summary"), m.get("evidence_ref"))
+            for m in base_board
+        }
+        merged_board = list(base_board)
+
+        merged_hyps = [copy.deepcopy(h) for h in parent_state.get("working_hypotheses") or []]
+        hyps_by_feat = {h.get("feature"): h for h in merged_hyps if h.get("feature")}
+
+        merged_tool_ledger = [copy.deepcopy(e) for e in parent_state.get("tool_event_ledger") or []]
+        seen_evt_ids = {e.get("event_id") for e in merged_tool_ledger if isinstance(e, dict) and e.get("event_id")}
+
         for _cand, (_entry, _collected, child_state) in zip(candidates, results):
             for cc in child_state.get("open_conflicts") or []:
                 cid = cc.get("id")
-                if cid in by_cid and cc.get("status") == "resolved" and by_cid[cid].get("status") != "resolved":
-                    by_cid[cid].update(cc)
-                elif cid and cid not in by_cid:
-                    by_cid[cid] = dict(cc)
-                    merged_conflicts.append(by_cid[cid])
+                csig = (cc.get("feature"), cc.get("deciding_test"), cc.get("position_a"))
+                if cid in by_cid and by_cid[cid].get("feature") == cc.get("feature"):
+                    if cc.get("status") == "resolved" and by_cid[cid].get("status") != "resolved":
+                        by_cid[cid].update(copy.deepcopy(cc))
+                elif csig not in by_c_sig:
+                    new_c = copy.deepcopy(cc)
+                    new_c["id"] = f"C{len(merged_conflicts) + 1}"
+                    merged_conflicts.append(new_c)
+                    by_cid[new_c["id"]] = new_c
+                    by_c_sig[csig] = new_c
+            for mm in child_state.get("agent_board") or []:
+                msig = (mm.get("from"), mm.get("to"), mm.get("type"), mm.get("feature"), mm.get("summary"), mm.get("evidence_ref"))
+                if msig not in seen_msg_sigs:
+                    seen_msg_sigs.add(msig)
+                    new_m = copy.deepcopy(mm)
+                    new_m["id"] = f"M{len(merged_board) + 1}"
+                    merged_board.append(new_m)
+            for ch in child_state.get("working_hypotheses") or []:
+                feat = ch.get("feature")
+                if feat in hyps_by_feat and ch != hyps_by_feat[feat]:
+                    hyps_by_feat[feat].update(copy.deepcopy(ch))
+                elif feat and feat not in hyps_by_feat:
+                    new_h = copy.deepcopy(ch)
+                    merged_hyps.append(new_h)
+                    hyps_by_feat[feat] = new_h
+            for ev in child_state.get("tool_event_ledger") or []:
+                eid = ev.get("event_id") if isinstance(ev, dict) else None
+                if eid and eid not in seen_evt_ids:
+                    seen_evt_ids.add(eid)
+                    merged_tool_ledger.append(copy.deepcopy(ev))
 
-        delta: dict[str, Any] = {"candidate_debates": debates, "open_conflicts": merged_conflicts}
-        if merged_conflicts:
-            cb = blackboard.format_board(list(parent_state.get("agent_board") or []), merged_conflicts)
+        delta: dict[str, Any] = {
+            "candidate_debates": debates,
+            "open_conflicts": merged_conflicts,
+            "agent_board": merged_board,
+        }
+        if merged_conflicts or merged_board:
+            cb = blackboard.format_board(merged_board, merged_conflicts)
             delta["collaboration_board"] = mask_small_counts_in_text(cb) if aou_mode() else cb
+        if merged_hyps != (parent_state.get("working_hypotheses") or []):
+            hb = hypothesis_lifecycle.format_board(merged_hyps)
+            delta["working_hypotheses"] = merged_hyps
+            delta["hypothesis_board"] = mask_small_counts_in_text(hb) if aou_mode() else hb
+        if len(merged_tool_ledger) > len(parent_state.get("tool_event_ledger") or []):
+            delta["tool_event_ledger"] = merged_tool_ledger[-1000:]
+            # Recompute aggregate tool_error_telemetry & tool_blocked_telemetry cleanly from merged_tool_ledger
+            by_type: dict[str, int] = {}
+            by_tool: dict[str, int] = {}
+            by_disp: dict[str, int] = {}
+            multi_counts: dict[str, int] = {}
+            err_total = err_retries = err_prev = 0
+            blk_total = blk_retries = 0
+            blk_by_tool: dict[str, int] = {}
+            from codas.agents.callbacks import _PREVENTABLE_FAILURES
+            for ev in delta["tool_event_ledger"]:
+                disp = ev.get("disposition")
+                tname = str(ev.get("tool") or "")
+                pc = ev.get("primary_cause")
+                if disp in ("GENUINE_FAILURE", "EXPECTED_REJECTION") and pc:
+                    err_total += 1
+                    err_retries += int(bool(ev.get("is_retry")))
+                    err_prev += int(pc in _PREVENTABLE_FAILURES)
+                    by_type[pc] = by_type.get(pc, 0) + 1
+                    by_tool[tname] = by_tool.get(tname, 0) + 1
+                    by_disp[disp] = by_disp.get(disp, 0) + 1
+                    for mc in ev.get("multi_label_causes") or []:
+                        multi_counts[mc] = multi_counts.get(mc, 0) + 1
+                elif disp == "BLOCKED":
+                    blk_total += 1
+                    blk_retries += int(bool(ev.get("is_retry")))
+                    blk_by_tool[tname] = blk_by_tool.get(tname, 0) + 1
+            if err_total:
+                delta["tool_error_telemetry"] = {
+                    "total": err_total, "retries": err_retries, "preventable": err_prev,
+                    "by_type": by_type, "by_tool": by_tool, "by_disposition": by_disp,
+                    "multi_label_cause_assignments": multi_counts,
+                }
+            if blk_total:
+                delta["tool_blocked_telemetry"] = {
+                    "total": blk_total, "retries": blk_retries, "by_tool": blk_by_tool,
+                }
         if len(merged_analyses) > len(base_analyses):
             digest = analyses_digest(merged_analyses)
             delta.update(

@@ -24,6 +24,7 @@ from typing import Any
 # now carries much of the search and the time goes to it. Set before the agent graph is imported, which reads
 # it. Main keeps its own default.
 os.environ.setdefault("CODAS_MAX_DISCOVERY_ROUNDS", "3")
+os.environ.setdefault("CODAS_STAGED_RESAMPLES", "1")  # Fast Round-0 screen (300) + full 1,000 resamples on later rounds
 # The rounds, the per-candidate debate and the report review take 1-2 h per outcome on a cohort of this size.
 os.environ.setdefault("CODAS_OUTCOME_TIMEOUT_MIN", "180")
 os.environ.setdefault("CODAS_METHOD_BUDGET_S", "600")  # one method of the pools: at most 10 minutes
@@ -1042,12 +1043,18 @@ def _run_tables(spec: CohortSpec, csv: Path, cdr: str | None, *, label: str | No
                 month_cols_str = " — raw daily columns ONLY (NEVER pass syn_* synthesized features)"
         from codas.aou import capabilities as cap_mod
 
+        min_sig_path = str((extra_state or {}).get("minute_signals_path") or "").strip()
+        omics_st_path = str((extra_state or {}).get("omics_store_path") or "").strip()
+        has_min_sig = bool(min_sig_path and Path(min_sig_path).exists())
+        has_omics_st = bool(omics_st_path and Path(omics_st_path).exists())
         opt_note = (
-            "Optional longitudinal tables in this run: "
-            f"repeated-measures panel = {'available (may call run_mixed_model)' if has_panel else 'UNAVAILABLE (do NOT call run_mixed_model)'}; "
+            "Optional longitudinal & multi-modal stores in this run: "
+            f"repeated-measures panel = {'available (may call run_mixed_model / run_within_between_decomposition)' if has_panel else 'UNAVAILABLE (do NOT call run_mixed_model or run_within_between_decomposition)'}; "
             f"monthly trajectory store = {'available (may call run_trajectory_analysis' + month_cols_str + ')' if has_months else 'UNAVAILABLE (do NOT call run_trajectory_analysis)'}; "
             f"competing-risk death column = {'available (may call run_competing_risk_analysis)' if has_competing else 'UNAVAILABLE (do NOT call run_competing_risk_analysis)'}; "
-            f"intraday 48-bin hour-profile store = {'available (may call synthesize_phenotype(..., panel=\"hour\") with columns: ' + hour_st['hour_signals'] + ')' if has_hours else 'UNAVAILABLE'}. "
+            f"intraday 48-bin hour-profile store = {'available (may call synthesize_phenotype(..., panel=\"hour\") with columns: ' + hour_st['hour_signals'] + ')' if has_hours else 'UNAVAILABLE'}; "
+            f"continuous minute-level state-space store = {'available (may call synthesize_phenotype(..., panel=\"minute\"))' if has_min_sig else 'UNAVAILABLE'}; "
+            f"multi-omics & cis-QTL triangulation store = {'available (may call run_multiomics_triangulation)' if has_omics_st else 'UNAVAILABLE (do NOT call run_multiomics_triangulation)'}. "
             + cap_mod.capability_prompt_note(cdr)
         )
         from codas.aou.scientific_memory import research_brief

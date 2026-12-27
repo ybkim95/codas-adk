@@ -109,6 +109,21 @@ def model(tier: str) -> str:
     return current(os.getenv("CODAS_GEMINI_MODEL") or os.getenv(ENV[tier]) or CANDIDATES[tier][0])
 
 
+class _ModelsProxy(dict):
+    """Dynamic read-only tier -> resolved model-id mapping compatible with ``MODELS[tier]`` callers."""
+
+    def __getitem__(self, tier: str) -> str:
+        if tier not in ENV:
+            raise KeyError(tier)
+        return model(tier)
+
+    def get(self, tier: str, default: Any = None) -> Any:
+        return model(tier) if tier in ENV else default
+
+
+MODELS: dict[str, str] = _ModelsProxy({t: CANDIDATES[t][0] for t in TIERS})
+
+
 def fallback_order(tier: str) -> list[str]:
     """The tier's model, then the other tiers' models, without repeats."""
     return list(dict.fromkeys(model(t) for t in (tier, *_FALLBACK[tier])))
