@@ -187,6 +187,13 @@ async def _run_pilot(
         initial_state["sleep_signals_path"] = str(sleep_signals_path)
     if day_signals_path is not None and day_signals_path.exists():
         initial_state["days_path"] = str(day_signals_path)
+    # Wire pre-outcome Gate M measurement receipts & clinical allowlist directly into the pilot state
+    gm_path = csv_path.parent / "gate_m_baseline_receipts.json"
+    if gm_path.exists():
+        gm_art = json.loads(gm_path.read_text(encoding="utf-8"))
+        initial_state["enforce_gate_m_allowlist"] = True
+        initial_state["measurement_receipts"] = dict(gm_art.get("measurement_receipts") or {})
+        initial_state["allowed_clinical_features"] = list(gm_art.get("allowed_clinical_features") or [])
 
     svc = InMemorySessionService()
     app = App(name="codas_e2e_share_a_pilot", root_agent=agent_mod.root_agent)

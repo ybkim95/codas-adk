@@ -2280,12 +2280,40 @@ def _earlier(state: Any, tool: str, args: dict[str, Any]) -> dict[str, Any] | No
     return None
 
 
+def _extract_candidate_features_from_args(args: dict[str, Any]) -> list[str]:
+    """Extract all candidate feature names from single- or multi-feature clinical tool arguments."""
+    feats: list[str] = []
+    if not isinstance(args, dict):
+        return feats
+    for key in ("feature", "feature_a", "feature_b", "column"):
+        v = str(args.get(key) or "").strip()
+        if v and v not in feats:
+            feats.append(v)
+    for key in ("features", "columns"):
+        raw = args.get(key)
+        if isinstance(raw, str):
+            for tok in raw.split(","):
+                t = tok.strip()
+                if t and t not in feats:
+                    feats.append(t)
+        elif isinstance(raw, (list, tuple, set)):
+            for tok in raw:
+                t = str(tok or "").strip()
+                if t and t not in feats:
+                    feats.append(t)
+    return feats
+
+
 def _run_analysis(tool_context: ToolContext, tool: str, args: dict[str, Any], body: Any) -> dict[str, Any]:
-    feat_arg = str((args or {}).get("feature") or "").strip()
-    if feat_arg:
+    for feat_arg in _extract_candidate_features_from_args(args):
         gm_block = _check_gate_m_before_clinical_tool(tool_context.state, feat_arg)
         if gm_block:
-            return {"error": gm_block, "status": "BLOCKED_GATE_M", "evidence_scope": "EXPLORATORY_ONLY_UNVERIFIED_MEASUREMENT"}
+            return {
+                "error": gm_block,
+                "status": "BLOCKED_GATE_M",
+                "blocked_feature": feat_arg,
+                "evidence_scope": "EXPLORATORY_ONLY_UNVERIFIED_MEASUREMENT",
+            }
     earlier = None if tool == "multiomics_triangulation" else _earlier(tool_context.state, tool, args)
     if earlier is not None:  # identical analysis: return it rather than spend minutes recomputing it
         return {**earlier, "note": "Already run in this analysis with the same arguments and confounders; this is "

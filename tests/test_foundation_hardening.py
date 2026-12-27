@@ -1274,6 +1274,23 @@ def test_p0_gate_m_blocks_raw_and_synthesized_candidates_before_outcome_computat
     assert out.get("status") == "BLOCKED_GATE_M" and "error" in out
     assert body_called is False, "Clinical outcome computation MUST NOT execute when Gate M blocks raw candidate"
 
+    # Multi-feature clinical tools (interaction_and_synergy_test, multivariable_model) MUST also be blocked
+    # before outcome computation if ANY constituent candidate fails/lacks Gate M!
+    body_called = False
+    out_inter = tools._run_analysis(
+        ctx_strict, "interaction_and_synergy_test",
+        {"feature_a": "verified_feat", "feature_b": "sleep_rate_rem_light_std"}, _body,
+    )
+    assert out_inter.get("status") == "BLOCKED_GATE_M" and out_inter.get("blocked_feature") == "sleep_rate_rem_light_std"
+    assert body_called is False
+
+    out_multi = tools._run_analysis(
+        ctx_strict, "multivariable_model",
+        {"features": "verified_feat, sleep_rate_rem_light_std"}, _body,
+    )
+    assert out_multi.get("status") == "BLOCKED_GATE_M" and out_multi.get("blocked_feature") == "sleep_rate_rem_light_std"
+    assert body_called is False
+
     # Promotion to SUPPORTED is also blocked for raw features without a passing Gate M receipt
     promo = tools.update_working_hypothesis("sleep_rate_rem_light_std", "SUPPORTED", "raw sd", "ANL-0001", ctx_strict)
     assert "error" in promo and promo.get("gate_m_status") == "MISSING_RECEIPT"
