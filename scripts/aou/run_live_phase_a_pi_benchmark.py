@@ -203,11 +203,17 @@ def _build_option_b1_multimodal_cohort(b1_root: Path, out_dir: Path) -> dict[str
         "early_n", "late_n", "prior_n",
     ]
     cohort = cohort.reset_index(drop=True)
-    # Save bounded sleep-night auxiliary table aligned by anonymized row index (0..N-1)
+    # Save bounded sleep-night auxiliary table aligned by anonymized row index (0..N-1) and
+    # integer relative day to baseline index (preserves chronological ordering & inter-night gaps with zero calendar dates).
     pid_to_row = dict(zip(cohort["person_id"].to_numpy(), cohort.index.to_numpy()))
+    pid_to_idx = dict(zip(cohort["person_id"].to_numpy(), pd.to_datetime(cohort["idx"]).to_numpy()))
     sleep_aux = s_valid[s_valid["person_id"].isin(pid_to_row)].copy()
     sleep_aux["row"] = sleep_aux["person_id"].map(pid_to_row).astype(int)
+    sleep_aux["day"] = (
+        pd.to_datetime(sleep_aux["sleep_date"]) - pd.to_datetime(sleep_aux["person_id"].map(pid_to_idx))
+    ).dt.days.astype(int)
     sleep_aux = sleep_aux.drop(columns=["person_id", "sleep_date"], errors="ignore")
+    sleep_aux = sleep_aux.sort_values(["row", "day"], kind="mergesort").reset_index(drop=True)
     sleep_aux_path = out_dir / "share_a_sleep_markov_aux.parquet"
     sleep_aux.to_parquet(sleep_aux_path, index=False)
 

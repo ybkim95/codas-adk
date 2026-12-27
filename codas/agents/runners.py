@@ -516,22 +516,42 @@ class DeepResearchGate(BaseAgent):
 
 
 class HypothesisGate(BaseAgent):
-    """Outcome-blind Phase A quality & novelty gate: invokes ``hypothesis_reviser`` when the referee flags
-    a critical validity flaw (score <= 2 on specificity, falsifiability, plausibility, testability or
-    artefact_risk), OR when a non-established / synthesized hypothesis scores novelty <= 2, OR when a slate
-    of >= 4 registered hypotheses contains zero high-novelty (novelty >= 4) candidates."""
+    """Outcome-blind Phase A quality & novelty gate: enforces complete referee coverage (refuses to clear
+    with 0 or missing reviews), invokes ``hypothesis_reviser`` + ``hypothesis_post_reviewer`` when flagged
+    on validity, novelty, proximity duplication, or missing coverage, and re-audits the post-revision slate
+    to block/flag any unresolved issues."""
 
     conditional_children: bool = True
 
-    async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
-        state = ctx.session.state
-        reviews = list(state.get("hypothesis_review") or [])
-        reg_by_feat = {str(h.get("feature") or ""): h for h in (state.get("a_priori_hypotheses") or []) if isinstance(h, dict)}
+    @staticmethod
+    def _audit_slate(
+        reg_by_feat: dict[str, dict[str, Any]],
+        reviews: list[dict[str, Any]],
+    ) -> tuple[list[dict[str, Any]], list[str]]:
         flagged: list[dict[str, Any]] = []
-        for r in reviews:
+        issues: list[str] = []
+        if not reg_by_feat:
+            return flagged, issues
+        rev_by_feat = {str(r.get("feature") or ""): r for r in reviews if isinstance(r, dict) and r.get("feature")}
+        missing = [f for f in reg_by_feat if f not in rev_by_feat]
+        extra = [f for f in rev_by_feat if f not in reg_by_feat]
+        if missing:
+            issues.append(f"missing_reviews:{','.join(missing)}")
+            for f in missing:
+                flagged.append({"feature": f, "gate_reason": "missing_referee_review"})
+        if extra:
+            issues.append(f"stale_reviews_for_unregistered:{','.join(extra)}")
+        ranks = [rev_by_feat[f].get("tournament_rank") for f in reg_by_feat if f in rev_by_feat]
+        if any(r is not None for r in ranks):
+            n_reg = len(reg_by_feat)
+            if any(r is None for r in ranks) or sorted(int(r) for r in ranks) != list(range(1, n_reg + 1)):
+                issues.append(f"invalid_tournament_ranks:{ranks}")
+                flagged.append({"feature": next(iter(reg_by_feat)), "gate_reason": "invalid_tournament_ranks"})
+        for feat, reg in reg_by_feat.items():
+            r = rev_by_feat.get(feat)
+            if not r:
+                continue
             scores = r.get("scores") or {}
-            feat = str(r.get("feature") or "")
-            reg = reg_by_feat.get(feat) or {}
             has_validity_flaw = any(
                 isinstance(scores.get(k), (int, float)) and scores[k] <= 2
                 for k in _CRITICAL_REVIEW_KEYS
@@ -547,31 +567,106 @@ class HypothesisGate(BaseAgent):
                     entry["gate_reason"] = f"proximity_duplicate_with:{r.get('proximity_overlap_with')}"
                 elif has_novelty_flaw and not has_validity_flaw:
                     entry["gate_reason"] = "claimed_novel_or_synthesized_scored_low_novelty"
+                else:
+                    entry["gate_reason"] = "critical_validity_flaw"
                 flagged.append(entry)
-
-        # Portfolio-level novelty guard: a multi-hypothesis registration (>= 4 items) with ZERO novelty >= 4
-        # candidates is an all-textbook slate and must be sharpened before spending holdout alpha.
-        if not flagged and len(reg_by_feat) >= 4 and reviews:
+                issues.append(f"{feat}:{entry['gate_reason']}")
+        if not flagged and len(reg_by_feat) >= 4 and len(rev_by_feat) == len(reg_by_feat):
             max_nov = max(
-                (r.get("scores", {}).get("novelty", 0) for r in reviews
+                (r.get("scores", {}).get("novelty", 0) for r in rev_by_feat.values()
                  if isinstance((r.get("scores") or {}).get("novelty"), (int, float))),
                 default=0,
             )
             if max_nov < 4:
-                flagged = [{**r, "gate_reason": "portfolio_lacks_high_novelty_candidate"} for r in reviews]
+                flagged = [{**r, "gate_reason": "portfolio_lacks_high_novelty_candidate"} for r in rev_by_feat.values()]
+                issues.append("portfolio_lacks_high_novelty_candidate")
+        return flagged, issues
 
-        if not flagged or not self.sub_agents:
-            yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
-                        content=types.Content(role="model", parts=[types.Part(
-                            text="All registered hypotheses cleared referee quality and novelty gate; proceeding.")]))
+    async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+        state = ctx.session.state
+        reviews = list(state.get("hypothesis_review") or [])
+        reg_by_feat = {str(h.get("feature") or ""): h for h in (state.get("a_priori_hypotheses") or []) if isinstance(h, dict)}
+        if not reg_by_feat:
+            yield Event(
+                author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
+                content=types.Content(role="model", parts=[types.Part(
+                    text="HypothesisGate: BLOCKED — zero registered hypotheses to review."
+                )]),
+                actions=EventActions(state_delta={
+                    "hypothesis_gate_status": "BLOCKED_NO_HYPOTHESES",
+                    "unresolved_hypothesis_flaws": ["zero_registered_hypotheses"],
+                }),
+            )
             return
-        yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
-                    content=types.Content(role="model", parts=[types.Part(
-                        text=f"Referee flagged {len(flagged)} hypothesis(es) for pre-discovery revision/pruning.")]),
-                    actions=EventActions(state_delta={"flagged_hypothesis_reviews": flagged}))
+
+        flagged, issues = self._audit_slate(reg_by_feat, reviews)
+        if not flagged and not issues:
+            yield Event(
+                author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
+                content=types.Content(role="model", parts=[types.Part(
+                    text="All registered hypotheses cleared referee quality, coverage, rank, and novelty gate; proceeding."
+                )]),
+                actions=EventActions(state_delta={
+                    "hypothesis_gate_status": "CLEARED",
+                    "unresolved_hypothesis_flaws": [],
+                }),
+            )
+            return
+
+        if not self.sub_agents:
+            yield Event(
+                author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
+                content=types.Content(role="model", parts=[types.Part(
+                    text=f"HypothesisGate: BLOCKED — {len(issues)} unresolved referee issue(s): {', '.join(issues[:6])}."
+                )]),
+                actions=EventActions(state_delta={
+                    "flagged_hypothesis_reviews": flagged,
+                    "hypothesis_gate_status": "BLOCKED_UNRESOLVED",
+                    "unresolved_hypothesis_flaws": issues,
+                }),
+            )
+            return
+
+        yield Event(
+            author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
+            content=types.Content(role="model", parts=[types.Part(
+                text=f"Referee flagged {len(flagged)} hypothesis issue(s) for pre-discovery revision/re-scoring."
+            )]),
+            actions=EventActions(state_delta={"flagged_hypothesis_reviews": flagged}),
+        )
         for agent in self.sub_agents:
             async for event in agent.run_async(ctx):
+                if event.actions and event.actions.state_delta:
+                    ctx.session.state.update(event.actions.state_delta)
                 yield event
+
+        # Post-revision strict re-audit: verify every final registered hypothesis matches its post-review
+        post_reg = {str(h.get("feature") or ""): h for h in (ctx.session.state.get("a_priori_hypotheses") or []) if isinstance(h, dict)}
+        post_rev = list(ctx.session.state.get("hypothesis_review") or [])
+        post_flagged, post_issues = self._audit_slate(post_reg, post_rev)
+        if post_flagged or post_issues:
+            yield Event(
+                author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
+                content=types.Content(role="model", parts=[types.Part(
+                    text=f"HypothesisGate POST-REVIEW BLOCKED: {len(post_issues)} unresolved issue(s) remain ({', '.join(post_issues[:6])})."
+                )]),
+                actions=EventActions(state_delta={
+                    "hypothesis_gate_status": "BLOCKED_UNRESOLVED",
+                    "unresolved_hypothesis_flaws": post_issues,
+                    "flagged_hypothesis_reviews": post_flagged,
+                }),
+            )
+        else:
+            yield Event(
+                author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
+                content=types.Content(role="model", parts=[types.Part(
+                    text="HypothesisGate POST-REVIEW CLEARED: all final registered hypotheses passed referee scoring and ranking."
+                )]),
+                actions=EventActions(state_delta={
+                    "hypothesis_gate_status": "CLEARED",
+                    "unresolved_hypothesis_flaws": [],
+                }),
+            )
 
 
 def _analysis_key(rec: dict[str, Any]) -> str:

@@ -787,4 +787,109 @@ def test_p0_aou_scripts_block_specimen_leak_and_mixed_omics_manifest():
     assert '"adjusted_screen": True' in phase_a_src
     assert '"adjusted_screen": True' in pilot_src
     assert '--time-col", default="followup_days"' in pilot_src
+    # Sleep auxiliary parquet MUST preserve relative integer day & sort order before dropping sleep_date
+    assert 'sleep_aux["day"] =' in phase_a_src
+    assert 'sort_values(["row", "day"]' in phase_a_src
+
+
+def test_p0_sleep_aux_real_schema_relative_day_and_gaps_succeeds(tmp_path):
+    """Exact production sleep-aux parquet schema: ONLY (row, day, <markov cols>), NO sleep_date/person_id,
+    with negative baseline-relative days and irregular inter-night gaps."""
+    rng = np.random.default_rng(77)
+    n_people = 70
+    cohort_rows = [
+        {"row": r, "person_id": f"P{r}", "event": int(rng.random() < 0.25), "followup_days": float(rng.uniform(100, 900))}
+        for r in range(n_people)
+    ]
+    # Irregular negative relative days (-112..-1) with multi-day gaps
+    rel_days = [-110, -108, -101, -95, -88, -80, -72, -65, -50, -42, -31, -24, -15, -8, -3, -1]
+    sleep_rows = []
+    for r in range(n_people):
+        trait = rng.normal()
+        for d in rel_days:
+            sleep_rows.append({
+                "row": r,
+                "day": d,
+                "rem_to_wake": float(np.clip(0.25 + 0.08 * trait + rng.normal(0, 0.02), 0.01, 0.99)),
+                "sws_stay": float(np.clip(0.65 - 0.09 * trait + rng.normal(0, 0.02), 0.01, 0.99)),
+            })
+    cohort_path = tmp_path / "cohort.csv"
+    sleep_path = tmp_path / "share_a_sleep_markov_aux.parquet"
+    pd.DataFrame(cohort_rows).to_csv(cohort_path, index=False)
+    sleep_df = pd.DataFrame(sleep_rows).sort_values(["row", "day"]).reset_index(drop=True)
+    assert set(sleep_df.columns) == {"row", "day", "rem_to_wake", "sws_stay"}
+    sleep_df.to_parquet(sleep_path, index=False)
+
+    ctx = _Ctx({
+        "csv_path": str(cohort_path),
+        "sleep_signals_path": str(sleep_path),
+        "target_column": "event",
+        "survival_time_column": "followup_days",
+        "participant_id_column": "person_id",
+        "confounder_columns": [],
+    })
+    code = (
+        "def compute(df):\n"
+        "    return df.groupby('row').apply(\n"
+        "        lambda g: float(np.nanmean(g['rem_to_wake'] / np.maximum(g['sws_stay'], 0.05)))\n"
+        "    )\n"
+    )
+    out = tools.synthesize_phenotype("sleep_gap_fragility", code, "Gap-preserving sleep fragility", ctx, panel="sleep")
+    assert "error" not in out, out
+    assert out["panel"] == "sleep"
+    assert out["reliability_icc"] is not None and out["reliability_icc"] > 0.7
+
+
+def test_p0_review_scores_rank_uniqueness_and_hypothesis_gate_strict_audit():
+    from codas.core import hypotheses as hyp_mod
+
+    registered = ["feat_a", "feat_b"]
+    base_a = {"feature": "feat_a", "specificity": 5, "falsifiability": 5, "plausibility": 5,
+              "novelty": 5, "testability": 5, "artefact_risk": 4, "comment": "ok"}
+    base_b = {"feature": "feat_b", "specificity": 5, "falsifiability": 5, "plausibility": 5,
+              "novelty": 4, "testability": 5, "artefact_risk": 4, "comment": "ok"}
+
+    # Reject duplicate ranks [1, 1], out-of-range [1, 20], and partial missing rank [1, None]
+    _, prob_dup = hyp_mod.review_scores([{**base_a, "tournament_rank": 1}, {**base_b, "tournament_rank": 1}], registered)
+    assert prob_dup, "duplicate ranks [1, 1] must be rejected"
+    _, prob_oor = hyp_mod.review_scores([{**base_a, "tournament_rank": 1}, {**base_b, "tournament_rank": 20}], registered)
+    assert prob_oor, "out-of-range rank [1, 20] for N=2 must be rejected"
+    _, prob_miss = hyp_mod.review_scores([{**base_a, "tournament_rank": 1}, dict(base_b)], registered)
+    assert prob_miss, "partial tournament_rank [1, None] must be rejected"
+
+    # Accept exact permutation [1, 2]
+    ok_rev, prob_ok = hyp_mod.review_scores([{**base_a, "tournament_rank": 1}, {**base_b, "tournament_rank": 2}], registered)
+    assert prob_ok == [] and len(ok_rev) == 2
+
+    # HypothesisGate MUST NOT declare cleared when 0 reviews exist
+    gate_no_sub = runners.HypothesisGate(name="hgate", sub_agents=[])
+    ctx0 = _FakeInvocationCtx({"a_priori_hypotheses": [{"feature": "feat_a"}, {"feature": "feat_b"}], "hypothesis_review": []})
+    ev0 = asyncio.run(_drain(gate_no_sub.run_async(ctx0), ctx0.session.state))
+    assert ctx0.session.state["hypothesis_gate_status"] == "BLOCKED_UNRESOLVED"
+    assert any("missing_reviews" in x for x in ctx0.session.state["unresolved_hypothesis_flaws"])
+    assert "BLOCKED" in ev0[-1].content.parts[0].text
+
+    # HypothesisGate blocks post-revision if unresolved flaws/missing reviews remain
+    class _NoopChild(BaseAgent):
+        async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+            yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch)
+
+    gate_with_sub = runners.HypothesisGate(name="hgate2", sub_agents=[_NoopChild(name="noop_reviser")])
+    ctx_post = _FakeInvocationCtx({
+        "a_priori_hypotheses": [{"feature": "feat_a"}, {"feature": "feat_b"}],
+        "hypothesis_review": [{"feature": "feat_a", "scores": {"specificity": 1, "falsifiability": 5, "plausibility": 5,
+                                                               "novelty": 5, "testability": 5, "artefact_risk": 5}}],
+    })
+    asyncio.run(_drain(gate_with_sub.run_async(ctx_post), ctx_post.session.state))
+    assert ctx_post.session.state["hypothesis_gate_status"] == "BLOCKED_UNRESOLVED"
+
+    # HypothesisGate clears cleanly when every final registered hypothesis has valid scores and unique 1..N ranks
+    ctx_ok = _FakeInvocationCtx({
+        "a_priori_hypotheses": [{"feature": "feat_a"}, {"feature": "feat_b"}],
+        "hypothesis_review": ok_rev,
+    })
+    asyncio.run(_drain(gate_no_sub.run_async(ctx_ok), ctx_ok.session.state))
+    assert ctx_ok.session.state["hypothesis_gate_status"] == "CLEARED"
+    assert ctx_ok.session.state["unresolved_hypothesis_flaws"] == []
+
 

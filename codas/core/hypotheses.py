@@ -250,14 +250,22 @@ def _mean(values: list[float]) -> float | None:
 
 def review_scores(items: Any, registered: list[str]) -> tuple[list[dict[str, Any]], list[str]]:
     """An independent reviewer's rubric scores in normal form, and the problems with them: one entry per
-    registered feature, each rubric item an integer 1-5."""
+    registered feature, each rubric item an integer 1-5, and when ``tournament_rank`` is provided,
+    a strict unique permutation ``1..len(registered)`` across every registered hypothesis."""
     out, problems = [], []
+    seen_features: set[str] = set()
+    any_rank_supplied = False
+    n_reg = len(registered)
     for item in items if isinstance(items, list) else []:
         item = item if isinstance(item, dict) else {}
         feature = str(item.get("feature") or "").strip()
         if feature not in registered:
             problems.append(f"{feature or '(no feature)'} is not a registered hypothesis")
             continue
+        if feature in seen_features:
+            problems.append(f"duplicate review for {feature}")
+            continue
+        seen_features.add(feature)
         scores = {}
         for key in RUBRIC:
             value = _number((item.get("scores") or item).get(key))
@@ -271,10 +279,15 @@ def review_scores(items: Any, registered: list[str]) -> tuple[list[dict[str, Any
                 "scores": scores,
                 "comment": str(item.get("comment") or "")[:400],
             }
-            # Optional Co-Scientist tournament, proximity-redundancy, and meta-evolution fields
-            trank = _number(item.get("tournament_rank"))
-            if trank is not None and trank == int(trank) and 1 <= int(trank) <= max(len(registered), 20):
-                entry["tournament_rank"] = int(trank)
+            # Co-Scientist tournament, proximity-redundancy, and meta-evolution fields
+            raw_rank = item.get("tournament_rank")
+            if raw_rank is not None and str(raw_rank).strip() != "":
+                any_rank_supplied = True
+                trank = _number(raw_rank)
+                if trank is None or trank != int(trank) or not (1 <= int(trank) <= n_reg):
+                    problems.append(f"{feature}: tournament_rank must be a unique integer in 1..{n_reg}")
+                else:
+                    entry["tournament_rank"] = int(trank)
             prox = str(item.get("proximity_overlap_with") or "").strip()[:120]
             if prox and prox.lower() not in {"none", "null", "n/a"}:
                 entry["proximity_overlap_with"] = prox
@@ -285,6 +298,12 @@ def review_scores(items: Any, registered: list[str]) -> tuple[list[dict[str, Any
     missing = [f for f in registered if f not in {r["feature"] for r in out}]
     if missing and not problems:
         problems.append("review every registered hypothesis: " + ", ".join(missing))
+    if any_rank_supplied and not problems:
+        ranks = [r.get("tournament_rank") for r in out]
+        if any(r is None for r in ranks):
+            problems.append(f"tournament_rank must be provided for every registered hypothesis (1..{n_reg})")
+        elif sorted(int(r) for r in ranks) != list(range(1, n_reg + 1)):
+            problems.append(f"tournament_rank values must be a unique permutation of 1..{n_reg}, got {ranks}")
     return out, problems
 
 
