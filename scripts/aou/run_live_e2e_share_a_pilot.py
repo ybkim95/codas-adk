@@ -208,8 +208,27 @@ async def _run_pilot(
     gm_allowed = list(gm_art.get("allowed_clinical_features") or [])
     if not gm_allowed:
         raise RuntimeError("PREFLIGHT FAILED: gate_m_baseline_receipts.json has empty allowed_clinical_features.")
+    missing_from_csv = [c for c in gm_allowed if c not in all_cols]
+    if missing_from_csv:
+        raise RuntimeError(
+            f"PREFLIGHT FAILED: allowed_clinical_features contains column(s) absent from {csv_path.name}: {missing_from_csv}. "
+            "Only materialized CSV columns with bound receipts may enter allowed_clinical_features."
+        )
+    gm_receipts = dict(gm_art.get("measurement_receipts") or {})
+    for feat in gm_allowed:
+        rec = gm_receipts.get(feat)
+        if not isinstance(rec, dict):
+            raise RuntimeError(f"PREFLIGHT FAILED: allowed feature {feat!r} missing measurement receipt.")
+        if not str(rec.get("formula") or "").strip() or rec.get("eligible_n") is None or not str(rec.get("input_sha256") or "").strip():
+            raise RuntimeError(
+                f"PREFLIGHT FAILED: receipt for {feat!r} must bind formula, eligible_n, and input_sha256."
+            )
+        if "static_reliability_icc" in rec and rec.get("static_reliability_icc") is not None and rec.get("reliability_metric") == "spearman_brown":
+            raise RuntimeError(
+                f"PREFLIGHT FAILED: receipt for {feat!r} stores Spearman-Brown SB in static_reliability_icc; use split_half_sb_min instead."
+            )
     initial_state["enforce_gate_m_allowlist"] = True
-    initial_state["measurement_receipts"] = dict(gm_art.get("measurement_receipts") or {})
+    initial_state["measurement_receipts"] = gm_receipts
     initial_state["allowed_clinical_features"] = gm_allowed
 
     svc = InMemorySessionService()

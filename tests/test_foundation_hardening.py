@@ -1358,6 +1358,13 @@ def test_p0_default_arg_clinical_tools_and_codeact_physically_exclude_disallowed
     passing_feats = [c.get("feature") for c in (dr.get("passing_candidates") or []) if isinstance(c, dict)]
     assert "sleep_rate_rem_light_std" not in passing_feats
 
+    # 4. Pilot preflight source MUST block unmaterialized allowed_clinical_features, missing formula/eligible_n/input_sha256,
+    #    and SB-stored-as-ICC mislabeling
+    pilot_src = (Path(__file__).resolve().parents[1] / "scripts" / "aou" / "run_live_e2e_share_a_pilot.py").read_text(encoding="utf-8")
+    assert "missing_from_csv = [c for c in gm_allowed if c not in all_cols]" in pilot_src
+    assert "must bind formula, eligible_n, and input_sha256" in pilot_src
+    assert "use split_half_sb_min instead" in pilot_src
+
 
 
 
