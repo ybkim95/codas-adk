@@ -199,12 +199,21 @@ def _oof_linear(kind: str, x: np.ndarray | None, y: np.ndarray, t: np.ndarray | 
                 else KFold(folds, shuffle=True, random_state=seed))
     pred = np.zeros(len(y), dtype=float)
     prob = np.zeros(len(y), dtype=float) if kind != "ols" else None
+    cox_ipcw_failed = False
 
     for tr, te in splitter.split(np.zeros(len(y)), y.astype(int) if kind != "ols" else None):
         if x is None or x.shape[1] == 0:
             pred[te] = 0.0 if kind == "cox" else float(np.mean(y[tr]))
             if prob is not None:
-                prob[te] = float(np.mean(y[tr]))
+                if kind == "cox":
+                    ipcw = ipcw_horizon(t[tr], y[tr], tau=horizon_tau)
+                    if ipcw is not None and len(np.unique(ipcw[1])) == 2:
+                        _, y_tau, w_tau, _ = ipcw
+                        prob[te] = float(np.average(y_tau, weights=w_tau))
+                    else:
+                        cox_ipcw_failed = True
+                else:
+                    prob[te] = float(np.mean(y[tr]))
             continue
         med = np.nanmedian(x[tr], axis=0)
         med = np.where(np.isfinite(med), med, 0.0)
@@ -219,16 +228,14 @@ def _oof_linear(kind: str, x: np.ndarray | None, y: np.ndarray, t: np.ndarray | 
             lp_te = xte @ beta
             pred[te] = lp_te
             # Map Cox linear predictor to calibrated horizon probability via IPCW logistic recalibration at fixed tau.
+            # Never silently fall back to timeless binary event indicators when IPCW fails in any fold.
             ipcw = ipcw_horizon(t[tr], y[tr], tau=horizon_tau)
             if ipcw is not None and len(np.unique(ipcw[1])) == 2:
                 mask, y_tau, w_tau, _ = ipcw
                 cal = LogisticRegression(max_iter=500, **lr_kw).fit(lp_tr[mask].reshape(-1, 1), y_tau, sample_weight=w_tau)
                 prob[te] = cal.predict_proba(lp_te.reshape(-1, 1))[:, 1]
-            elif len(np.unique(y[tr])) == 2:
-                cal = LogisticRegression(max_iter=500, **lr_kw).fit(lp_tr.reshape(-1, 1), y[tr].astype(int))
-                prob[te] = cal.predict_proba(lp_te.reshape(-1, 1))[:, 1]
             else:
-                prob[te] = float(np.mean(y[tr]))
+                cox_ipcw_failed = True
         elif kind == "logistic":
             fit = LogisticRegression(max_iter=1000, **lr_kw).fit(xtr, y[tr].astype(int))
             p_te = fit.predict_proba(xte)[:, 1]
@@ -236,6 +243,8 @@ def _oof_linear(kind: str, x: np.ndarray | None, y: np.ndarray, t: np.ndarray | 
             prob[te] = p_te
         else:
             pred[te] = LinearRegression().fit(xtr, y[tr]).predict(xte)
+    if kind == "cox" and cox_ipcw_failed:
+        prob = None
     return pred, prob
 
 
@@ -310,20 +319,55 @@ def incumbent_benchmark(frame: pd.DataFrame, feature: str, target: str,
         },
     }
 
-    if kind != "ols" and pr1 is not None and pr2 is not None:
-        # For survival, evaluate IPCW-weighted calibration/DCA/NRI at the SAME fixed horizon tau used in OOF calibration.
-        y_eval = yy
-        p1_eval, p2_eval = pr1, pr2
-        w_eval: np.ndarray | None = None
-        if tt is not None and eval_ipcw is not None:
+    if kind == "cox":
+        if eval_ipcw is None or pr1 is None or pr2 is None:
+            reason = (
+                f"full-cohort IPCW infeasible at tau={fixed_tau}"
+                if eval_ipcw is None
+                else f"one or more CV folds failed IPCW horizon calibration at tau={round(float(eval_ipcw[3]), 1)}"
+            )
+            out["ipcw_weighted"] = False
+            out["probability_metrics_status"] = "BLOCKED"
+            out["probability_metrics_block_reason"] = reason
+            if fixed_tau is not None:
+                out["horizon_days"] = round(float(fixed_tau), 1)
+        else:
             mask, y_tau, w_tau, tau = eval_ipcw
             y_eval, p1_eval, p2_eval, w_eval = y_tau, pr1[mask], pr2[mask], w_tau
             out["horizon_days"] = round(float(tau), 1)
             out["ipcw_weighted"] = True
-        cal1 = _calibration(y_eval, p1_eval, sample_weight=w_eval)
-        cal2 = _calibration(y_eval, p2_eval, sample_weight=w_eval)
-        dca1 = decision_curve(y_eval, p1_eval, sample_weight=w_eval)
-        dca2 = decision_curve(y_eval, p2_eval, sample_weight=w_eval)
+            out["probability_metrics_status"] = "OK"
+            cal1 = _calibration(y_eval, p1_eval, sample_weight=w_eval)
+            cal2 = _calibration(y_eval, p2_eval, sample_weight=w_eval)
+            dca1 = decision_curve(y_eval, p1_eval, sample_weight=w_eval)
+            dca2 = decision_curve(y_eval, p2_eval, sample_weight=w_eval)
+            dca_deltas = []
+            for r1, r2 in zip(dca1.get("thresholds") or [], dca2.get("thresholds") or []):
+                dca_deltas.append({
+                    "threshold": r2["threshold"],
+                    "nb_incumbents": r1["net_benefit_model"],
+                    "nb_with_candidate": r2["net_benefit_model"],
+                    "delta_nb": round(r2["net_benefit_model"] - r1["net_benefit_model"], 5),
+                    "candidate_improves": bool(r2["net_benefit_model"] > max(r1["net_benefit_model"], r2["net_benefit_all"], 0.0)),
+                })
+            out["calibration"] = {
+                "incumbents": cal1,
+                "with_candidate": cal2,
+                "delta_brier": (round(cal2["brier"] - cal1["brier"], 5)
+                                if cal1["brier"] is not None and cal2["brier"] is not None else None),
+            }
+            out["decision_curve"] = {
+                "prevalence": dca2.get("prevalence"),
+                "thresholds_improved": [d["threshold"] for d in dca_deltas if d["candidate_improves"]],
+                "max_delta_nb": round(max((d["delta_nb"] for d in dca_deltas), default=0.0), 5),
+                "points": dca_deltas,
+            }
+            out["reclassification"] = reclassification(y_eval, p1_eval, p2_eval, sample_weight=w_eval)
+    elif kind == "logistic" and pr1 is not None and pr2 is not None:
+        cal1 = _calibration(yy, pr1)
+        cal2 = _calibration(yy, pr2)
+        dca1 = decision_curve(yy, pr1)
+        dca2 = decision_curve(yy, pr2)
         dca_deltas = []
         for r1, r2 in zip(dca1.get("thresholds") or [], dca2.get("thresholds") or []):
             dca_deltas.append({
@@ -345,7 +389,7 @@ def incumbent_benchmark(frame: pd.DataFrame, feature: str, target: str,
             "max_delta_nb": round(max((d["delta_nb"] for d in dca_deltas), default=0.0), 5),
             "points": dca_deltas,
         }
-        out["reclassification"] = reclassification(y_eval, p1_eval, p2_eval, sample_weight=w_eval)
+        out["reclassification"] = reclassification(yy, pr1, pr2)
     return out
 
 

@@ -1064,6 +1064,22 @@ def test_p0_clinical_eval_fixed_horizon_tau_and_ipcw_weighted_metrics():
     # 3. Explicit pre-specified horizon_days is enforced across all folds & evaluation
     o_fixed, taus_fixed = _run(False, horizon_days=400.0)
     assert set(taus_fixed) == {400.0} and o_fixed["horizon_days"] == 400.0
+    assert o_fixed["probability_metrics_status"] == "OK"
+
+    # 4. When ANY training fold OR full cohort fails IPCW at tau, probability metrics MUST be BLOCKED
+    #    (never silently falling back to timeless binary event indicators), while C-index remains intact.
+    early_tau = float(sorted(data.days[data.event == 1])[14])
+    o_fold_fail, _ = _run(False, horizon_days=early_tau)
+    assert o_fold_fail["ipcw_weighted"] is False
+    assert o_fold_fail["probability_metrics_status"] == "BLOCKED"
+    assert "calibration" not in o_fold_fail and "decision_curve" not in o_fold_fail and "reclassification" not in o_fold_fail
+    assert o_fold_fail["discrimination"]["m2_with_candidate"] is not None
+
+    o_full_fail, _ = _run(False, horizon_days=2000.0)
+    assert o_full_fail["ipcw_weighted"] is False
+    assert o_full_fail["probability_metrics_status"] == "BLOCKED"
+    assert "calibration" not in o_full_fail and "decision_curve" not in o_full_fail and "reclassification" not in o_full_fail
+    assert o_full_fail["discrimination"]["m2_with_candidate"] is not None
 
 
 

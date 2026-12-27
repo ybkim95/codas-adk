@@ -66,15 +66,25 @@ async def _run_pilot(
         raise RuntimeError(f"PREFLIGHT FAILED: required design column(s) missing from {csv_path.name}: {missing_req}")
     if "has_specimen_active_day" in all_cols:
         raise RuntimeError("PREFLIGHT FAILED: post-index leakage column 'has_specimen_active_day' must be removed from cohort CSV before discovery.")
+    stale_synth = [c for c in all_cols if c.startswith(("syn_", "phen_", "dsl_"))]
+    if stale_synth:
+        raise RuntimeError(
+            f"PREFLIGHT FAILED: source cohort CSV {csv_path.name} already contains prior synthesized column(s): {stale_synth[:6]}. "
+            "Use a clean immutable source CSV."
+        )
     n_events_total = int(pd.to_numeric(hdr_df[target_column], errors="coerce").fillna(0).sum())
     n_censored_total = int(len(hdr_df) - n_events_total)
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    # Work on a run-local copy so synthesize_phenotype never mutates the source cohort CSV across runs.
+    import shutil
+    working_csv = out_dir / f"working_{csv_path.name}"
+    shutil.copy2(csv_path, working_csv)
     trace_path = out_dir / "trace.jsonl"
     ckpt_path = out_dir / "e2e_checkpoint.json"
 
     initial_state: dict[str, Any] = {
-        "csv_path": str(csv_path),
+        "csv_path": str(working_csv),
         "survival_time_column": survival_time_column,
         "adjusted_screen": True,
         "output_dir": str(out_dir),
