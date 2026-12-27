@@ -312,6 +312,15 @@ async def _run_phase_a_live(
                 agent_timings.append({"agent": last_author, "elapsed_s": round(now - last_t, 2)})
             last_author = author
             last_t = now
+            print(f"[t={now - t0:6.1f}s] >>> AGENT: {author}", flush=True)
+        content = getattr(event, "content", None)
+        parts = getattr(content, "parts", None) or []
+        fcalls = [getattr(p.function_call, "name", "") for p in parts if getattr(p, "function_call", None)]
+        fresps = [getattr(p.function_response, "name", "") for p in parts if getattr(p, "function_response", None)]
+        if fcalls:
+            print(f"[t={now - t0:6.1f}s]     {author} -> CALL {fcalls}", flush=True)
+        if fresps:
+            print(f"[t={now - t0:6.1f}s]     {author} <- RESP {fresps}", flush=True)
         um = getattr(event, "usage_metadata", None)
         if um is not None:
             usage_totals["calls"] += 1
