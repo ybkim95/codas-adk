@@ -56,30 +56,58 @@ def _build_option_b1_multimodal_cohort(b1_root: Path, out_dir: Path) -> dict[str
 
     # Load all minute-level continuous state-space chunks (early & late windows)
     chunk_dir = b1_root / "state_chunks"
-    chunk_files = sorted(chunk_dir.glob("*.json"), key=lambda p: int(p.stem.split("_")[-1]))
+    sr_path = b1_root / "state_report.json"
+    code_prefix = ""
+    if sr_path.exists():
+        try:
+            code_prefix = str(json.loads(sr_path.read_text(encoding="utf-8")).get("code") or "")[:12]
+        except Exception:
+            code_prefix = ""
+    chunk_files = sorted(
+        [p for p in chunk_dir.glob("*.json") if (not code_prefix or p.name.startswith(code_prefix))],
+        key=lambda p: int(p.stem.split("_")[-1]),
+    )
+    if not chunk_files:
+        chunk_files = sorted(chunk_dir.glob("*.json"), key=lambda p: int(p.stem.split("_")[-1]))
     state_rows: list[dict[str, Any]] = []
     for cf in chunk_files:
         raw = json.loads(cf.read_text(encoding="utf-8"))
-        # Each chunk stores [[person_dict, ...]] or [person_dict, ...]
-        entries = raw[0] if (isinstance(raw, list) and len(raw) == 1 and isinstance(raw[0], list)) else raw
-        for rec in entries:
-            if not isinstance(rec, dict):
+        entries = raw if isinstance(raw, list) else []
+        for item in entries:
+            # option_b_state.py writes [person_dict, [vol_rel_change, wear_days_delta]] per participant
+            if isinstance(item, list) and len(item) >= 1 and isinstance(item[0], dict):
+                rec = item[0]
+                ctrl = item[1] if (len(item) >= 2 and isinstance(item[1], (list, tuple))) else None
+            elif isinstance(item, dict):
+                rec = item
+                ctrl = None
+            else:
                 continue
             row_d: dict[str, Any] = {}
             for sig in ("gain", "minus15", "plus15", "spell", "interior"):
                 sd = rec.get(sig)
                 if not isinstance(sd, dict):
                     continue
-                ev = sd.get("e_val")
-                lv = sd.get("l_val")
+                ev = sd.get("e_val", sd.get("early_val"))
+                lv = sd.get("l_val", sd.get("late_val"))
+                ese = sd.get("e_se", sd.get("early_se"))
+                lse = sd.get("l_se", sd.get("late_se"))
                 row_d[f"min_{sig}_early"] = float(ev) if ev is not None and np.isfinite(ev) else np.nan
                 row_d[f"min_{sig}_late"] = float(lv) if lv is not None and np.isfinite(lv) else np.nan
+                row_d[f"min_{sig}_se_mean"] = (
+                    0.5 * (float(ese) + float(lse))
+                    if (ese is not None and lse is not None and np.isfinite(ese) and np.isfinite(lse))
+                    else np.nan
+                )
                 if np.isfinite(row_d[f"min_{sig}_early"]) and np.isfinite(row_d[f"min_{sig}_late"]):
                     row_d[f"min_{sig}_mean"] = 0.5 * (row_d[f"min_{sig}_early"] + row_d[f"min_{sig}_late"])
                     row_d[f"min_{sig}_delta"] = row_d[f"min_{sig}_late"] - row_d[f"min_{sig}_early"]
                 else:
                     row_d[f"min_{sig}_mean"] = np.nan
                     row_d[f"min_{sig}_delta"] = np.nan
+            if ctrl and len(ctrl) >= 2:
+                row_d["min_vol_rel_change"] = float(ctrl[0]) if ctrl[0] is not None and np.isfinite(ctrl[0]) else np.nan
+                row_d["min_wear_days_delta"] = float(ctrl[1]) if ctrl[1] is not None and np.isfinite(ctrl[1]) else np.nan
             state_rows.append(row_d)
 
     if len(state_rows) != len(usable_ids):
