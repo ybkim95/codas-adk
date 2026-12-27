@@ -258,10 +258,10 @@ def test_hypothesis_gate_enforces_novelty_on_claimed_novel_and_all_textbook_slat
             {"feature": "syn_h3_cccc3333", "declared_knownness": "unexplored"},
         ],
         "hypothesis_review": [
-            {"feature": "act_steps_mean", "scores": {"specificity": 5, "falsifiability": 5, "plausibility": 5, "novelty": 1, "testability": 5, "artefact_risk": 4}},
-            {"feature": "syn_h1_aaaa1111", "scores": {"specificity": 4, "falsifiability": 4, "plausibility": 4, "novelty": 5, "testability": 4, "artefact_risk": 4}},
-            {"feature": "syn_h2_bbbb2222", "scores": {"specificity": 4, "falsifiability": 4, "plausibility": 4, "novelty": 4, "testability": 4, "artefact_risk": 4}},
-            {"feature": "syn_h3_cccc3333", "scores": {"specificity": 4, "falsifiability": 4, "plausibility": 4, "novelty": 4, "testability": 4, "artefact_risk": 4}},
+            {"feature": "act_steps_mean", "tournament_rank": 4, "scores": {"specificity": 5, "falsifiability": 5, "plausibility": 5, "novelty": 1, "testability": 5, "artefact_risk": 4}},
+            {"feature": "syn_h1_aaaa1111", "tournament_rank": 1, "scores": {"specificity": 4, "falsifiability": 4, "plausibility": 4, "novelty": 5, "testability": 4, "artefact_risk": 4}},
+            {"feature": "syn_h2_bbbb2222", "tournament_rank": 2, "scores": {"specificity": 4, "falsifiability": 4, "plausibility": 4, "novelty": 4, "testability": 4, "artefact_risk": 4}},
+            {"feature": "syn_h3_cccc3333", "tournament_rank": 3, "scores": {"specificity": 4, "falsifiability": 4, "plausibility": 4, "novelty": 4, "testability": 4, "artefact_risk": 4}},
         ],
     })
     assert calls == []

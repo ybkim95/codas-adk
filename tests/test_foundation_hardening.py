@@ -892,4 +892,131 @@ def test_p0_review_scores_rank_uniqueness_and_hypothesis_gate_strict_audit():
     assert ctx_ok.session.state["hypothesis_gate_status"] == "CLEARED"
     assert ctx_ok.session.state["unresolved_hypothesis_flaws"] == []
 
+    # Reject ALL-missing tournament_rank and empty post-revision slate
+    _, prob_all_miss = hyp_mod.review_scores([dict(base_a), dict(base_b)], registered)
+    assert prob_all_miss, "all-missing tournament_rank must be rejected"
+    fl_empty, iss_empty = runners.HypothesisGate._audit_slate({}, [])
+    assert fl_empty and "empty_hypothesis_slate" in iss_empty
+    fl_norank, iss_norank = runners.HypothesisGate._audit_slate(
+        {"feat_a": {"feature": "feat_a"}, "feat_b": {"feature": "feat_b"}},
+        [{"feature": "feat_a", "scores": {k: 5 for k in hyp_mod.RUBRIC}},
+         {"feature": "feat_b", "scores": {k: 5 for k in hyp_mod.RUBRIC}}],
+    )
+    assert fl_norank and any("invalid_tournament_ranks" in x for x in iss_norank)
+
+
+def test_p0_sequential_phase_b_entry_gate_zero_downstream_calls_and_confounder_memo_preserved(tmp_path):
+    from google.adk.agents import SequentialAgent
+    from google.adk.runners import Runner
+    from google.adk.sessions import InMemorySessionService
+    from codas.core import hypotheses as hyp_mod
+    from codas.agents import agent as agent_mod
+
+    # 1. root_agent preserves exact phase names and ADK types while guarding discovery_loop & reporting
+    from google.adk.agents import LoopAgent
+    assert [a.name for a in agent_mod.root_agent.sub_agents] == ["data_understanding", "discovery_loop", "reporting"]
+    assert isinstance(agent_mod.discovery_loop, (runners.GuardedLoopAgent, LoopAgent))
+    assert isinstance(agent_mod.reporting, (runners.GuardedSequentialAgent, SequentialAgent))
+
+    # 2. ADK SequentialAgent: HypothesisGate -> PhaseBEntryGate(Sentinel) yields 0 downstream calls when BLOCKED
+    downstream_calls: list[str] = []
+
+    class _Sentinel(BaseAgent):
+        async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+            downstream_calls.append(str(ctx.session.state.get("hypothesis_gate_status")))
+            yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
+                        content=types.Content(role="model", parts=[types.Part(text="downstream")]))
+
+    async def _run_seq(init_state: dict[str, Any]) -> dict[str, Any]:
+        svc = InMemorySessionService()
+        seq = SequentialAgent(
+            name="probe_seq",
+            sub_agents=[
+                runners.HypothesisGate(name="hypothesis_gate", sub_agents=[]),
+                runners.PhaseBEntryGate(name="phase_b_gate", sub_agents=[_Sentinel(name="downstream")]),
+            ],
+        )
+        r = Runner(app_name="probe", agent=seq, session_service=svc)
+        sess = await svc.create_session(app_name="probe", user_id="u", state=init_state)
+        async for _ in r.run_async(user_id="u", session_id=sess.id,
+                                   new_message=types.Content(role="user", parts=[types.Part(text="go")])):
+            pass
+        final = await svc.get_session(app_name="probe", user_id="u", session_id=sess.id)
+        return dict(final.state)
+
+    # BLOCKED_UNRESOLVED (0 reviews) -> 0 downstream calls
+    st1 = asyncio.run(_run_seq({"a_priori_hypotheses": [{"feature": "x"}], "hypothesis_review": []}))
+    assert st1["hypothesis_gate_status"] == "BLOCKED_UNRESOLVED"
+    assert st1["phase_b_blocked"] is True
+    assert downstream_calls == []
+
+    # BLOCKED_NO_HYPOTHESES (empty slate) -> 0 downstream calls
+    st2 = asyncio.run(_run_seq({"a_priori_hypotheses": [], "hypothesis_review": []}))
+    assert st2["hypothesis_gate_status"] == "BLOCKED_NO_HYPOTHESES"
+    assert st2["phase_b_blocked"] is True
+    assert downstream_calls == []
+
+    # Outcome-accessing tool also refuses when gate is not CLEARED
+    refused = tools.run_discovery_round(SimpleNamespace(state={
+        "csv_path": str(tmp_path / "dummy.csv"),
+        "target_column": "incident_cvd_hf",
+        "hypothesis_gate_status": "BLOCKED_UNRESOLVED",
+    }))
+    assert "error" in refused and "blocked" in refused["error"].lower()
+
+    # CLEARED with complete 1..N ranks -> 1 downstream call
+    valid_rev = [{"feature": "x", "scores": {k: 5 for k in hyp_mod.RUBRIC}, "tournament_rank": 1}]
+    st3 = asyncio.run(_run_seq({"a_priori_hypotheses": [{"feature": "x"}], "hypothesis_review": valid_rev}))
+    assert st3["hypothesis_gate_status"] == "CLEARED"
+    assert downstream_calls == ["CLEARED"]
+
+    # 3. declare_confounders MUST NOT quarantine/wipe data_memo; only exclude_features may quarantine
+    ctx_conf = SimpleNamespace(state={
+        "target_column": "incident_cvd_hf",
+        "data_memo": "baseline_htn prevalence 40%\nwear_valid_days median 90",
+        "deep_eda_summary": "baseline_htn summary",
+    })
+    tools.declare_confounders("baseline_htn", ctx_conf)
+    assert "baseline_htn prevalence 40%" in ctx_conf.state["data_memo"]
+    assert "baseline_htn summary" in ctx_conf.state["deep_eda_summary"]
+    assert not ctx_conf.state.get("pre_exclusion_memo_quarantined")
+
+    # 4. synthesize_phenotype(panel='period') allows non-_mean/_sd baseline columns while blocking outcome/time
+    rng = np.random.default_rng(7)
+    n = 120
+    df = pd.DataFrame({
+        "sleep_sleep_asleep_min_std": rng.normal(40, 8, n),
+        "sleep_valid_nights": rng.integers(30, 100, n).astype(float),
+        "wear_valid_days": rng.integers(40, 112, n).astype(float),
+        "min_gain_mean": rng.normal(1.0, 0.2, n),
+        "followup_days": rng.uniform(30, 500, n),
+        "incident_cvd_hf": rng.binomial(1, 0.1, n),
+    })
+    csv_p = tmp_path / "period_cols.csv"
+    df.to_csv(csv_p, index=False)
+    ctx_syn = SimpleNamespace(state={
+        "csv_path": str(csv_p),
+        "target_column": "incident_cvd_hf",
+        "survival_time_column": "followup_days",
+        "time_column": "followup_days",
+        "confounder_columns": ["wear_valid_days"],
+    })
+    res_ok = tools.synthesize_phenotype(
+        name="sleep_var_per_wear",
+        rationale="Normalize sleep std by valid wear days.",
+        code="def compute(df):\n    return df['sleep_sleep_asleep_min_std'] / (df['wear_valid_days'] + 1.0)\n",
+        panel="period",
+        tool_context=ctx_syn,
+    )
+    assert "error" not in res_ok, f"Unexpected period synthesis error: {res_ok}"
+    res_leak = tools.synthesize_phenotype(
+        name="bad_time_leak",
+        rationale="Must be blocked.",
+        code="def compute(df):\n    return df['followup_days']\n",
+        panel="period",
+        tool_context=ctx_syn,
+    )
+    assert "error" in res_leak, "followup_days must remain blocked in panel='period'"
+
+
 

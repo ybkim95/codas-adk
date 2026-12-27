@@ -32,7 +32,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, AsyncGenerator
 
-from google.adk.agents import BaseAgent
+from google.adk.agents import BaseAgent, LoopAgent, SequentialAgent
 from google.adk.events import Event, EventActions
 from google.genai import types
 
@@ -387,6 +387,7 @@ class SpecialistRouter(BaseAgent):
                 yield event
 
 
+
 class EvolutionGate(BaseAgent):
     """Mandatory Phenotype Evolution Gate inside ``discovery_loop``: after Round 1 discovery evidence
     and fitness backscoring, dispatches ``phenotype_evolver`` when Gen-0 phenotypes have not yet been
@@ -479,6 +480,7 @@ class EvolutionGate(BaseAgent):
                 yield event
 
 
+
 class DeepResearchGate(BaseAgent):
     """Cost-aware scalable gate around Phase D/E literature sweeps (mechanism || novelty):
     skips expensive multi-query literature searches when ``fast_fail_null`` triggered with zero
@@ -515,6 +517,7 @@ class DeepResearchGate(BaseAgent):
                 yield event
 
 
+
 class HypothesisGate(BaseAgent):
     """Outcome-blind Phase A quality & novelty gate: enforces complete referee coverage (refuses to clear
     with 0 or missing reviews), invokes ``hypothesis_reviser`` + ``hypothesis_post_reviewer`` when flagged
@@ -531,7 +534,7 @@ class HypothesisGate(BaseAgent):
         flagged: list[dict[str, Any]] = []
         issues: list[str] = []
         if not reg_by_feat:
-            return flagged, issues
+            return [{"feature": "", "gate_reason": "empty_hypothesis_slate"}], ["empty_hypothesis_slate"]
         rev_by_feat = {str(r.get("feature") or ""): r for r in reviews if isinstance(r, dict) and r.get("feature")}
         missing = [f for f in reg_by_feat if f not in rev_by_feat]
         extra = [f for f in rev_by_feat if f not in reg_by_feat]
@@ -542,11 +545,10 @@ class HypothesisGate(BaseAgent):
         if extra:
             issues.append(f"stale_reviews_for_unregistered:{','.join(extra)}")
         ranks = [rev_by_feat[f].get("tournament_rank") for f in reg_by_feat if f in rev_by_feat]
-        if any(r is not None for r in ranks):
-            n_reg = len(reg_by_feat)
-            if any(r is None for r in ranks) or sorted(int(r) for r in ranks) != list(range(1, n_reg + 1)):
-                issues.append(f"invalid_tournament_ranks:{ranks}")
-                flagged.append({"feature": next(iter(reg_by_feat)), "gate_reason": "invalid_tournament_ranks"})
+        n_reg = len(reg_by_feat)
+        if len(ranks) != n_reg or any(r is None or isinstance(r, bool) or not isinstance(r, (int, float)) or int(r) != r for r in ranks) or sorted(int(r) for r in ranks) != list(range(1, n_reg + 1)):
+            issues.append(f"invalid_tournament_ranks:{ranks}")
+            flagged.append({"feature": next(iter(reg_by_feat)), "gate_reason": "invalid_tournament_ranks"})
         for feat, reg in reg_by_feat.items():
             r = rev_by_feat.get(feat)
             if not r:
@@ -643,6 +645,18 @@ class HypothesisGate(BaseAgent):
         # Post-revision strict re-audit: verify every final registered hypothesis matches its post-review
         post_reg = {str(h.get("feature") or ""): h for h in (ctx.session.state.get("a_priori_hypotheses") or []) if isinstance(h, dict)}
         post_rev = list(ctx.session.state.get("hypothesis_review") or [])
+        if not post_reg:
+            yield Event(
+                author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
+                content=types.Content(role="model", parts=[types.Part(
+                    text="HypothesisGate POST-REVIEW BLOCKED: zero registered hypotheses remain after revision."
+                )]),
+                actions=EventActions(state_delta={
+                    "hypothesis_gate_status": "BLOCKED_NO_HYPOTHESES",
+                    "unresolved_hypothesis_flaws": ["empty_hypothesis_slate"],
+                }),
+            )
+            return
         post_flagged, post_issues = self._audit_slate(post_reg, post_rev)
         if post_flagged or post_issues:
             yield Event(
@@ -665,8 +679,107 @@ class HypothesisGate(BaseAgent):
                 actions=EventActions(state_delta={
                     "hypothesis_gate_status": "CLEARED",
                     "unresolved_hypothesis_flaws": [],
+                    "flagged_hypothesis_reviews": [],
                 }),
             )
+
+
+class PhaseBEntryGate(BaseAgent):
+    """Hard conditional boundary guarding Phase B+ (outcome-accessing discovery & reporting).
+
+    Refuses to invoke any downstream sub-agent unless Phase A ``HypothesisGate`` finished with
+    ``hypothesis_gate_status == 'CLEARED'``, a non-empty final ``a_priori_hypotheses`` slate,
+    complete 1:1 referee reviews, and a valid unique ``1..N`` ``tournament_rank`` permutation."""
+
+    conditional_children: bool = True
+
+    @staticmethod
+    def check_ready(state: dict[str, Any]) -> tuple[bool, list[str]]:
+        reasons: list[str] = []
+        status = str(state.get("hypothesis_gate_status") or "").strip()
+        if status != "CLEARED":
+            reasons.append(f"hypothesis_gate_status={status or 'MISSING'}")
+        reg_by_feat = {
+            str(h.get("feature") or ""): h
+            for h in (state.get("a_priori_hypotheses") or [])
+            if isinstance(h, dict) and str(h.get("feature") or "").strip()
+        }
+        if not reg_by_feat:
+            reasons.append("empty_hypothesis_slate")
+        reviews = list(state.get("hypothesis_review") or [])
+        flagged, issues = HypothesisGate._audit_slate(reg_by_feat, reviews)
+        for iss in issues:
+            if iss not in reasons:
+                reasons.append(iss)
+        if flagged and not issues:
+            reasons.append("flagged_hypothesis_reviews_unresolved")
+        return (len(reasons) == 0), reasons
+
+    async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+        ok, reasons = self.check_ready(ctx.session.state)
+        if not ok:
+            yield Event(
+                author=self.name,
+                invocation_id=ctx.invocation_id,
+                branch=ctx.branch,
+                content=types.Content(role="model", parts=[types.Part(
+                    text=f"{self.name}: BLOCKED before outcome access — {', '.join(reasons[:6])}."
+                )]),
+                actions=EventActions(state_delta={
+                    "phase_b_blocked": True,
+                    "phase_b_block_reasons": reasons,
+                }),
+            )
+            return
+        for agent in self.sub_agents:
+            async for event in agent.run_async(ctx):
+                yield event
+
+
+class GuardedLoopAgent(LoopAgent):
+    """ADK ``LoopAgent`` enforcing ``PhaseBEntryGate.check_ready`` before entering any iteration."""
+
+    async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+        ok, reasons = PhaseBEntryGate.check_ready(ctx.session.state)
+        if not ok:
+            yield Event(
+                author=self.name,
+                invocation_id=ctx.invocation_id,
+                branch=ctx.branch,
+                content=types.Content(role="model", parts=[types.Part(
+                    text=f"{self.name}: BLOCKED before outcome access — {', '.join(reasons[:6])}."
+                )]),
+                actions=EventActions(state_delta={
+                    "phase_b_blocked": True,
+                    "phase_b_block_reasons": reasons,
+                }),
+            )
+            return
+        async for event in super()._run_async_impl(ctx):
+            yield event
+
+
+class GuardedSequentialAgent(SequentialAgent):
+    """ADK ``SequentialAgent`` enforcing ``PhaseBEntryGate.check_ready`` before running downstream phases."""
+
+    async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+        ok, reasons = PhaseBEntryGate.check_ready(ctx.session.state)
+        if not ok:
+            yield Event(
+                author=self.name,
+                invocation_id=ctx.invocation_id,
+                branch=ctx.branch,
+                content=types.Content(role="model", parts=[types.Part(
+                    text=f"{self.name}: BLOCKED before outcome access — {', '.join(reasons[:6])}."
+                )]),
+                actions=EventActions(state_delta={
+                    "phase_b_blocked": True,
+                    "phase_b_block_reasons": reasons,
+                }),
+            )
+            return
+        async for event in super()._run_async_impl(ctx):
+            yield event
 
 
 def _analysis_key(rec: dict[str, Any]) -> str:

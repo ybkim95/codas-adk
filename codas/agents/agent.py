@@ -124,9 +124,12 @@ from codas.agents.runners import (
     EvolutionGate,
     GapCheckRunner,
     GroundingGuardedReviser,
+    GuardedLoopAgent,
+    GuardedSequentialAgent,
     HypothesisGate,
     MethodRunner,
     ParallelStateMerger,
+    PhaseBEntryGate,
     SearchRunner,
     SpecialistRouter,
     SupervisorMonitor,
@@ -763,9 +766,9 @@ post_monitor_squad = ParallelStateMerger(
     description="Runs conflict resolution specialist ∥ Gen-1/Gen-2 phenotype evolution concurrently with lossless merge.",
     sub_agents=[specialist_router, evolution_gate],
 )
-discovery_loop = LoopAgent(
+discovery_loop = GuardedLoopAgent(
     name="discovery_loop",
-    description="Phases B&C: adaptive marginal-gain loop with parallel search/methods, dual-track interpreters, adversarial critic/defender, lossless monitor, parallel specialist∥evolution squad, and gap planning.",
+    description="Phases B&C: guarded adaptive marginal-gain loop (blocked unless HypothesisGate CLEARED) with parallel search/methods, dual-track interpreters, adversarial critic/defender, lossless monitor, parallel specialist∥evolution squad, and gap planning.",
     max_iterations=MAX_DISCOVERY_ROUNDS,
     sub_agents=[search_agent, method_runner, dual_track, critic_agent, defender_agent,
                 supervisor_monitor, post_monitor_squad, gap_finder_guarded, gapcheck_agent],
@@ -914,9 +917,9 @@ strategy_and_artifacts = ParallelAgent(
     description="Phase E: parallel strategy recommendation ∥ deterministic grounded artifact packaging.",
     sub_agents=[strategy_agent, artifact_agent],
 )
-reporting = SequentialAgent(
+reporting = GuardedSequentialAgent(
     name="reporting",
-    description="Phases D-F: parallel debate, parallel mechanism ∥ novelty, parallel strategy ∥ artifacts, and verified report.",
+    description="Phases D-F: guarded parallel debate, parallel mechanism ∥ novelty, parallel strategy ∥ artifacts, and verified report (blocked unless HypothesisGate CLEARED).",
     sub_agents=[candidate_debate, deep_research_gate, strategy_and_artifacts, report_agent,
                 report_reviewer, report_reviser, lessons_agent],
 )

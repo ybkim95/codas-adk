@@ -432,7 +432,9 @@ def run_outcome_blind_eda(
     ``"hour"``, ``"minute"``, ``"sleep"``, ``"omics"``, ``"panel"``), also outcome-stripped.
 
     Available helpers inside ``explore(df, tables)``:
-    - ``np``, ``pd``, ``math``, ``scipy_stats``, ``num(df, 'col')``, ``safe_spearman(x, y)``, ``partial_spearman``
+    - ``np``, ``pd``, ``math``, ``scipy_stats``, ``num(df, 'col')`` (1D float64 ndarray)
+    - ``safe_spearman(x, y) -> (rho, p, n)``  (3-tuple! Unpack as ``r, p, n = safe_spearman(x, y)``)
+    - ``partial_spearman(x, y, cov_2d) -> (rho, p, n)``  (3-tuple!)
     - ``pca_profile(frame_or_2d, n_components=5)`` -> effective dimensionality, variance explained, top loadings
     - ``distribution_audit(series)`` -> quantiles, skew, excess kurtosis, Sarle bimodality, zero/missing/outlier %
     - ``cross_modal_redundancy(df_a, df_b=None, max_pairs=8)`` -> highest-redundancy & most-orthogonal pairs
@@ -787,21 +789,6 @@ def declare_confounders(confounder_columns_csv: str, tool_context: ToolContext, 
     if added and tool_context.state.get("rounds"):
         # Rounds already ran without these; the loop must test the adjusted design before stopping.
         tool_context.state["design_revision"] = int(tool_context.state.get("design_revision") or 0) + 1
-    # Separate/quarantine any pre-exclusion data_memo or EDA text mentioning newly excluded leakage columns
-    if accepted:
-        q_note = f"[QUARANTINED PRE-EXCLUSION MEMO: columns excluded after initial EDA: {', '.join(accepted)} — do NOT cite prior stats for these columns]"
-        prior_memo = str(tool_context.state.get("data_memo") or "")
-        if prior_memo and any(col in prior_memo for col in accepted):
-            tool_context.state["pre_exclusion_data_memo_archive"] = prior_memo
-            tool_context.state["data_memo"] = f"{q_note}\n\n" + "\n".join(
-                ln for ln in prior_memo.splitlines() if not any(col in ln for col in accepted)
-            )
-        prior_eda = str(tool_context.state.get("deep_eda_summary") or "")
-        if prior_eda and any(col in prior_eda for col in accepted):
-            tool_context.state["deep_eda_summary"] = f"{q_note}\n\n" + "\n".join(
-                ln for ln in prior_eda.splitlines() if not any(col in ln for col in accepted)
-            )
-        tool_context.state["pre_exclusion_memo_quarantined"] = True
     if added:
         log = list(tool_context.state.get("confounder_log") or [])
         log.append({"columns": added, "reason": (reason or "").strip(),
@@ -1036,6 +1023,14 @@ def run_discovery_round(tool_context: ToolContext, csv_path: str = "", target_co
     to ``state['rounds']`` for the interpreters, the critic/defender, and the GapChecker to reason over.
     Pass ``target_column`` only to override what ``set_target`` recorded.
     """
+    gate_st = str(tool_context.state.get("hypothesis_gate_status") or "").strip()
+    if tool_context.state.get("phase_b_blocked") or (gate_st and gate_st != "CLEARED"):
+        return {
+            "error": (
+                f"Outcome access blocked before Phase B: hypothesis_gate_status={gate_st or 'BLOCKED'} "
+                f"(reasons={tool_context.state.get('phase_b_block_reasons') or tool_context.state.get('unresolved_hypothesis_flaws') or []})."
+            )
+        }
     path = _resolve_csv_path(tool_context.state.get("csv_path"), csv_path)
     if path is None:
         return {"error": "No dataset path in memory; seed state['csv_path'] or pass csv_path."}
@@ -1591,12 +1586,22 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             return {"error": "Unverified minute store. Materialize and bind the canonical tensor first."}
     elif panel_kind == "period":
         base_df = _read_csv_cached(path)
+        blocked_period = {
+            str(state.get("target_column") or "").strip(),
+            str(state.get("survival_time_column") or "").strip(),
+            str(state.get("time_column") or "").strip(),
+            str(state.get("competing_event_column") or "").strip(),
+            str(state.get("participant_id_column") or "").strip(),
+            *(str(c).strip() for c in (state.get("excluded_columns") or [])),
+            *(str(c).strip() for c in (state.get("outcome_columns") or [])),
+        }
+        blocked_period.discard("")
         sig_cols = [
-            c for c in _candidate_columns(base_df, state)
-            if not c.startswith(("syn_", "phen_", "dsl_")) and c.endswith(("_mean", "_sd"))
+            c for c in base_df.columns
+            if c not in blocked_period
+            and not c.startswith(("syn_", "phen_", "dsl_"))
+            and pd.api.types.is_numeric_dtype(base_df[c])
         ]
-        if not sig_cols:
-            sig_cols = [c for c in _candidate_columns(base_df, state) if not c.startswith(("syn_", "phen_", "dsl_"))]
         p_csv_raw = str(state.get("panel_csv_path") or "").strip()
         p_df = read_csv_dataset(Path(p_csv_raw)) if (p_csv_raw and Path(p_csv_raw).exists()) else None
         if p_df is not None:
@@ -2574,6 +2579,11 @@ def run_codeact_analysis(name: str, rationale: str, code: str, tool_context: Too
             tool_context.state["codeact_ledger"] = ledger[-200:]
 
     def body(frame, design):
+        gate_st = str(tool_context.state.get("hypothesis_gate_status") or "").strip()
+        if tool_context.state.get("phase_b_blocked") or (gate_st and gate_st != "CLEARED"):
+            raise _Refused(
+                f"run_codeact_analysis blocked before outcome access: hypothesis_gate_status={gate_st or 'BLOCKED'}."
+            )
         if registration_open(tool_context.state):
             raise _Refused("run_codeact_analysis inspects outcome associations and is only allowed after registration closes.")
         try:

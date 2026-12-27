@@ -250,11 +250,10 @@ def _mean(values: list[float]) -> float | None:
 
 def review_scores(items: Any, registered: list[str]) -> tuple[list[dict[str, Any]], list[str]]:
     """An independent reviewer's rubric scores in normal form, and the problems with them: one entry per
-    registered feature, each rubric item an integer 1-5, and when ``tournament_rank`` is provided,
-    a strict unique permutation ``1..len(registered)`` across every registered hypothesis."""
+    registered feature, each rubric item an integer 1-5, and ``tournament_rank`` forming a strict unique
+    integer permutation ``1..len(registered)`` across every registered hypothesis."""
     out, problems = [], []
     seen_features: set[str] = set()
-    any_rank_supplied = False
     n_reg = len(registered)
     for item in items if isinstance(items, list) else []:
         item = item if isinstance(item, dict) else {}
@@ -281,8 +280,9 @@ def review_scores(items: Any, registered: list[str]) -> tuple[list[dict[str, Any
             }
             # Co-Scientist tournament, proximity-redundancy, and meta-evolution fields
             raw_rank = item.get("tournament_rank")
-            if raw_rank is not None and str(raw_rank).strip() != "":
-                any_rank_supplied = True
+            if raw_rank is None or str(raw_rank).strip() == "":
+                problems.append(f"{feature}: tournament_rank is required (unique integer in 1..{n_reg})")
+            else:
                 trank = _number(raw_rank)
                 if trank is None or trank != int(trank) or not (1 <= int(trank) <= n_reg):
                     problems.append(f"{feature}: tournament_rank must be a unique integer in 1..{n_reg}")
@@ -298,7 +298,7 @@ def review_scores(items: Any, registered: list[str]) -> tuple[list[dict[str, Any
     missing = [f for f in registered if f not in {r["feature"] for r in out}]
     if missing and not problems:
         problems.append("review every registered hypothesis: " + ", ".join(missing))
-    if any_rank_supplied and not problems:
+    if n_reg > 0 and not problems:
         ranks = [r.get("tournament_rank") for r in out]
         if any(r is None for r in ranks):
             problems.append(f"tournament_rank must be provided for every registered hypothesis (1..{n_reg})")

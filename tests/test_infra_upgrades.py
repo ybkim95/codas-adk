@@ -224,7 +224,8 @@ def test_hypothesis_gate_skips_clean_and_triggers_on_critical_flaw():
     gate = runners.HypothesisGate(name="hypothesis_gate", sub_agents=[_DummyReviser(name="rev")])
 
     def _run(reviews):
-        session = Session(id="s", app_name="a", user_id="u", state={"hypothesis_review": reviews})
+        hyps = [{"feature": r["feature"], "declared_knownness": "established"} for r in reviews]
+        session = Session(id="s", app_name="a", user_id="u", state={"a_priori_hypotheses": hyps, "hypothesis_review": reviews})
         ctx = _inv_ctx(gate, session)
 
         async def drain():
@@ -233,12 +234,12 @@ def test_hypothesis_gate_skips_clean_and_triggers_on_critical_flaw():
         return asyncio.run(drain())
 
     # Low novelty alone (established reference control) MUST NOT trigger revision.
-    _run([{"feature": "steps", "scores": {"specificity": 4, "falsifiability": 4, "plausibility": 5,
+    _run([{"feature": "steps", "tournament_rank": 1, "scores": {"specificity": 4, "falsifiability": 4, "plausibility": 5,
                                           "novelty": 1, "testability": 5, "artefact_risk": 4}}])
     assert calls == []
 
     # Critical artefact_risk <= 2 triggers revision.
-    _run([{"feature": "bad", "scores": {"specificity": 4, "falsifiability": 4, "plausibility": 4,
+    _run([{"feature": "bad", "tournament_rank": 1, "scores": {"specificity": 4, "falsifiability": 4, "plausibility": 4,
                                         "novelty": 4, "testability": 4, "artefact_risk": 2}}])
     assert calls == ["revised"]
 
