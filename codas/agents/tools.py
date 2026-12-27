@@ -1889,7 +1889,11 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             out["note"] = ("Synthesized and scored against confounders and standard incumbents. It will be screened "
                            "in the next discovery round; evolve further via parent_column if fitness or ICC can improve.")
 
-        state["synthesized_phenotypes"] = existing + [record]
+        existing_now = list(state.get("synthesized_phenotypes") or [])
+        if not any(isinstance(s, dict) and s.get("column") == col for s in existing_now):
+            existing_now.append(record)
+        state["synthesized_phenotypes"] = existing_now
+        state["dataset_columns"] = list(frame.columns)
         state["hypothesis_provenance_ledger"] = provenance.record_provenance_entry(
             state.get("hypothesis_provenance_ledger"),
             feature=col,

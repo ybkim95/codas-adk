@@ -49,73 +49,18 @@ def _build_option_b1_multimodal_cohort(b1_root: Path, out_dir: Path) -> dict[str
     npz = np.load(b1_root / "sensor_keys.npz")
     ids = npz["ids"].astype(np.int64)
     verify_share_a(ids)
+    if len(np.unique(ids)) != len(ids):
+        raise RuntimeError("PREFLIGHT FAILED: duplicate person_id in sensor_keys.npz")
     mask = npz["mask"].astype(bool)
     totals = npz["totals"].astype(float)
     usable = (mask[:, :56].sum(1) >= 14) & (mask[:, 56:].sum(1) >= 14)
     usable_ids = ids[usable]
 
-    # Load all minute-level continuous state-space chunks (early & late windows)
-    chunk_dir = b1_root / "state_chunks"
-    sr_path = b1_root / "state_report.json"
-    code_prefix = ""
-    if sr_path.exists():
-        try:
-            code_prefix = str(json.loads(sr_path.read_text(encoding="utf-8")).get("code") or "")[:12]
-        except Exception:
-            code_prefix = ""
-    chunk_files = sorted(
-        [p for p in chunk_dir.glob("*.json") if (not code_prefix or p.name.startswith(code_prefix))],
-        key=lambda p: int(p.stem.split("_")[-1]),
-    )
-    if not chunk_files:
-        chunk_files = sorted(chunk_dir.glob("*.json"), key=lambda p: int(p.stem.split("_")[-1]))
-    state_rows: list[dict[str, Any]] = []
-    for cf in chunk_files:
-        raw = json.loads(cf.read_text(encoding="utf-8"))
-        entries = raw if isinstance(raw, list) else []
-        for item in entries:
-            # option_b_state.py writes [person_dict, [vol_rel_change, wear_days_delta]] per participant
-            if isinstance(item, list) and len(item) >= 1 and isinstance(item[0], dict):
-                rec = item[0]
-                ctrl = item[1] if (len(item) >= 2 and isinstance(item[1], (list, tuple))) else None
-            elif isinstance(item, dict):
-                rec = item
-                ctrl = None
-            else:
-                continue
-            row_d: dict[str, Any] = {}
-            for sig in ("gain", "minus15", "plus15", "spell", "interior"):
-                sd = rec.get(sig)
-                if not isinstance(sd, dict):
-                    continue
-                ev = sd.get("e_val", sd.get("early_val"))
-                lv = sd.get("l_val", sd.get("late_val"))
-                ese = sd.get("e_se", sd.get("early_se"))
-                lse = sd.get("l_se", sd.get("late_se"))
-                row_d[f"min_{sig}_early"] = float(ev) if ev is not None and np.isfinite(ev) else np.nan
-                row_d[f"min_{sig}_late"] = float(lv) if lv is not None and np.isfinite(lv) else np.nan
-                row_d[f"min_{sig}_se_mean"] = (
-                    0.5 * (float(ese) + float(lse))
-                    if (ese is not None and lse is not None and np.isfinite(ese) and np.isfinite(lse))
-                    else np.nan
-                )
-                if np.isfinite(row_d[f"min_{sig}_early"]) and np.isfinite(row_d[f"min_{sig}_late"]):
-                    row_d[f"min_{sig}_mean"] = 0.5 * (row_d[f"min_{sig}_early"] + row_d[f"min_{sig}_late"])
-                    row_d[f"min_{sig}_delta"] = row_d[f"min_{sig}_late"] - row_d[f"min_{sig}_early"]
-                else:
-                    row_d[f"min_{sig}_mean"] = np.nan
-                    row_d[f"min_{sig}_delta"] = np.nan
-            if ctrl and len(ctrl) >= 2:
-                row_d["min_vol_rel_change"] = float(ctrl[0]) if ctrl[0] is not None and np.isfinite(ctrl[0]) else np.nan
-                row_d["min_wear_days_delta"] = float(ctrl[1]) if ctrl[1] is not None and np.isfinite(ctrl[1]) else np.nan
-            state_rows.append(row_d)
-
-    if len(state_rows) != len(usable_ids):
-        raise RuntimeError(f"State chunk count ({len(state_rows)}) != usable tensor IDs ({len(usable_ids)})")
-    min_df = pd.DataFrame(state_rows)
-    min_df.insert(0, "person_id", usable_ids)
-
-    # Add daily step volume, variability, and wear summaries directly from sensor_keys.npz
+    # Strict governance (docs/B1.md & AGENTS.md):
+    # - ZERO positional attachment of state_chunks and ZERO prefix fallback.
+    # - B1 minute-level gain/minus15/plus15/spell/interior & B1.R3 are CLOSED and excluded from clinical discovery.
+    # Build daily activity summaries strictly keyed by verified usable_ids.
+    min_df = pd.DataFrame({"person_id": usable_ids})
     u_mask = mask[usable]
     u_tot = np.where(u_mask, totals[usable], np.nan)
     with np.errstate(all="ignore"):
@@ -172,9 +117,16 @@ def _build_option_b1_multimodal_cohort(b1_root: Path, out_dir: Path) -> dict[str
             ) - 1.0
     sleep_agg = sleep_agg.reset_index()
 
-    # Merge anchor & flags (strictly pre-index covariates + incident major cardiometabolic endpoint AFTER idx+30d)
-    base = min_df.merge(anchor, on="person_id", how="inner").merge(flags, on="person_id", how="inner")
-    base = base.merge(sleep_agg, on="person_id", how="left")
+    # Merge anchor & flags with strict 1-to-1 key validation (no positional joining)
+    if anchor["person_id"].duplicated().any():
+        raise RuntimeError("PREFLIGHT FAILED: duplicate person_id in anchor.parquet")
+    if flags["person_id"].duplicated().any():
+        raise RuntimeError("PREFLIGHT FAILED: duplicate person_id in flags.parquet")
+    base = (
+        min_df.merge(anchor, on="person_id", how="inner", validate="one_to_one")
+        .merge(flags, on="person_id", how="inner", validate="one_to_one")
+        .merge(sleep_agg, on="person_id", how="left", validate="one_to_one")
+    )
 
     # Define hard clinical composite endpoint strictly > 30 days after idx (and baseline prevalent flags <= idx)
     # 10 SNOMED roots: HF(84114007), MI(22298006), Stroke(432504007), AFib(49436004), CAD(53741008),
@@ -246,27 +198,67 @@ def _build_option_b1_multimodal_cohort(b1_root: Path, out_dir: Path) -> dict[str
     ).dt.days.astype(int)
     sleep_aux = sleep_aux.drop(columns=["person_id", "sleep_date"], errors="ignore")
     sleep_aux = sleep_aux.sort_values(["row", "day"], kind="mergesort").reset_index(drop=True)
+    if len(sleep_aux) > 0:
+        if sleep_aux.duplicated(subset=["row", "day"]).any():
+            raise RuntimeError("PREFLIGHT FAILED: duplicate (row, day) keys in sleep_aux")
+        if int(sleep_aux["day"].max()) > -1:
+            raise RuntimeError(f"PREFLIGHT FAILED: post-index sleep day detected (max={int(sleep_aux['day'].max())})")
     sleep_aux_path = out_dir / "share_a_sleep_markov_aux.parquet"
     sleep_aux.to_parquet(sleep_aux_path, index=False)
 
-    # Save anonymized cohort CSV (no person_id!) + build manifest tying CSV & sleep_aux row alignment together
+    # Save anonymized cohort CSV (no person_id!) + cryptographic file-hash manifest tying CSV & sleep_aux alignment
     cohort_clean = cohort.drop(columns=["person_id", *drop_leak], errors="ignore")
+    # Strict 1-to-1 cross-table row alignment verification BEFORE hashing
+    if len(sleep_aux) > 0 and "sleep_valid_nights" in cohort_clean.columns:
+        aux_counts = sleep_aux.groupby("row").size()
+        csv_counts = cohort_clean["sleep_valid_nights"]
+        for r_idx, cnt in aux_counts.items():
+            if not np.isfinite(csv_counts.iloc[int(r_idx)]) or int(round(float(csv_counts.iloc[int(r_idx)]))) != int(cnt):
+                raise RuntimeError(f"PREFLIGHT FAILED: row alignment mismatch at row={r_idx}")
     csv_path = out_dir / "share_a_multimodal_cvd_hf.csv"
     cohort_clean.to_csv(csv_path, index=False)
 
     import hashlib
+
+    def _sha256_file(fp: Path) -> str:
+        h = hashlib.sha256()
+        with fp.open("rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+    # Count consecutive day pairs inside sleep_aux
+    consec_pairs = 0
+    if len(sleep_aux) >= 2:
+        same_r = sleep_aux["row"].to_numpy()[1:] == sleep_aux["row"].to_numpy()[:-1]
+        dt_1 = np.diff(sleep_aux["day"].to_numpy()) == 1
+        consec_pairs = int(np.sum(same_r & dt_1))
+
     manifest = {
+        "build_version": "v10.5-strict-share-a-no-b1-minute",
         "csv_name": csv_path.name,
+        "csv_sha256": _sha256_file(csv_path),
         "n_rows": int(len(cohort_clean)),
         "n_cols": int(cohort_clean.shape[1]),
         "n_events": int(cohort_clean["incident_cvd_hf"].sum()),
         "n_admin_censored_events": n_admin_censored_events,
         "n_dropped_unobserved_followup": n_dropped_unobserved,
         "sleep_aux_name": sleep_aux_path.name,
+        "sleep_aux_sha256": _sha256_file(sleep_aux_path),
         "sleep_aux_rows": int(len(sleep_aux)),
         "sleep_aux_participants": int(sleep_aux["row"].nunique()) if len(sleep_aux) else 0,
         "sleep_aux_max_row": int(sleep_aux["row"].max()) if len(sleep_aux) else -1,
         "sleep_aux_day_range": [int(sleep_aux["day"].min()), int(sleep_aux["day"].max())] if len(sleep_aux) else [],
+        "sleep_aux_consecutive_pairs": consec_pairs,
+        "row_alignment_verified": True,
+        "closed_families_excluded": [
+            "B1_minute_gain_minus15_plus15_spell_interior",
+            "B1_R3",
+            "B1_12_sleep_transition_change",
+            "has_specimen_active_day",
+            "mixed_share_omics_manifest",
+        ],
+        "omitted_baseline_confounders": ["age", "sex", "bmi", "medications", "device_model"],
     }
     manifest["cohort_build_sha256"] = hashlib.sha256(
         json.dumps(manifest, sort_keys=True).encode("utf-8")

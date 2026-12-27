@@ -1218,6 +1218,10 @@ def test_p0_cohort_admin_censoring_no_365_imputation_and_rem_binomial_noise_cont
     assert Path(meta["manifest_path"]).exists()
     man = json.loads(Path(meta["manifest_path"]).read_text(encoding="utf-8"))
     assert man["n_rows"] == 3 and man["sleep_aux_max_row"] < 3
+    assert man.get("build_version") and len(man.get("csv_sha256", "")) == 64 and len(man.get("sleep_aux_sha256", "")) == 64
+    assert man.get("row_alignment_verified") is True
+    # Closed B1 minute columns MUST NOT appear in clinical cohort CSV
+    assert not any(c.startswith(("min_gain", "min_minus15", "min_plus15", "min_spell", "min_interior")) for c in df_out.columns)
     # p4 (row with followup=600) had 2 valid nights but only 1 night with REM denom > 0
     r_p4 = df_out.loc[df_out["followup_days"] == 600.0].iloc[0]
     assert r_p4["sleep_valid_nights"] == 2.0 and r_p4["sleep_rem_denom_nights"] == 1.0

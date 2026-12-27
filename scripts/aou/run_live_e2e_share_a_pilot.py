@@ -58,14 +58,22 @@ async def _run_pilot(
     from codas.agents import agent as agent_mod
     from codas.aou.privacy import mask_small_counts, mask_small_counts_in_text
 
-    # Strict schema & leakage preflight BEFORE creating any session or calling any model
+    # Strict schema, closed-family, cryptographic hash, & alignment preflight BEFORE any model call
+    import hashlib
     hdr_df = pd.read_csv(csv_path, usecols=[target_column, survival_time_column, *confounders])
     all_cols = list(pd.read_csv(csv_path, nrows=0).columns)
     missing_req = [c for c in (target_column, survival_time_column, *confounders) if c not in all_cols]
     if missing_req:
         raise RuntimeError(f"PREFLIGHT FAILED: required design column(s) missing from {csv_path.name}: {missing_req}")
-    if "has_specimen_active_day" in all_cols:
-        raise RuntimeError("PREFLIGHT FAILED: post-index leakage column 'has_specimen_active_day' must be removed from cohort CSV before discovery.")
+    if "has_specimen_active_day" in all_cols or "person_id" in all_cols:
+        raise RuntimeError("PREFLIGHT FAILED: disallowed column ('has_specimen_active_day' or 'person_id') present in cohort CSV.")
+    closed_b1_prefixes = ("min_gain", "min_minus15", "min_plus15", "min_spell", "min_interior", "min_vol_rel_change", "min_wear_days_delta")
+    closed_b1_found = [c for c in all_cols if c.startswith(closed_b1_prefixes)]
+    if closed_b1_found:
+        raise RuntimeError(
+            f"PREFLIGHT FAILED: closed B1 minute column(s) present in clinical cohort CSV: {closed_b1_found[:6]}. "
+            "B1 minute families are CLOSED per docs/B1.md and must remain excluded."
+        )
     stale_synth = [c for c in all_cols if c.startswith(("syn_", "phen_", "dsl_"))]
     if stale_synth:
         raise RuntimeError(
@@ -74,23 +82,54 @@ async def _run_pilot(
         )
     n_events_total = int(pd.to_numeric(hdr_df[target_column], errors="coerce").fillna(0).sum())
     n_censored_total = int(len(hdr_df) - n_events_total)
-    # Verify cohort CSV <-> sleep auxiliary table row alignment & build manifest version
+
+    def _sha256_file_preflight(fp: Path) -> str:
+        h = hashlib.sha256()
+        with fp.open("rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+    # Mandatory cohort_manifest.json with full file-level SHA-256 verification (blocks missing manifest, row reversal, substitution, mixed builds)
+    man_path = csv_path.parent / "cohort_manifest.json"
+    if not man_path.exists():
+        raise RuntimeError(f"PREFLIGHT FAILED: required cohort_manifest.json missing alongside {csv_path.name}.")
+    man = json.loads(man_path.read_text(encoding="utf-8"))
+    if not str(man.get("build_version") or "").strip():
+        raise RuntimeError("PREFLIGHT FAILED: cohort_manifest.json missing build_version.")
+    actual_csv_sha = _sha256_file_preflight(csv_path)
+    if not man.get("csv_sha256") or actual_csv_sha != man.get("csv_sha256"):
+        raise RuntimeError(
+            f"PREFLIGHT FAILED: CSV SHA-256 mismatch (manifest={man.get('csv_sha256')} vs actual={actual_csv_sha}). "
+            "Row reversal, modification, or mismatched build blocked."
+        )
+    if int(man.get("n_rows", -1)) != len(hdr_df):
+        raise RuntimeError(f"PREFLIGHT FAILED: manifest n_rows={man.get('n_rows')} != actual {len(hdr_df)}.")
     if sleep_signals_path is not None and sleep_signals_path.exists():
+        actual_sleep_sha = _sha256_file_preflight(sleep_signals_path)
+        if not man.get("sleep_aux_sha256") or actual_sleep_sha != man.get("sleep_aux_sha256"):
+            raise RuntimeError(
+                f"PREFLIGHT FAILED: sleep_aux SHA-256 mismatch (manifest={man.get('sleep_aux_sha256')} vs actual={actual_sleep_sha})."
+            )
         sl_hdr = pd.read_parquet(sleep_signals_path, columns=["row", "day"])
+        if int(man.get("sleep_aux_rows", -1)) != len(sl_hdr):
+            raise RuntimeError(f"PREFLIGHT FAILED: manifest sleep_aux_rows={man.get('sleep_aux_rows')} != actual {len(sl_hdr)}.")
         if len(sl_hdr) > 0:
             if int(sl_hdr["row"].min()) < 0 or int(sl_hdr["row"].max()) >= len(hdr_df):
                 raise RuntimeError(
                     f"PREFLIGHT FAILED: sleep_aux row range [{int(sl_hdr['row'].min())}, {int(sl_hdr['row'].max())}] "
                     f"out of bounds for cohort n_rows={len(hdr_df)}."
                 )
-        man_path = csv_path.parent / "cohort_manifest.json"
-        if man_path.exists():
-            man = json.loads(man_path.read_text(encoding="utf-8"))
-            if int(man.get("n_rows", -1)) != len(hdr_df) or int(man.get("sleep_aux_rows", -1)) != len(sl_hdr):
-                raise RuntimeError(
-                    f"PREFLIGHT FAILED: cohort_manifest.json mismatch (manifest n_rows={man.get('n_rows')}, "
-                    f"sleep_aux_rows={man.get('sleep_aux_rows')} vs actual {len(hdr_df)}, {len(sl_hdr)})."
-                )
+            if int(sl_hdr["day"].max()) > -1:
+                raise RuntimeError(f"PREFLIGHT FAILED: post-index sleep day max={int(sl_hdr['day'].max())} > -1.")
+            if sl_hdr.duplicated(subset=["row", "day"]).any():
+                raise RuntimeError("PREFLIGHT FAILED: duplicate (row, day) in sleep_aux.")
+            if "sleep_valid_nights" in all_cols:
+                svn = pd.to_numeric(pd.read_csv(csv_path, usecols=["sleep_valid_nights"])["sleep_valid_nights"], errors="coerce")
+                aux_cnt = sl_hdr.groupby("row").size()
+                mism = int(sum(1 for r, c in aux_cnt.items() if not pd.notna(svn.iloc[int(r)]) or int(round(float(svn.iloc[int(r)]))) != int(c)))
+                if mism > 0:
+                    raise RuntimeError(f"PREFLIGHT FAILED: {mism} row(s) misaligned between CSV sleep_valid_nights and sleep_aux.")
 
     out_dir.mkdir(parents=True, exist_ok=True)
     # Work on a run-local copy so synthesize_phenotype never mutates the source cohort CSV across runs.
@@ -140,15 +179,24 @@ async def _run_pilot(
     )
 
     prompt = (
-        f"Run a full, rigorous, falsification-first CoDaS scientific discovery on Share-A for "
-        f"incident `{target_column}` (survival time: `{survival_time_column}`; baseline confounders: "
-        f"{', '.join(confounders)}). "
-        "Follow all 6 phases strictly: outcome-blind parallel EDA & diagnostic plots, parallel 3-scholar "
-        "unabridged literature review, paradox synthesis, combinatorial hypothesis invention & referee "
-        "tournament gate, adaptive multi-round discovery with interaction/synergy & sensitivity checks "
-        "plus Gen-1 phenotype evolution and conflict resolution, parallel candidate debate, mechanism/novelty "
-        "triangulation, grounded strategy/artifacts, verified report, and cross-outcome lessons. "
-        "Preserve all nulls, caveats, and negative findings honestly."
+        f"Run a full, rigorous, falsification-first CoDaS scientific discovery on reused Share-A for "
+        f"incident `{target_column}` (administrative-censored survival time `{survival_time_column}` <= 2500d, "
+        f"zero fabricated 365d follow-up; baseline confounders: {', '.join(confounders)}; "
+        f"NOTE omitted baseline confounders not available in this store: age, sex, BMI, medications, device_model — "
+        f"explicitly report these omissions and NEVER claim reused Share-A as independent validation or clinical utility). "
+        "STRICT SCIENTIFIC & FALSIFICATION RULES:\n"
+        "1. Closed families (B1 minute gain/minus15/plus15/spell/interior, B1.R3, and 12 sleep-transition CHANGE hypotheses) "
+        "remain CLOSED and excluded.\n"
+        "2. Treat `sleep_rate_rem_light_std` explicitly as a POST-HOC EXPLORATORY per-person night-to-night dispersion hypothesis "
+        "(strictly distinct from closed change hypotheses). Subject it to Gate M FIRST and strict falsification: "
+        "REM denominator (`sleep_rem_denom_mean`, `sleep_rem_inv_denom_mean`), contributing REM nights (`sleep_rem_denom_nights` vs `sleep_valid_nights`), "
+        "mean transition rate (`sleep_rate_rem_light_mean`), missingness, sleep duration/efficiency/regularity, denominator-conditioned noise & serial dependence "
+        "(do NOT assume `excess_var` is finite-sample unbiased), repeatability, and negative controls.\n"
+        "3. Autonomously invent and critique ADDITIONAL distinct mechanistic hypotheses grounded in unabridged literature "
+        "(do not rely solely on REM->Light SD). Freeze family, falsifiers, direction, horizon, and strong incumbents before outcome scoring.\n"
+        "4. Evaluate only Gate-M-passing allowed candidates on identical complete-case samples against strong incumbents with "
+        "participant-grouped CV & in-fold preprocessing, multiple testing, administrative censoring, and two lag controls (180d & 365d). "
+        "Preserve all rejections, nulls, inconclusives, and caveats honestly."
     )
 
     t0 = time.monotonic()
@@ -339,14 +387,33 @@ async def _run_pilot(
         "checkpoint_exists": True,
     }
 
-    # Save final AoU-masked checkpoint and complete evidence ledger (including Phase D-F analyses & grounding audits)
+    plot_records = []
+    if (out_dir / "eda_plots").exists():
+        for pp in sorted((out_dir / "eda_plots").glob("*.png")):
+            plot_records.append({"filename": pp.name, "sha256": _sha256_file_preflight(pp)[:16], "bytes": pp.stat().st_size})
+    working_cols = list(pd.read_csv(working_csv, nrows=0).columns)
+    csv_syn_cols = sorted(c for c in working_cols if c.startswith(("syn_", "phen_", "dsl_")))
+    rec_syn_cols = sorted(str(s.get("column") or "") for s in syn if isinstance(s, dict) and s.get("column"))
+    syn_lineage_audit = {
+        "csv_synthesized_count": len(csv_syn_cols),
+        "state_synthesized_count": len(rec_syn_cols),
+        "missing_from_state": sorted(set(csv_syn_cols) - set(rec_syn_cols)),
+        "missing_from_csv": sorted(set(rec_syn_cols) - set(csv_syn_cols)),
+    }
+
+    # Save final AoU-masked checkpoint and complete evidence ledger (including Phase D-F analyses, full tool ledger & grounding audits)
     from codas.agents.runtime import save_checkpoint as _save_final_ckpt
     _save_final_ckpt(st, ckpt_path)
     final_ledger = mask_small_counts({
+        "cohort_manifest": man,
+        "omitted_baseline_confounders": man.get("omitted_baseline_confounders") or ["age", "sex", "bmi", "medications", "device_model"],
         "evidence_id_integrity": execution["evidence_id_integrity"],
+        "synthesized_lineage_audit": syn_lineage_audit,
+        "plot_provenance": plot_records,
         "verification_audit": execution["grounding_audit"],
         "grounding_issues": execution["grounding_issues"],
         "candidate_debates": list(st.get("candidate_debates") or []),
+        "tool_event_ledger_full": tool_ledger,
         "analyses_index": [
             {
                 "analysis_id": a.get("analysis_id") or (a.get("result") or {}).get("analysis_id"),
@@ -360,6 +427,9 @@ async def _run_pilot(
     })
     (out_dir / "final_evidence_ledger.json").write_text(json.dumps(final_ledger, indent=2, ensure_ascii=False), encoding="utf-8")
 
+    execution["cohort_manifest"] = man
+    execution["synthesized_lineage_audit"] = syn_lineage_audit
+    execution["plot_provenance"] = plot_records
     masked_exec = mask_small_counts(execution)
     (out_dir / "execution.json").write_text(json.dumps(masked_exec, indent=2, ensure_ascii=False), encoding="utf-8")
 

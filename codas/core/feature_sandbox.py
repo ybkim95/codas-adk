@@ -1051,16 +1051,24 @@ def _exec_eda_in_namespace(
     except Exception:  # noqa: BLE001
         plt_mod = None
 
+    call_sha = code_sha256(code)[:8]
+
     def _save_plot(fig: Any, tag: str = "eda") -> str:
         if plt_mod is None or not plot_dir:
             return "plotting_disabled"
         if len(saved_plots) >= _MAX_EDA_PLOTS:
             raise SandboxError(f"maximum {_MAX_EDA_PLOTS} diagnostic plots per EDA call exceeded")
-        safe_tag = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(tag or "eda")).strip("_")[:48] or "eda"
+        safe_tag = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(tag or "eda")).strip("_")[:42] or "eda"
         out_dir = Path(plot_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        fname = f"{safe_tag}_{len(saved_plots) + 1}.png"
+        idx = len(saved_plots) + 1
+        fname = f"{safe_tag}_{call_sha}_{idx}.png"
         fpath = out_dir / fname
+        bump = 1
+        while fpath.exists():
+            fname = f"{safe_tag}_{call_sha}_{idx}_{bump}.png"
+            fpath = out_dir / fname
+            bump += 1
         fig.savefig(str(fpath), dpi=120, bbox_inches="tight")
         plt_mod.close(fig)
         saved_plots.append(str(fpath))
