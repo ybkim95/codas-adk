@@ -67,7 +67,7 @@ def test_the_paper_search_fills_the_runs_store(tmp_path, europe_pmc, monkeypatch
     ctx = _context(tmp_path, literature_cache_path=str(tmp_path / "cache.jsonl"))
     found = tools.search_papers("step count and HbA1c in 12 participants", ctx)
     assert found["hits"] == 7 and [p["key"] for p in found["papers"]] == ["PMID:30000001"]
-    assert "[1-20] participants" in found["query"] and len(found["papers"][0]["abstract"]) == 400
+    assert "[1-20] participants" in found["query"] and len(found["papers"][0]["abstract"]) == 900
     assert "PMID:30000001" in ctx.state["literature_store"]
     assert _register(ctx, _hypothesis(citation="[PMID:30000001]"))["registered"]
     monkeypatch.setenv("CODAS_AOU_LITERATURE_SEARCH", "0")

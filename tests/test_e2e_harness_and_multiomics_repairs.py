@@ -211,7 +211,7 @@ def test_minute_state_space_gate_m_alias_resolution_and_multiomics_triangulation
     y = 5.6 + 0.45 * true_shift + 0.01 * age + rng.normal(0.0, 0.2, n_rows)
     cohort_csv = tmp_path / "cohort.csv"
     pd.DataFrame({
-        "row": np.arange(n_rows),
+        "participant_id": np.arange(n_rows),
         "age": age,
         "female": female,
         "act_steps_mean": rng.uniform(5000, 9000, n_rows),
@@ -220,7 +220,7 @@ def test_minute_state_space_gate_m_alias_resolution_and_multiomics_triangulation
     }).to_csv(cohort_csv, index=False)
 
     # Build Discovery-share multi-omics table with one planted mediating protein (PROT_GDF15) + 9 noise proteins
-    omics_cols = {"row": np.arange(n_rows), "blood_draw_lag_days": rng.normal(0, 30, n_rows)}
+    omics_cols = {"participant_id": np.arange(n_rows), "blood_draw_lag_days": rng.normal(0, 30, n_rows)}
     omics_cols["PROT_GDF15"] = 0.85 * true_shift + rng.normal(0.0, 0.25, n_rows)
     for k in range(9):
         omics_cols[f"PROT_NOISE_{k}"] = rng.normal(0.0, 1.0, n_rows)
@@ -238,6 +238,28 @@ def test_minute_state_space_gate_m_alias_resolution_and_multiomics_triangulation
     }
     tctx = SimpleNamespace(state=state, agent_name="statistical_interpreter", function_call_id="fc1")
 
+    from codas.core.assay_alignment import ordered_hash, sha
+    ids_digest = ordered_hash(pd.read_csv(cohort_csv))
+    state["minute_receipt"] = dict(ordered_keys=ids_digest, share="A", sha256=sha(sig_path))
+    state["omics_receipt"] = dict(ordered_keys=ids_digest, share="A", sha256=sha(omics_csv),
+        time_source="assay_draw", same_release_linkage=True, max_abs_lag_days=150,
+        assays=[k for k in omics_cols if k.startswith("PROT_")])
+    before = cohort_csv.read_bytes()
+    short = tools.synthesize_phenotype(name="short", code="cardiac_gain", rationale="short fixture", tool_context=tctx, panel="minute")
+    assert "canonical" in short["error"] and cohort_csv.read_bytes() == before
+    # Exercise full-size orchestration separately from the numerical estimator tests.
+    np.save(sig_path, np.tile(arr, (1,1,14,1)))
+    state["minute_receipt"]["sha256"] = sha(sig_path)
+    def fake_score(*a):
+        return dict(change=true_shift,fit_stats=dict(change_sb=.549999,passed_sensor_gate=False))
+    monkeypatch.setattr(pss, "score_cohort_outcome_blind", fake_score)
+    failed = tools.synthesize_phenotype(name="bad",code="cardiac_gain",rationale="borderline",tool_context=tctx,panel="minute")
+    assert "error" in failed and cohort_csv.read_bytes()==before and not state.get("synthesized_phenotypes")
+    monkeypatch.setattr(pss,"score_cohort_outcome_blind",lambda *a:dict(change=pd.read_csv(cohort_csv).act_days.to_numpy(),fit_stats=dict(change_sb=.90,passed_sensor_gate=True)))
+    leaked=tools.synthesize_phenotype(name="wear_proxy",code="cardiac_gain",rationale="wear leakage",tool_context=tctx,panel="minute")
+    assert "error" in leaked and leaked["measurement_validity_gate"]["status"]=="FAIL_MEASUREMENT_VALIDITY"
+    assert cohort_csv.read_bytes()==before and not state.get("synthesized_phenotypes")
+    monkeypatch.setattr(pss, "score_cohort_outcome_blind", lambda *a: dict(change=true_shift,fit_stats=dict(change_sb=.8,passed_sensor_gate=True)))
     syn_out = tools.synthesize_phenotype(
         name="ambulatory_gain_shift",
         code="cardiac_gain",
@@ -259,3 +281,7 @@ def test_minute_state_space_gate_m_alias_resolution_and_multiomics_triangulation
     assert omics_out["n_assays_tested"] == 10
     assert omics_out["top_molecular_hits"][0]["assay"] == "PROT_GDF15"
     assert omics_out["top_molecular_hits"][0]["q_fdr"] < 0.05
+
+    state["omics_receipt"]["sha256"]="0"*64
+    blocked = tools.run_multiomics_triangulation("ambulatory_gain_shift", tctx, top_k=5)
+    assert blocked.get("status")=="BLOCKED", blocked

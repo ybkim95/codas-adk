@@ -490,22 +490,51 @@ class DeepResearchGate(BaseAgent):
 
 
 class HypothesisGate(BaseAgent):
-    """Outcome-blind Phase A quality gate: invokes ``hypothesis_reviser`` only when the referee flags
-    a critical flaw (score <= 2 on specificity, falsifiability, plausibility, testability or artefact_risk)."""
+    """Outcome-blind Phase A quality & novelty gate: invokes ``hypothesis_reviser`` when the referee flags
+    a critical validity flaw (score <= 2 on specificity, falsifiability, plausibility, testability or
+    artefact_risk), OR when a non-established / synthesized hypothesis scores novelty <= 2, OR when a slate
+    of >= 4 registered hypotheses contains zero high-novelty (novelty >= 4) candidates."""
 
     conditional_children: bool = True
 
     async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
-        reviews = list(ctx.session.state.get("hypothesis_review") or [])
-        flagged = [
-            r for r in reviews
-            if any(isinstance((r.get("scores") or {}).get(k), (int, float)) and r["scores"][k] <= 2
-                   for k in _CRITICAL_REVIEW_KEYS)
-        ]
+        state = ctx.session.state
+        reviews = list(state.get("hypothesis_review") or [])
+        reg_by_feat = {str(h.get("feature") or ""): h for h in (state.get("a_priori_hypotheses") or []) if isinstance(h, dict)}
+        flagged: list[dict[str, Any]] = []
+        for r in reviews:
+            scores = r.get("scores") or {}
+            feat = str(r.get("feature") or "")
+            reg = reg_by_feat.get(feat) or {}
+            has_validity_flaw = any(
+                isinstance(scores.get(k), (int, float)) and scores[k] <= 2
+                for k in _CRITICAL_REVIEW_KEYS
+            )
+            decl_k = str(reg.get("declared_knownness") or "").lower()
+            is_claimed_novel = decl_k in {"emerging", "unexplored"} or feat.startswith("syn_")
+            nov = scores.get("novelty")
+            has_novelty_flaw = bool(is_claimed_novel and isinstance(nov, (int, float)) and nov <= 2)
+            if has_validity_flaw or has_novelty_flaw:
+                entry = dict(r)
+                if has_novelty_flaw and not has_validity_flaw:
+                    entry["gate_reason"] = "claimed_novel_or_synthesized_scored_low_novelty"
+                flagged.append(entry)
+
+        # Portfolio-level novelty guard: a multi-hypothesis registration (>= 4 items) with ZERO novelty >= 4
+        # candidates is an all-textbook slate and must be sharpened before spending holdout alpha.
+        if not flagged and len(reg_by_feat) >= 4 and reviews:
+            max_nov = max(
+                (r.get("scores", {}).get("novelty", 0) for r in reviews
+                 if isinstance((r.get("scores") or {}).get("novelty"), (int, float))),
+                default=0,
+            )
+            if max_nov < 4:
+                flagged = [{**r, "gate_reason": "portfolio_lacks_high_novelty_candidate"} for r in reviews]
+
         if not flagged or not self.sub_agents:
             yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
                         content=types.Content(role="model", parts=[types.Part(
-                            text="All registered hypotheses cleared referee quality gate; proceeding.")]))
+                            text="All registered hypotheses cleared referee quality and novelty gate; proceeding.")]))
             return
         yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
                     content=types.Content(role="model", parts=[types.Part(

@@ -190,6 +190,7 @@ class Paper:
     pub_types: tuple[str, ...] = ()
     cited_by: int | None = None
     abstract: str | None = None
+    pmcid: str | None = None
 
     @property
     def key(self) -> str | None:
@@ -198,8 +199,17 @@ class Paper:
 
     def as_dict(self) -> dict[str, Any]:
         return {"key": self.key, "source": self.source, "title": self.title, "pmid": self.pmid, "doi": self.doi,
-                "journal": self.journal, "year": self.year, "pub_types": list(self.pub_types),
+                "pmcid": self.pmcid, "journal": self.journal, "year": self.year, "pub_types": list(self.pub_types),
                 "cited_by": self.cited_by, "abstract": self.abstract}
+
+
+TOP_JOURNALS: tuple[str, ...] = (
+    "Nature", "Nature Medicine", "Nature Biomedical Engineering", "Nature Communications",
+    "Nature Aging", "Nature Genetics", "Science", "Science Translational Medicine", "Cell",
+    "New England Journal of Medicine", "Lancet", "The Lancet", "The Lancet Digital Health",
+    "JAMA", "Circulation", "European Heart Journal", "Journal of the American College of Cardiology",
+    "npj Digital Medicine", "Diabetes Care", "Sleep", "BMJ",
+)
 
 
 def sanitize(query: str) -> str:
@@ -272,7 +282,7 @@ def _year(value: Any) -> int | None:
         return None
 
 
-def _europe_pmc_paper(r: dict[str, Any], abstract_chars: int | None = 600) -> Paper:
+def _europe_pmc_paper(r: dict[str, Any], abstract_chars: int | None = 2400) -> Paper:
     types = (r.get("pubTypeList") or {}).get("pubType") if isinstance(r.get("pubTypeList"), dict) else None
     if isinstance(types, str):
         types = [types]
@@ -281,15 +291,19 @@ def _europe_pmc_paper(r: dict[str, Any], abstract_chars: int | None = 600) -> Pa
     journal = r.get("journalTitle") or ((r.get("journalInfo") or {}).get("journal") or {}).get("title")
     abstract = r.get("abstractText")
     cited = str(r.get("citedByCount", ""))
+    pmcid = str(r["pmcid"]).strip() if r.get("pmcid") else None
+    clean_abs = re.sub(r"<[^>]+>", "", abstract).strip() if abstract else None
+    if clean_abs and abstract_chars is not None:
+        clean_abs = clean_abs[:abstract_chars]
     return Paper(source="Europe PMC", title=re.sub(r"<[^>]+>", "", str(r.get("title") or "")).strip(),
                  pmid=str(r["pmid"]) if r.get("pmid") else None, doi=r.get("doi") or None, journal=journal,
                  year=_year(r.get("pubYear")), pub_types=tuple(types or ()),
                  cited_by=int(cited) if cited.isdigit() else None,
-                 abstract=re.sub(r"<[^>]+>", "", abstract)[:abstract_chars] if abstract else None)
+                 abstract=clean_abs, pmcid=pmcid)
 
 
 def europe_pmc(query: str, *, page_size: int = 10, sort: str | None = None, abstracts: bool = False,
-               cache: Cache | None = None, opener: Any = None, abstract_chars: int | None = 600
+               cache: Cache | None = None, opener: Any = None, abstract_chars: int | None = 2400
                ) -> tuple[int, list[Paper]]:
     """(hit count, papers) for a Europe PMC query in its own syntax (TITLE:, ABSTRACT:, PUB_TYPE:, DOI:);
     abstracts cut at ``abstract_chars`` (None keeps them whole)."""
@@ -384,27 +398,163 @@ def _is_transient_http(exc_or_msg: Any) -> bool:
     return msg.startswith("HTTP 429") or msg.startswith("HTTP 5")
 
 
-def search(query: str, *, page_size: int = 8, sort: str | None = None, abstracts: bool = True,
-           cache: Cache | None = None, opener: Any = None, abstract_chars: int | None = 600
-           ) -> tuple[int, list[Paper]]:
+def _top_journal_clause() -> str:
+    return "(" + " OR ".join(f'JOURNAL:"{j}"' for j in TOP_JOURNALS) + ")"
+
+
+def search(query: str, *, page_size: int = 12, sort: str | None = None, abstracts: bool = True,
+           cache: Cache | None = None, opener: Any = None, abstract_chars: int | None = 2400,
+           top_journals_only: bool = False) -> tuple[int, list[Paper]]:
     """Search Europe PMC first, falling back seamlessly to OpenAlex (and Crossref on HTTP 429/5xx)
-    without permanently disabling Europe PMC on transient rate limits."""
+    without permanently disabling Europe PMC on transient rate limits. Set ``top_journals_only=True``
+    to focus on flagship clinical, biological, and digital-medicine journals."""
     global _EUROPE_PMC_UNREACHABLE
+    epmc_query = f"({query}) AND {_top_journal_clause()}" if top_journals_only else query
     if opener is not None or not _EUROPE_PMC_UNREACHABLE:
         try:
-            return europe_pmc(query, page_size=page_size, sort=sort, abstracts=abstracts,
+            return europe_pmc(epmc_query, page_size=page_size, sort=sort, abstracts=abstracts,
                               cache=cache, opener=opener, abstract_chars=abstract_chars)
         except Unreachable as exc:
             if opener is None and not _is_transient_http(exc):
                 _EUROPE_PMC_UNREACHABLE = True
-    oa_sort = "cited_by_count:desc" if sort == "CITED desc" else ("publication_year:asc" if sort == "P_PDATE_D asc" else None)
+    oa_sort = ("cited_by_count:desc" if sort == "CITED desc"
+               else ("publication_year:desc" if sort == "P_PDATE_D desc"
+                     else ("publication_year:asc" if sort == "P_PDATE_D asc" else None)))
     try:
-        return openalex(query, page_size=page_size, sort=oa_sort, abstracts=abstracts,
-                        cache=cache, opener=opener, abstract_chars=abstract_chars)
+        hits, papers = openalex(query, page_size=max(page_size * 2, 20) if top_journals_only else page_size,
+                                sort=oa_sort, abstracts=abstracts, cache=cache, opener=opener,
+                                abstract_chars=abstract_chars)
+        if top_journals_only:
+            tj_lower = {j.lower() for j in TOP_JOURNALS}
+            filtered = [p for p in papers if (p.journal or "").strip().lower() in tj_lower]
+            if filtered:
+                papers = filtered[:page_size]
+            else:
+                papers = papers[:page_size]
+        return hits, papers
     except Unreachable as oa_exc:
         if _is_transient_http(oa_exc):
             return crossref(sanitize(query), rows=min(page_size, 10), cache=cache, opener=opener)
         raise
+
+
+def _extract_jats_sections(xml_bytes: bytes, *, max_chars: int = 5500) -> dict[str, str]:
+    """Parse Europe PMC JATS full-text XML into high-value Results, Discussion/Limitations, and Methods excerpts."""
+    import xml.etree.ElementTree as ET
+
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError:
+        return {}
+
+    def _clean(elem: Any) -> str:
+        txt = " ".join(" ".join(elem.itertext()).split())
+        return txt.strip()
+
+    buckets: dict[str, list[str]] = {
+        "results": [],
+        "discussion_limitations": [],
+        "methods": [],
+        "introduction": [],
+    }
+    for sec in root.iter("sec"):
+        title_el = sec.find("title")
+        heading = (_clean(title_el) if title_el is not None else "").lower()
+        sec_type = str(sec.attrib.get("sec-type") or "").lower()
+        tag = f"{sec_type} {heading}"
+        # Collect direct paragraph text (avoid double-counting deeply nested subsections)
+        paras = [_clean(p) for p in sec.findall("p") if _clean(p)]
+        if not paras:
+            continue
+        body = " ".join(paras)
+        if any(k in tag for k in ("limitation", "discussion", "conclusion", "interpretation")):
+            buckets["discussion_limitations"].append(f"[{heading or 'discussion'}] {body}")
+        elif any(k in tag for k in ("result", "finding")):
+            buckets["results"].append(f"[{heading or 'results'}] {body}")
+        elif any(k in tag for k in ("method", "cohort", "participant", "statistical", "study design")):
+            buckets["methods"].append(f"[{heading or 'methods'}] {body}")
+        elif any(k in tag for k in ("intro", "background")):
+            buckets["introduction"].append(f"[{heading or 'intro'}] {body}")
+
+    # Budget characters prioritizing Results & Discussion/Limitations (where paradoxes and blind spots live)
+    budgets = {
+        "results": int(max_chars * 0.40),
+        "discussion_limitations": int(max_chars * 0.35),
+        "methods": int(max_chars * 0.17),
+        "introduction": int(max_chars * 0.08),
+    }
+    out: dict[str, str] = {}
+    for name, cap in budgets.items():
+        joined = "\n".join(buckets[name]).strip()
+        if joined:
+            out[name] = joined[:cap]
+    return out
+
+
+def fetch_fulltext_sections(key: str, *, cache: Cache | None = None, opener: Any = None,
+                            max_chars: int = 5500) -> dict[str, Any]:
+    """Retrieve unabridged abstract and (when Open Access on Europe PMC) structured Results, Discussion/Limitations,
+    and Methods sections for a paper identified by ``PMID:<id>``, ``DOI:<doi>``, or ``PMCID:<id>``."""
+    raw = str(key or "").strip()
+    if not raw:
+        return {"error": "empty paper key"}
+    kind, sep, value = raw.partition(":")
+    kind_u = kind.strip().upper()
+    val = value.strip() if sep else raw
+    cache_key = f"fulltext_sections::{kind_u}:{val}"
+    if cache is not None:
+        cached = cache.get(cache_key)
+        if isinstance(cached, dict):
+            return cached
+
+    paper: Paper | None = None
+    pmcid: str | None = val if kind_u == "PMCID" else None
+    if kind_u == "PMID":
+        _, papers = europe_pmc(f"EXT_ID:{val} AND SRC:MED", page_size=1, abstracts=True,
+                               abstract_chars=None, cache=cache, opener=opener)
+        paper = papers[0] if papers else None
+    elif kind_u == "DOI":
+        _, papers = europe_pmc(f'DOI:"{val}"', page_size=1, abstracts=True,
+                               abstract_chars=None, cache=cache, opener=opener)
+        paper = papers[0] if papers else None
+    elif kind_u == "PMCID":
+        _, papers = europe_pmc(f"PMCID:{val}", page_size=1, abstracts=True,
+                               abstract_chars=None, cache=cache, opener=opener)
+        paper = papers[0] if papers else None
+    else:
+        return {"error": f"unsupported paper key format {raw!r}; use PMID:..., DOI:..., or PMCID:..."}
+
+    if paper and paper.pmcid:
+        pmcid = paper.pmcid
+    result: dict[str, Any] = {
+        "key": (paper.key if paper else raw),
+        "title": paper.title if paper else None,
+        "journal": paper.journal if paper else None,
+        "year": paper.year if paper else None,
+        "cited_by": paper.cited_by if paper else None,
+        "pmcid": pmcid,
+        "open_access_fulltext": False,
+        "abstract": paper.abstract if paper else None,
+        "sections": {},
+    }
+    if pmcid:
+        url = f"https://www.ebi.ac.uk/europepmc/webservices/rest/{urllib.parse.quote(pmcid, safe='')}/fullTextXML"
+        try:
+            status, body = get(url, opener=opener, timeout=TIMEOUT_S)
+            if 200 <= status < 300 and body and b"<article" in body[:2000]:
+                sections = _extract_jats_sections(body, max_chars=max_chars)
+                if sections:
+                    result["open_access_fulltext"] = True
+                    result["sections"] = sections
+        except Exception as exc:  # noqa: BLE001 - graceful fallback to unabridged abstract
+            result["fulltext_note"] = f"Open-access XML unavailable ({type(exc).__name__}); using full abstract."
+    if not result["open_access_fulltext"] and "fulltext_note" not in result:
+        result["fulltext_note"] = (
+            "Paywalled or non-PMC article; full unabridged abstract returned instead of XML full text."
+        )
+    if cache is not None:
+        cache.put(cache_key, result)
+    return result
 
 
 def lookup(key: str, *, cache: Cache | None = None, opener: Any = None) -> Paper | None:

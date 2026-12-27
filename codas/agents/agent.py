@@ -78,6 +78,8 @@ from codas.agents.tools import (
     preview_columns,
     profile_dataset,
     propose_feature,
+    read_paper_fulltext,
+    record_literature_synthesis,
     register_hypotheses,
     resolve_conflict,
     run_codeact_analysis,
@@ -93,6 +95,7 @@ from codas.agents.tools import (
     run_multiomics_triangulation,
     run_multivariable_model,
     run_nonlinear_model,
+    run_outcome_blind_eda,
     run_ph_diagnostics,
     run_sensitivity_battery,
     run_subgroup_analysis,
@@ -324,7 +327,9 @@ _ASYNC_SYNTHESIZE_PHENOTYPE = _off_the_loop(synthesize_phenotype)
 _ASYNC_PROPOSE_FEATURE = _off_the_loop(propose_feature)
 _ASYNC_REGISTER_HYPOTHESES = _off_the_loop(register_hypotheses)
 _ASYNC_SEARCH_PAPERS = _off_the_loop(search_papers)
+_ASYNC_READ_PAPER_FULLTEXT = _off_the_loop(read_paper_fulltext)
 _ASYNC_SEARCH_LITERATURE = _off_the_loop(search_literature)
+_ASYNC_OUTCOME_BLIND_EDA = _off_the_loop(run_outcome_blind_eda)
 _ASYNC_SURVIVAL_SCREEN = _off_the_loop(run_survival_screen)
 _ASYNC_SUBGROUP = _off_the_loop(run_subgroup_analysis)
 _ASYNC_MULTIVARIABLE = _off_the_loop(run_multivariable_model)
@@ -417,27 +422,38 @@ scout_agent = _agent(
 )
 data_analyst_agent = _agent(
     "data_analyst_agent",
-    "Reads the outcome-blind data summary and writes the data-understanding memo, every claim checked against it.",
+    "Runs iterative outcome-blind Python EDA & diagnostic plots across all resolutions, then writes the verified data memo.",
     prompts.DATA_ANALYST,
     tier="reasoning",
     thinking="MEDIUM",
     temperature=0.15,
-    tools=[data_detail, record_data_memo],
+    tools=[data_detail, _ASYNC_OUTCOME_BLIND_EDA, record_data_memo],
+)
+literature_scholar_agent = _agent(
+    "literature_scholar_agent",
+    "Conducts deep top-journal & full-text literature review to map saturated territory, paradoxes, and cross-domain bridges.",
+    prompts.LITERATURE_SCHOLAR,
+    tier="frontier",
+    thinking="MEDIUM",
+    temperature=0.25,
+    tools=[_ASYNC_SEARCH_PAPERS, _ASYNC_READ_PAPER_FULLTEXT, _ASYNC_SEARCH_LITERATURE, record_literature_synthesis],
+    output_key="literature_review",
 )
 hypotheses_agent = _agent(
     "hypotheses_agent",
-    "Grounds prior expectations in the scientific literature to orient the search (biological anchoring).",
+    "Frontier PI combinatorial synthesizer recombining deep EDA geometry, unresolved literature paradoxes, and multimodal constructs.",
     prompts.HYPOTHESES,
     tier="frontier",
     thinking="MEDIUM",
-    temperature=0.6,  # creative hypothesis generation across orthogonal mechanisms
-    tools=[_ASYNC_SEARCH_LITERATURE, _ASYNC_SEARCH_PAPERS, data_detail, declare_confounders, exclude_features,
+    temperature=0.65,  # creative combinatorial ideation across orthogonal mechanisms
+    tools=[_ASYNC_SEARCH_LITERATURE, _ASYNC_SEARCH_PAPERS, _ASYNC_READ_PAPER_FULLTEXT, _ASYNC_OUTCOME_BLIND_EDA,
+           data_detail, declare_confounders, exclude_features,
            _ASYNC_PROPOSE_FEATURE, _ASYNC_DEFINE_PHENOTYPE, _ASYNC_SYNTHESIZE_PHENOTYPE, _ASYNC_REGISTER_HYPOTHESES],
     output_key="hypotheses",
 )
 hypothesis_reviewer = _agent(
     "hypothesis_reviewer",
-    "Scores the registered hypotheses as an independent referee; critical flaws trigger pre-discovery pruning.",
+    "Nature/Nature Medicine Editor-in-Chief referee scoring validity and niche novelty; weak/cliché hypotheses trigger pruning.",
     prompts.HYPOTHESIS_REVIEWER,
     tier="frontier",
     thinking="MEDIUM",
@@ -446,22 +462,23 @@ hypothesis_reviewer = _agent(
 )
 hypothesis_reviser = _agent(
     "hypothesis_reviser",
-    "Revises or withdraws referee-flagged hypotheses before discovery opens (outcome-blind).",
+    "Revises, withdraws, or synthesizes sharper niche replacements for referee-flagged hypotheses (outcome-blind).",
     prompts.HYPOTHESIS_REVISER,
     tier="reasoning",
     thinking="MEDIUM",
-    temperature=0.2,
-    tools=[withdraw_hypothesis, declare_confounders, _ASYNC_REGISTER_HYPOTHESES],
+    temperature=0.3,
+    tools=[withdraw_hypothesis, declare_confounders, _ASYNC_OUTCOME_BLIND_EDA, _ASYNC_SEARCH_PAPERS,
+           _ASYNC_SYNTHESIZE_PHENOTYPE, _ASYNC_REGISTER_HYPOTHESES],
 )
 hypothesis_gate = HypothesisGate(
     name="hypothesis_gate",
-    description="Outcome-blind quality gate: runs hypothesis_reviser only when the referee flags critical flaws.",
+    description="Outcome-blind quality & novelty gate: runs hypothesis_reviser when validity or novelty fails.",
     sub_agents=[hypothesis_reviser],
 )
 data_understanding = SequentialAgent(
     name="data_understanding",
-    description="Phase A: profile the dataset, read it as an analyst, fix the design, frame and referee hypotheses.",
-    sub_agents=[scout_agent, data_analyst_agent, hypotheses_agent, hypothesis_reviewer, hypothesis_gate],
+    description="Phase A: profile dataset, run deep outcome-blind Python EDA, conduct top-journal full-text literature synthesis, invent combinatorial hypotheses, and enforce PI referee gate.",
+    sub_agents=[scout_agent, data_analyst_agent, literature_scholar_agent, hypotheses_agent, hypothesis_reviewer, hypothesis_gate],
 )
 
 # --- Phase B&C: Parallel Agentic Search + Adversarial Validation (iterative loop) ---------------

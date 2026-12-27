@@ -291,16 +291,18 @@ def fit_window_state_space(
         est = float(ca[0])  # circadian-adjusted HR cost at standardized ambulatory load u=0.75
         res_a = diff_amb - xa @ ca
         inv_xtx = np.linalg.inv(xa.T @ xa + np.diag([1e-8, 1e-2]))
-        # Day-clustered sandwich variance on intercept ca[0]
-        amb_days = d_idx[amb]
-        uniq_d, inv_d = np.unique(amb_days, return_inverse=True)
-        if len(uniq_d) < 4:
+        # Propagate quiet-baseline estimation and same-day covariance through stage two.
+        if len(np.unique(d_idx[amb])) < 4:
             return float("nan"), float("nan")
-        scores = np.zeros((len(uniq_d), 2), dtype=np.float64)
-        np.add.at(scores, inv_d, xa * res_a[:, None])
-        meat = scores.T @ scores * (len(uniq_d) / max(len(uniq_d) - 1, 1))
-        cov = inv_xtx @ meat @ inv_xtx
-        return est, float(math.sqrt(max(cov[0, 0], 1e-6)))
+        clusters, group = np.unique(d_idx[quiet | amb], return_inverse=True)
+        qa = np.column_stack([np.ones(amb.sum()), CIRCADIAN_BASIS[m_idx[amb]]])
+        influence_q = np.linalg.solve(xq.T @ xq + ridge_q, qa.T @ xa @ inv_xtx[:, 0])
+        psi = np.zeros_like(y)
+        psi[amb] = (xa @ inv_xtx[:, 0]) * res_a
+        psi[quiet] = -(xq @ influence_q) * (y[quiet] - xq @ cq)
+        scores = np.bincount(group, weights=psi[quiet | amb])
+        variance = float(scores @ scores) * len(clusters) / (len(clusters) - 1)
+        return est, float(math.sqrt(max(variance, 1e-6)))
 
     # Linear circadian + dynamic transfer state-space fit
     if spec.estimand == "recovery_overhang_gain":

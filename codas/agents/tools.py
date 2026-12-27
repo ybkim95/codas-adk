@@ -220,20 +220,40 @@ def _literature_cache(state: Any) -> literature.Cache | None:
     return literature.Cache(path) if path else None
 
 
-def search_papers(query: str, tool_context: ToolContext) -> dict[str, Any]:
-    """Search the published literature (Europe PMC) for papers you may cite. Each comes with its key (write
-    it in your text as [PMID:...] or [DOI:...]), title, journal, year, publication types, how often it is
-    cited and the start of its abstract. Only papers retrieved in this run, by this tool or in the evidence
-    counted before you started, can be cited: any other key is not a citation. Only the query leaves the
-    machine, so write a short phrase about constructs and outcomes, never a number from the data."""
+def search_papers(
+    query: str,
+    tool_context: ToolContext,
+    top_journals_only: bool = False,
+    page_size: int = 12,
+    sort: str = "",
+) -> dict[str, Any]:
+    """Search the published literature (Europe PMC / OpenAlex) for papers you may cite, returning full
+    abstracts (up to 2,400 chars), journal, year, publication types, citation count, and PMCID when
+    open access. Set ``top_journals_only=True`` to focus on flagship venues (Nature, Nature Medicine,
+    NEJM, Lancet, JAMA, Circulation, EHJ, Cell, Science, npj Digital Medicine, Diabetes Care, Sleep).
+    ``sort`` may be ``""`` (relevance), ``"cited"`` (most cited), or ``"recent"`` (newest first).
+    Only papers retrieved in this run can be cited ([PMID:...] or [DOI:...]). Only the query leaves
+    the machine, so write a short phrase about constructs and outcomes, never a number from the data."""
     state = tool_context.state
     if not query or not query.strip():
         return {"papers": [], "note": "empty query"}
     if not literature_search_enabled():
         return {"papers": [], "note": "Literature search is turned off for this run; cite nothing."}
     text = literature.sanitize(query)
+    n_req = max(1, min(int(page_size or 12), 20))
+    sort_l = str(sort or "").strip().lower()
+    epmc_sort = ("CITED desc" if sort_l in {"cited", "citations", "cited_desc"}
+                 else "P_PDATE_D desc" if sort_l in {"recent", "newest", "date"} else None)
     try:
-        hits, papers = literature.search(text, page_size=8, abstracts=True, cache=_literature_cache(state))
+        hits, papers = literature.search(
+            text,
+            page_size=n_req,
+            sort=epmc_sort,
+            abstracts=True,
+            abstract_chars=2400,
+            top_journals_only=bool(top_journals_only),
+            cache=_literature_cache(state),
+        )
     except literature.Unreachable as exc:
         return {"papers": [], "note": f"The literature service did not answer ({exc}); cite nothing you did not "
                                       "retrieve."}
@@ -243,11 +263,268 @@ def search_papers(query: str, tool_context: ToolContext) -> dict[str, Any]:
         for paper in papers:
             if not paper.key:
                 continue
-            record = {**paper.as_dict(), "abstract": (paper.abstract or "")[:400] or None}
+            record = {**paper.as_dict(), "abstract": (paper.abstract or "")[:2400] or None}
             store[paper.key] = record
-            found.append({k: record[k] for k in ("key", "title", "journal", "year", "pub_types", "cited_by", "abstract")})
+            found.append({k: record.get(k) for k in ("key", "title", "journal", "year", "pub_types", "cited_by",
+                                                      "pmcid", "abstract")})
         state["literature_store"] = store
-    return _json_safe({"query": text, "hits": hits, "papers": found})
+    return _json_safe({"query": text, "top_journals_only": bool(top_journals_only), "hits": hits, "papers": found})
+
+
+def read_paper_fulltext(paper_key: str, tool_context: ToolContext) -> dict[str, Any]:
+    """Read the full unabridged abstract AND (when Open Access on Europe PMC) the structured Results,
+    Discussion/Limitations, and Methods sections of a specific paper identified by ``PMID:<id>``,
+    ``DOI:<doi>``, or ``PMCID:<id>``. Use this on the 2-4 most pivotal papers in Phase A to extract
+    exact effect sizes, confounders, unresolved paradoxes, and author-acknowledged limitations rather
+    than relying on brief search snippets."""
+    state = tool_context.state
+    key = str(paper_key or "").strip()
+    if not key:
+        return {"error": "Provide paper_key such as PMID:36216933 or DOI:10.1038/s41591-022-02012-w"}
+    if not literature_search_enabled():
+        return {"error": "Literature search is turned off for this run."}
+    try:
+        res = literature.fetch_fulltext_sections(key, cache=_literature_cache(state), max_chars=5500)
+    except literature.Unreachable as exc:
+        return {"error": f"Could not fetch paper full text ({exc})."}
+    if "error" not in res and res.get("key"):
+        with _LOCK:
+            store = dict(state.get("literature_store") or {})
+            prev = dict(store.get(res["key"]) or {})
+            prev.update({
+                "key": res["key"],
+                "title": res.get("title") or prev.get("title"),
+                "journal": res.get("journal") or prev.get("journal"),
+                "year": res.get("year") or prev.get("year"),
+                "cited_by": res.get("cited_by") if res.get("cited_by") is not None else prev.get("cited_by"),
+                "pmcid": res.get("pmcid") or prev.get("pmcid"),
+                "abstract": res.get("abstract") or prev.get("abstract"),
+                "open_access_fulltext": bool(res.get("open_access_fulltext")),
+            })
+            store[res["key"]] = prev
+            state["literature_store"] = store
+            read_log = list(state.get("papers_read_deeply") or [])
+            if res["key"] not in read_log:
+                read_log.append(res["key"])
+            state["papers_read_deeply"] = read_log[-40:]
+    return _json_safe(res)
+
+
+def record_literature_synthesis(synthesis_json: str, tool_context: ToolContext) -> dict[str, Any]:
+    """Record the structured top-tier literature synthesis memo produced BEFORE hypothesis invention.
+    ``synthesis_json`` must be a JSON object with keys:
+    - ``saturated_findings``: list of strings (what is already textbook/established — do NOT claim novelty)
+    - ``unresolved_paradoxes``: list of objects ``{"paradox", "why_missed", "citations": ["PMID:..."]}``
+    - ``cross_domain_bridges``: list of objects ``{"bridge", "domains", "testable_implication", "citations": [...]}``
+    - ``methodological_traps``: list of strings (known confounders, reverse-causation lags, wear/device artifacts).
+    Every cited [PMID:...] or [DOI:...] is verified against retrieved papers in ``literature_store``."""
+    state = tool_context.state
+    try:
+        obj = json.loads(synthesis_json)
+    except (TypeError, ValueError) as exc:
+        return {"error": f"synthesis_json is not valid JSON: {exc}"}
+    if not isinstance(obj, dict):
+        return {"error": "synthesis_json must be a JSON object."}
+    store = state.get("literature_store") or {}
+    raw_text = json.dumps(obj, ensure_ascii=False)
+    cited_list = list(literature.tokens(raw_text))
+    for section_key in ("unresolved_paradoxes", "cross_domain_bridges"):
+        for item in obj.get(section_key) or []:
+            if isinstance(item, dict):
+                for raw_c in item.get("citations") or []:
+                    c_str = str(raw_c or "").strip().strip("[]")
+                    if c_str and c_str not in cited_list:
+                        cited_list.append(c_str)
+    cited = list(dict.fromkeys(cited_list))
+    unknown = [k for k in cited if store and k not in store]
+    if unknown:
+        return {"error": f"Unretrieved citation key(s) in literature synthesis: {', '.join(unknown[:6])}. "
+                         "Cite only keys returned by search_papers / read_paper_fulltext / literature_digest."}
+    saturated = [str(x).strip()[:280] for x in (obj.get("saturated_findings") or []) if str(x).strip()][:12]
+    paradoxes = list(obj.get("unresolved_paradoxes") or [])[:10]
+    bridges = list(obj.get("cross_domain_bridges") or [])[:10]
+    traps = [str(x).strip()[:280] for x in (obj.get("methodological_traps") or []) if str(x).strip()][:10]
+    if not paradoxes and not bridges:
+        return {"error": "Provide at least one concrete entry in unresolved_paradoxes or cross_domain_bridges."}
+
+    lines = ["### Deep Literature Synthesis (Top-Tier Landscape & Unresolved Gaps)"]
+    if saturated:
+        lines.append("**Saturated / Textbook Territory (DO NOT claim novelty here):**")
+        lines.extend(f"- {s}" for s in saturated)
+    if paradoxes:
+        lines.append("\n**Unresolved Paradoxes & Blind Spots in Published Literature:**")
+        for p in paradoxes:
+            if isinstance(p, dict):
+                cites = " ".join(f"[{c}]" if not str(c).startswith("[") else str(c) for c in (p.get("citations") or []))
+                lines.append(f"- {str(p.get('paradox') or '').strip()} | Why missed: {str(p.get('why_missed') or '').strip()} {cites}".strip())
+            else:
+                lines.append(f"- {str(p).strip()}")
+    if bridges:
+        lines.append("\n**Cross-Domain Mechanistic Bridges (Combinatorial Discovery Targets):**")
+        for b in bridges:
+            if isinstance(b, dict):
+                cites = " ".join(f"[{c}]" if not str(c).startswith("[") else str(c) for c in (b.get("citations") or []))
+                doms = ", ".join(b.get("domains") or []) if isinstance(b.get("domains"), list) else str(b.get("domains") or "")
+                lines.append(f"- [{doms}] {str(b.get('bridge') or '').strip()} -> Testable: {str(b.get('testable_implication') or '').strip()} {cites}".strip())
+            else:
+                lines.append(f"- {str(b).strip()}")
+    if traps:
+        lines.append("\n**Methodological & Confounding Traps from Prior Studies:**")
+        lines.extend(f"- {t}" for t in traps)
+
+    memo_text = "\n".join(lines)
+    if aou_mode():
+        memo_text = mask_small_counts_in_text(memo_text)
+    state["literature_synthesis_obj"] = {
+        "saturated_findings": saturated,
+        "unresolved_paradoxes": paradoxes,
+        "cross_domain_bridges": bridges,
+        "methodological_traps": traps,
+        "verified_citations": cited,
+    }
+    state["literature_synthesis"] = memo_text
+    return _json_safe({
+        "recorded": True,
+        "saturated_count": len(saturated),
+        "paradox_count": len(paradoxes),
+        "bridge_count": len(bridges),
+        "trap_count": len(traps),
+        "verified_citations": len(cited),
+    })
+
+
+_MAX_EDA_CALLS = int(os.getenv("CODAS_MAX_OUTCOME_BLIND_EDA_CALLS", "8"))
+
+
+def _load_bounded_aux_table(raw_path: Any, *, max_rows: int = 120000) -> pd.DataFrame | None:
+    """Safely load a bounded sample of an auxiliary high-resolution/omics store for outcome-blind EDA."""
+    s = str(raw_path or "").strip()
+    if not s:
+        return None
+    low = s.lower()
+    if any(tok in low for tok in ("holdout", "sealed", "share_b", "shareb")):
+        return None
+    p = Path(s)
+    if not p.exists() or not p.is_file():
+        return None
+    try:
+        df = pd.read_parquet(p) if p.suffix.lower() == ".parquet" else read_csv_dataset(p)
+        if len(df) > max_rows:
+            # Deterministic stride subsample preserves temporal/cohort structure with zero randomness
+            step = max(1, len(df) // max_rows)
+            df = df.iloc[::step].head(max_rows).copy()
+        return df
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def run_outcome_blind_eda(
+    name: str,
+    question: str,
+    code: str,
+    tool_context: ToolContext,
+) -> dict[str, Any]:
+    """Iterative outcome-blind Python EDA & diagnostic plotting sandbox for Phase A deep data understanding.
+
+    Write ``def explore(df, tables):`` returning a compact dict of aggregate scalars/lists (NEVER participant
+    rows or DataFrames). ``df`` is the cohort table with ALL target, survival-time, competing-event, and
+    excluded-leakage columns PHYSICALLY REMOVED before entering the subprocess (100% outcome-blind, zero
+    HARKing). ``tables`` contains any attached high-resolution/multimodal stores (keys among ``"day"``,
+    ``"hour"``, ``"minute"``, ``"sleep"``, ``"omics"``, ``"panel"``), also outcome-stripped.
+
+    Available helpers inside ``explore(df, tables)``:
+    - ``np``, ``pd``, ``math``, ``scipy_stats``, ``num(df, 'col')``, ``safe_spearman(x, y)``, ``partial_spearman``
+    - ``pca_profile(frame_or_2d, n_components=5)`` -> effective dimensionality, variance explained, top loadings
+    - ``distribution_audit(series)`` -> quantiles, skew, excess kurtosis, Sarle bimodality, zero/missing/outlier %
+    - ``cross_modal_redundancy(df_a, df_b=None, max_pairs=8)`` -> highest-redundancy & most-orthogonal pairs
+    - ``orthogonalize_volume``, ``allometric_dispersion``, and all temporal primitives
+    - ``plt`` (``plt.subplots``, ``plt.figure``, ``plt.close``) + ``save_plot(fig, tag)`` to render diagnostic PNGs
+      (e.g., quantile/density/correlation/eigen-spectrum plots; aggregate summaries only, no participant IDs!)."""
+    state = tool_context.state
+    ledger = list(state.get("deep_eda_ledger") or [])
+    if len(ledger) >= _MAX_EDA_CALLS:
+        return {"error": f"Outcome-blind EDA budget ({_MAX_EDA_CALLS} calls) reached; synthesize your findings into record_data_memo or hypotheses."}
+    path = _resolve_csv_path(state.get("csv_path"), "")
+    if path is None or not path.exists():
+        return {"error": "No cohort dataset loaded yet; call profile_dataset / set_target first."}
+    frame = _read_csv_cached(path)
+
+    blocked = {
+        str(state.get("target_column") or "").strip(),
+        str(state.get("survival_time_column") or "").strip(),
+        str(state.get("competing_event_column") or "").strip(),
+        *(str(c).strip() for c in (state.get("excluded_columns") or [])),
+        *(str(c).strip() for c in (state.get("outcome_columns") or [])),
+    }
+    blocked.discard("")
+
+    aux_tables: dict[str, pd.DataFrame] = {}
+    aux_keys = (
+        ("day", "day_signals_path"),
+        ("hour", "hour_signals_path"),
+        ("minute", "minute_signals_path"),
+        ("sleep", "sleep_signals_path"),
+        ("omics", "omics_store_path"),
+        ("panel", "panel_csv_path"),
+    )
+    for key, state_key in aux_keys:
+        tbl = _load_bounded_aux_table(state.get(state_key))
+        if tbl is not None and not tbl.empty:
+            aux_tables[key] = tbl
+
+    run_dir = str(state.get("output_dir") or state.get("run_dir") or "").strip()
+    plot_dir = (Path(run_dir) / "eda_plots") if run_dir else (Path(path).parent / "eda_plots")
+    clean_name = str(name or "eda_step").strip()[:80]
+    sha = feature_sandbox.code_sha256(code)[:12]
+    author = str(getattr(tool_context, "agent_name", "") or "agent")
+
+    try:
+        res = feature_sandbox.execute_outcome_blind_eda(
+            code,
+            frame,
+            aux_tables,
+            blocked_columns=blocked,
+            plot_dir=plot_dir,
+        )
+    except Exception as exc:  # noqa: BLE001
+        with _LOCK:
+            ledger = list(state.get("deep_eda_ledger") or [])
+            ledger.append({"name": clean_name, "sha256": sha, "agent": author, "status": "error",
+                           "question": str(question or "")[:200], "detail": f"{type(exc).__name__}: {str(exc)[:220]}"})
+            state["deep_eda_ledger"] = ledger[-40:]
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+    if aou_mode():
+        res = mask_small_counts(res)
+    compact_metrics = json.dumps(res, default=str)[:900]
+    entry = {
+        "id": f"EDA{len(ledger) + 1}",
+        "name": clean_name,
+        "sha256": sha,
+        "agent": author,
+        "status": "ok",
+        "question": str(question or "")[:220],
+        "tables_available": sorted(aux_tables.keys()),
+        "metrics": res,
+    }
+    with _LOCK:
+        ledger = list(state.get("deep_eda_ledger") or [])
+        ledger.append(entry)
+        state["deep_eda_ledger"] = ledger[-40:]
+        prev_txt = str(state.get("deep_eda_findings") or "").strip()
+        line = f"- [{entry['id']}:{clean_name}] Q: {entry['question']} -> {compact_metrics}"
+        if aou_mode():
+            line = mask_small_counts_in_text(line)
+        state["deep_eda_findings"] = ((prev_txt + "\n" + line).strip())[-8000:]
+    return _json_safe({
+        "id": entry["id"],
+        "name": clean_name,
+        "outcome_blind_verified": True,
+        "stripped_columns_count": len(blocked),
+        "tables_available": sorted(aux_tables.keys()),
+        "findings": res,
+        "remaining_eda_calls": max(0, _MAX_EDA_CALLS - len(ledger)),
+    })
 
 
 def search_literature(query: str, tool_context: ToolContext | None = None) -> dict[str, Any]:
@@ -810,7 +1087,7 @@ def _coverage(path: Path, columns: list[str]) -> dict[str, Any]:
 # --- a-priori hypotheses -----------------------------------------------------------------------
 
 _KNOWNNESS = ("established", "emerging", "unexplored")
-_MAX_A_PRIORI = int(os.getenv("CODAS_MAX_A_PRIORI_HYPOTHESES", "8"))
+_MAX_A_PRIORI = int(os.getenv("CODAS_MAX_A_PRIORI_HYPOTHESES", "10"))
 
 
 def register_hypotheses(hypotheses_json: str, tool_context: ToolContext) -> dict[str, Any]:
@@ -1081,7 +1358,7 @@ def define_phenotype(definition_json: str, rationale: str, tool_context: ToolCon
 
 def _select_incumbents(frame: pd.DataFrame, state: Any, exclude_feature: str = "") -> list[str]:
     """Domain-neutral incumbent baseline selector: registered incumbents first, then standard summary columns."""
-    blocked = {str(state.get("target_column") or ""), str(state.get("survival_time_column") or ""),
+    blocked = {"participant_id", "person_id", "row", "person_index", str(state.get("target_column") or ""), str(state.get("survival_time_column") or ""),
                str(state.get("participant_id_column") or ""), str(state.get("time_column") or ""),
                *(state.get("excluded_columns") or []), *(state.get("confounder_columns") or []),
                *(state.get("context_columns") or []), *(state.get("availability_columns") or []),
@@ -1184,12 +1461,15 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
                 parsed_spec_dict = json.loads(clean_primitive)
             except Exception:
                 parsed_spec_dict = None
-        if min_path.suffix == ".npy" or clean_primitive in allowed_prims or parsed_spec_dict is not None:
-            prim = (
-                str(parsed_spec_dict.get("estimand") or "cardiac_gain")
-                if isinstance(parsed_spec_dict, dict)
-                else (clean_primitive if clean_primitive in allowed_prims else "cardiac_gain")
-            )
+        if min_path.suffix == ".npy":
+            prim = parsed_spec_dict.get("estimand") if isinstance(parsed_spec_dict, dict) else clean_primitive
+            if prim not in allowed_prims:
+                return {"error": "Unknown or missing minute estimand"}
+            from codas.core import assay_alignment
+            try:
+                assay_alignment.check(_read_csv_cached(path), min_path, state.get("minute_receipt"))
+            except ValueError as exc:
+                return {"error": str(exc)}
             expected_sign = int(
                 parsed_spec_dict.get("expected_hba1c_sign", -1 if prim == "active_spell_log_persistence" else 1)
                 if isinstance(parsed_spec_dict, dict)
@@ -1220,64 +1500,20 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             base_df = _read_csv_cached(path)
             if arr.shape[0] != len(base_df):
                 return {"error": f"minute_signals_path rows ({arr.shape[0]}) do not align with cohort rows ({len(base_df)})."}
-            # Support canonical 4D (N, 2, D, 1440) or (N, D, 1440, 2) uint8 arrays, as well as 3D (N, D*1440, 2)
-            n_rows = arr.shape[0]
-            if arr.ndim == 4 and arr.shape[1] == 2:
-                n_days = arr.shape[2]
-                get_hr_st = lambda i: (np_mod.asarray(arr[i, 0]), np_mod.asarray(arr[i, 1]))
-            elif arr.ndim == 4 and arr.shape[3] == 2:
-                n_days = arr.shape[1]
-                get_hr_st = lambda i: (np_mod.asarray(arr[i, :, :, 0]), np_mod.asarray(arr[i, :, :, 1]))
-            elif arr.ndim == 3 and arr.shape[2] == 2 and arr.shape[1] % 1440 == 0:
-                n_days = arr.shape[1] // 1440
-                get_hr_st = lambda i: (
-                    np_mod.asarray(arr[i, :, 0]).reshape(n_days, 1440),
-                    np_mod.asarray(arr[i, :, 1]).reshape(n_days, 1440),
-                )
-            else:
-                return {"error": f"Unsupported minute_signals_path tensor shape {arr.shape}."}
-
-            if n_days == 112:
-                person_rows = []
-                for idx_r in range(n_rows):
-                    hr_2d, st_2d = get_hr_st(idx_r)
-                    qual_d = ((hr_2d != 255) & np_mod.isfinite(hr_2d)).sum(axis=1) >= 240
-                    person_rows.append(pss.evaluate_person_windows(
-                        hr_2d.astype(np_mod.uint8), st_2d.astype(np_mod.uint8), qual_d, pss_spec,
-                    ))
-                scored = pss.score_cohort_outcome_blind(person_rows, pss_spec)
-                series = pd.Series(scored["change"], index=range(n_rows), dtype=float)
-                sb_rel = (scored.get("fit_stats") or {}).get("change_sb")
-                if isinstance(sb_rel, float):
-                    sb_rel = round(sb_rel, 4)
-            else:
-                half_d = max(1, n_days // 2)
-                min_req = max(1, min(14, half_d // 2))
-                vals = []
-                odd_d, even_d = [], []
-                days_idx = np_mod.arange(n_days)
-                for idx_r in range(n_rows):
-                    hr_2d, st_2d = get_hr_st(idx_r)
-                    hr_u8, st_u8 = hr_2d.astype(np_mod.uint8), st_2d.astype(np_mod.uint8)
-                    qual_d = ((hr_u8 != 255)).sum(axis=1) >= 240
-                    ev_m, _ = pss.fit_window_state_space(hr_u8, st_u8, qual_d & (days_idx < half_d), pss_spec, min_days=min_req)
-                    lv_m, _ = pss.fit_window_state_space(hr_u8, st_u8, qual_d & (days_idx >= half_d), pss_spec, min_days=min_req)
-                    vals.append(float(lv_m - ev_m) if (math.isfinite(ev_m) and math.isfinite(lv_m)) else float("nan"))
-                    if half_d >= 4:
-                        odd_m = (days_idx % 2) == 1
-                        eo, _ = pss.fit_window_state_space(hr_u8, st_u8, qual_d & (days_idx < half_d) & odd_m, pss_spec, min_days=max(1, min_req // 2))
-                        lo, _ = pss.fit_window_state_space(hr_u8, st_u8, qual_d & (days_idx >= half_d) & odd_m, pss_spec, min_days=max(1, min_req // 2))
-                        ee, _ = pss.fit_window_state_space(hr_u8, st_u8, qual_d & (days_idx < half_d) & (~odd_m), pss_spec, min_days=max(1, min_req // 2))
-                        le, _ = pss.fit_window_state_space(hr_u8, st_u8, qual_d & (days_idx >= half_d) & (~odd_m), pss_spec, min_days=max(1, min_req // 2))
-                        odd_d.append(float(lo - eo) if (math.isfinite(eo) and math.isfinite(lo)) else float("nan"))
-                        even_d.append(float(le - ee) if (math.isfinite(ee) and math.isfinite(le)) else float("nan"))
-                series = pd.Series(vals, index=range(n_rows), dtype=float)
-                sb_rel = None
-                if len(odd_d) >= 20:
-                    r_oe, _, _ = safe_spearman(pd.Series(odd_d), pd.Series(even_d))
-                    if math.isfinite(r_oe):
-                        sb_rel = round(float(2.0 * max(0.0, r_oe) / (1.0 + max(0.0, r_oe))), 4)
-
+            if arr.shape != (len(base_df), 2, 112, 1440) or arr.dtype != np_mod.uint8:
+                return {"error": "Require canonical uint8 HR/steps tensor (N,2,112,1440) with missing=255"}
+            person_rows = []
+            for hr, st in arr:
+                if (((hr != 255) & ((hr < 30) | (hr > 220))).any() or ((st != 255) & (st > 250)).any()):
+                    return {"error": "Invalid sensor code"}
+                joint = (hr != 255) & (st != 255)
+                vol = np_mod.where(st == 255, 0, st).sum(axis=1)
+                qual = ((joint.sum(axis=1) >= 600) & (vol >= 100) & (vol <= 45000)
+                        & (joint.reshape(112, 4, 360).sum(2).min(1) >= 120))
+                person_rows.append(pss.evaluate_person_windows(hr, st, qual, pss_spec))
+            scored = pss.score_cohort_outcome_blind(person_rows, pss_spec)
+            series = pd.Series(scored["change"], index=range(len(arr)), dtype=float)
+            sb_rel = scored["fit_stats"]["change_sb"]
             from dataclasses import asdict as _asdict
             spec_json_str = json.dumps(_asdict(pss_spec), sort_keys=True, separators=(",", ":"))
             col_m = feature_sandbox.column_name(name, spec_json_str)
@@ -1288,7 +1524,7 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
                 "code": spec_json_str,
                 "sha256": pss_spec.digest(),
                 "coverage": cov_m,
-                "reliability_icc": sb_rel,
+                "reliability_icc": None,
             }
             minute_gate_meta = {
                 "change_reliability_sb": sb_rel,
@@ -1296,14 +1532,7 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
                 "counterfactual_audit": cf_check,
             }
         else:
-            min_df = daystore.read_days(min_path) if min_path.suffix == ".parquet" else read_csv_dataset(min_path)
-            sig_cols = [c for c in min_df.columns if c not in ("row", "minute", "day")]
-            try:
-                series, meta = feature_sandbox.verify_and_compute(name, code, min_df)
-            except feature_sandbox.SandboxError as exc:
-                _log_rejected_mutation(str(exc))
-                return {"error": f"Synthesized minute phenotype rejected: {exc}",
-                        "panel": panel_kind, "available_signals": sig_cols}
+            return {"error": "Unverified minute store. Materialize and bind the canonical tensor first."}
     elif panel_kind == "period":
         base_df = _read_csv_cached(path)
         sig_cols = [
@@ -1374,7 +1603,7 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
                         common_i = d1.index.intersection(d2.index)
                         r_chg, _, _ = safe_spearman(d1.loc[common_i], d2.loc[common_i])
                         if math.isfinite(r_chg):
-                            change_sb = round(float(max(0.0, r_chg)), 4)
+                            change_sb = float(max(0.0, r_chg))
             except Exception:  # noqa: BLE001
                 change_sb = None
     col = meta["column"]
@@ -1382,17 +1611,19 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
         existing = list(state.get("synthesized_phenotypes") or [])
         earlier = next((s for s in existing if s.get("column") == col), None)
         if earlier is not None:
+            if panel_kind == "minute":
+                return {"error": "Minute feature already registered. No reuse across receipt versions."}
             return _json_safe({"column": col, "sha256": earlier.get("sha256"),
                                "reliability_icc": earlier.get("reliability_icc"), "note": "already synthesized"})
         if len(existing) >= _SYNTHESIS_BUDGET:
             return {"error": f"At most {_SYNTHESIS_BUDGET} synthesized phenotypes per outcome."}
         frame = _read_csv_cached(path).copy()
+        if col in frame:
+            return {"error": "Existing unregistered column would be overwritten"}
+        if panel_kind == "minute" and assay_alignment.ordered_hash(frame) != state["minute_receipt"]["ordered_keys"]:
+            return {"error": "Cohort order changed during synthesis"}
         frame[col] = series.reindex(range(len(frame))).to_numpy(dtype=float)
-        tmp = path.with_name(path.name + ".tmp")
-        frame.to_csv(tmp, index=False)
-        tmp.replace(path)
-        _invalidate_csv_cache(path)
-        table = _read_csv_cached(path)
+        table = frame
 
         # Outcome-blind diagnostics: distribution, wear correlation, nearest incumbent correlation.
         summary = eda.describe(table[col], _dossier_tail())
@@ -1401,14 +1632,14 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
         for a in avail:
             r, _, _ = safe_spearman(table[col], pd.to_numeric(table[a], errors="coerce"))
             if math.isfinite(r):
-                wear_rhos[a] = round(float(r), 4)
+                wear_rhos[a] = float(r)
         max_wear = max((abs(v) for v in wear_rhos.values()), default=0.0)
         incumbents = _select_incumbents(table, state, exclude_feature=col)
         inc_rhos = {}
         for inc in incumbents:
             r, _, _ = safe_spearman(table[col], pd.to_numeric(table[inc], errors="coerce"))
             if math.isfinite(r):
-                inc_rhos[inc] = round(float(r), 4)
+                inc_rhos[inc] = float(r)
         max_inc = max((abs(v) for v in inc_rhos.values()), default=0.0)
 
         # Cross-outcome 3-level duplicate check (computational AST + semantic family + empirical)
@@ -1447,6 +1678,16 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             "ast_warning_count": len(code_audit["warnings"]),
             **(minute_gate_meta if minute_gate_meta else {}),
         }
+        if (gate_m_status == "FAIL_MEASUREMENT_VALIDITY" or
+                (panel_kind == "minute" and (gate_m_status != "PASS" or not cf_ok or
+                 not scored["fit_stats"]["passed_sensor_gate"] or not wear_rhos or not inc_rhos or max_inc >= .70 or
+                 set(wear_rhos) != set(state.get("availability_columns") or [])))):
+            _log_rejected_mutation("Gate M rejected before publication")
+            return {"error": "Gate M rejected before publication", "measurement_validity_gate": measurement_gate}
+        tmp = path.with_name(path.name + ".tmp")
+        frame.to_csv(tmp, index=False)
+        tmp.replace(path)
+        _invalidate_csv_cache(path)
         record: dict[str, Any] = {
             **meta,
             "panel": panel_kind,
@@ -1680,7 +1921,7 @@ def _analysis_setup(tool_context: ToolContext) -> tuple[pd.DataFrame, dict[str, 
         "imputations": int(state.get("covariate_imputations") or 0),
         "confounders": [c for c in state.get("confounder_columns") or [] if c in frame.columns and c not in (time, competing)],
         "excluded": excluded,
-        "blocked_features": {target, *excluded, *(state.get("context_columns") or []),
+        "blocked_features": {"participant_id", "person_id", "person_index", "row", target, *excluded, *(state.get("context_columns") or []),
                              *(state.get("confounder_columns") or []), *([time] if time else []),
                              *([competing] if competing else [])},
         "definitions": {**{c.get("feature"): {"components": list(c.get("components") or [])}
@@ -1784,7 +2025,7 @@ def _earlier(state: Any, tool: str, args: dict[str, Any]) -> dict[str, Any] | No
 
 
 def _run_analysis(tool_context: ToolContext, tool: str, args: dict[str, Any], body: Any) -> dict[str, Any]:
-    earlier = _earlier(tool_context.state, tool, args)
+    earlier = None if tool == "multiomics_triangulation" else _earlier(tool_context.state, tool, args)
     if earlier is not None:  # identical analysis: return it rather than spend minutes recomputing it
         return {**earlier, "note": "Already run in this analysis with the same arguments and confounders; this is "
                                    "that result. Run something new instead of repeating it."}
@@ -2430,14 +2671,7 @@ def resolve_conflict(
 
 
 def run_multiomics_triangulation(feature: str, tool_context: ToolContext, top_k: int = 15) -> dict[str, Any]:
-    """Multi-omics pathway & cis-pQTL/cis-eQTL genetic triangulation on the discovery share (when an omics
-    matrix such as Olink Explore HT plasma proteomics or blood RNA-seq is attached via ``omics_store_path``).
-
-    Screens ``feature`` against molecular assays adjusted for declared confounders and optional blood-draw
-    lag, applies Benjamini-Hochberg FDR across all tested proteins/transcripts, quantifies indirect molecular
-    mediation toward the clinical target on top hits, and runs cis-QTL Mendelian Randomization triangulation
-    when ``omics_qtl_instruments_path`` is provided. Returns ``status='BLOCKED'`` cleanly if no omics store
-    is attached to this run."""
+    """Exploratory cross-sectional assay associations with measured draw lag and BH correction."""
     def body(frame, design):
         raw_name = feature.strip()
         name = _resolve_feature_alias(raw_name, frame, tool_context.state, design["definitions"])
@@ -2450,31 +2684,18 @@ def run_multiomics_triangulation(feature: str, tool_context: ToolContext, top_k:
                 "do_not_retry": True,
                 "reason": "No multi-omics molecular store (omics_store_path: Olink proteomics / RNA-seq) is attached to this run.",
             }
+        from codas.core import assay_alignment
+        if any(c not in frame for c in (tool_context.state.get("confounder_columns") or [])):
+            return {"status": "BLOCKED", "reason": "Missing adjustment variable"}
         omics_path = Path(omics_raw)
-        omics_df = pd.read_parquet(omics_path) if omics_path.suffix == ".parquet" else read_csv_dataset(omics_path)
-        data = _with_features(frame, design, [name], tool_context.state)
-        join_key = next((k for k in ("row", "person_index", "participant_id") if k in omics_df.columns and k in data.columns), None)
-        if join_key is not None:
-            merged = data.merge(omics_df, on=join_key, how="inner", suffixes=("", "_omics"))
-        elif len(omics_df) == len(data):
-            merged = pd.concat([data.reset_index(drop=True), omics_df.reset_index(drop=True)], axis=1)
-            merged = merged.loc[:, ~merged.columns.duplicated()]
-        else:
-            return {
-                "feature": name,
-                "status": "BLOCKED",
-                "evidence_grade": "BLOCKED",
-                "do_not_retry": True,
-                "reason": "Multi-omics store could not be aligned with cohort rows (missing row/person_index key).",
-            }
-        reserved = {
-            name, raw_name, design["target"], design.get("time"), design.get("competing"),
-            "row", "person_index", "participant_id", "blood_draw_lag_days",
-            *design["confounders"], *design["blocked_features"], *set(frame.columns),
-        }
-        assay_cols = [c for c in omics_df.columns if c not in reserved and pd.api.types.is_numeric_dtype(merged[c])]
-        if not assay_cols:
-            return {"feature": name, "status": "BLOCKED", "evidence_grade": "BLOCKED", "reason": "Zero numeric molecular assay columns found in omics store."}
+        receipt = tool_context.state.get("omics_receipt")
+        try:
+            assay_alignment.check(frame, omics_path, receipt)
+            omics_df = pd.read_parquet(omics_path) if omics_path.suffix == ".parquet" else read_csv_dataset(omics_path)
+            data = _with_features(frame, design, [name], tool_context.state)
+            merged, assay_cols = assay_alignment.align(data, omics_df, receipt)
+        except ValueError as exc:
+            return {"status": "BLOCKED", "evidence_grade": "BLOCKED", "reason": str(exc)}
 
         from codas.core import statistics as stats_mod
         cov_cols = [c for c in [*design["confounders"], "blood_draw_lag_days"] if c in merged.columns and c != name]
@@ -2501,55 +2722,25 @@ def run_multiomics_triangulation(feature: str, tool_context: ToolContext, top_k:
         running = 1.0
         for rank_rev in range(m_tot - 1, -1, -1):
             idx_o = order[rank_rev]
-            running = min(running, pvals[idx_o] * m_tot / float(rank_rev + 1))
+            running = min(running, pvals[idx_o] * len(assay_cols) / float(rank_rev + 1))
             qvals[idx_o] = running
         for idx_h, h in enumerate(raw_hits):
-            h["q_fdr"] = round(float(qvals[idx_h]), 6)
+            h["q_fdr"] = float(qvals[idx_h])
             h["partial_rho"] = round(float(h["partial_rho"]), 4)
 
         raw_hits.sort(key=lambda h: (h["q_fdr"], -abs(h["partial_rho"])))
         k_lim = max(1, min(int(top_k or 15), 30))
         top_hits = raw_hits[:k_lim]
 
-        # Test molecular-to-outcome association & indirect mediation alignment for top hits
-        y_vec = pd.to_numeric(merged[design["target"]], errors="coerce").to_numpy(dtype=float)
-        for h in top_hits[:10]:
-            m_vec = pd.to_numeric(merged[h["assay"]], errors="coerce").to_numpy(dtype=float)
-            if cov_mat is not None and cov_mat.shape[1] > 0:
-                ry, py, _ = stats_mod.partial_spearman(m_vec, y_vec, cov_mat)
-            else:
-                ry, py, _ = safe_spearman(pd.Series(m_vec), pd.Series(y_vec))
-            if math.isfinite(ry) and math.isfinite(py):
-                h["assay_to_target_partial_rho"] = round(float(ry), 4)
-                h["assay_to_target_p"] = float(f"{py:.4g}")
-                h["mediation_sign_product"] = round(float(h["partial_rho"] * ry), 4)
-
-        # Optional cis-pQTL / cis-eQTL summary MR triangulation when instrument summary JSON is attached
-        qtl_raw = str(tool_context.state.get("omics_qtl_instruments_path") or "").strip()
-        mr_results: list[dict[str, Any]] = []
-        if qtl_raw and Path(qtl_raw).exists():
-            try:
-                from codas.core import mendelian
-                qtl_map = json.loads(Path(qtl_raw).read_text(encoding="utf-8"))
-                for h in top_hits[:10]:
-                    insts = qtl_map.get(h["assay"])
-                    if isinstance(insts, list) and insts:
-                        bx = [float(iv["beta_exposure"]) for iv in insts if "beta_exposure" in iv and "beta_outcome" in iv]
-                        by = [float(iv["beta_outcome"]) for iv in insts if "beta_exposure" in iv and "beta_outcome" in iv]
-                        sy = [float(iv.get("se_outcome", 0.05)) for iv in insts if "beta_exposure" in iv and "beta_outcome" in iv]
-                        if bx and hasattr(mendelian, "ivw_summary"):
-                            mr_out = mendelian.ivw_summary(bx, by, sy)
-                            mr_results.append({"assay": h["assay"], **mr_out})
-            except Exception:  # noqa: BLE001
-                pass
-
+        # Do not access outcomes or report unsupported causal analyses.
         return {
             "feature": name,
             "n_assays_tested": m_tot,
             "adjusted_for": cov_cols,
             "fdr_significant_count": sum(1 for h in raw_hits if h["q_fdr"] < 0.05),
             "top_molecular_hits": top_hits,
-            **({"cis_qtl_triangulation": mr_results} if mr_results else {}),
+            "cis_qtl_triangulation": "BLOCKED: no harmonized estimator",
+            "interpretation": "exploratory association only",
         }
     return _run_analysis(tool_context, "multiomics_triangulation", {"feature": feature.strip(), "top_k": int(top_k or 15)}, body)
 

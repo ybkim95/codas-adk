@@ -1,0 +1,411 @@
+"""Live Phase A Top-Tier PI Hypothesis Engine Benchmark on AoU Workbench (100% Discovery Share-A, Outcome-Blind).
+
+Builds the real Share-A Multimodal Atlas table from ``option_b1`` (minute-level HRxSteps state-space features +
+30-second sleep-stage Markov transitions + daily activity/wear summaries + baseline comorbidities + hard clinical
+endpoint target) — OR runs on the existing ``v7_heart_failure`` cohort for a direct apples-to-apples comparison
+against the legacy Phase A baseline — and executes ONLY Phase A (``data_understanding``: scout -> data_analyst
+[iterative outcome-blind Python EDA & plots] -> literature_scholar [top-journal search & OA full-text XML reader]
+-> hypotheses_agent [frontier combinatorial PI] -> hypothesis_reviewer -> hypothesis_gate).
+
+Zero Holdout access. Zero outcome inspection during Phase A. Exports strictly masked aggregate summaries only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+M = 2147483647
+
+
+def verify_share_a(ids: np.ndarray) -> None:
+    arr = np.asarray(ids, dtype=np.int64)
+    if arr.ndim != 1 or len(arr) == 0 or (arr <= 0).any():
+        raise ValueError("Invalid person_id array")
+    h = (arr % M) * 48271 % M
+    bucket = (((h * h) % M) * 48271 % M) % 1000
+    if (bucket < 500).any():
+        raise ValueError("HOLDOUT FIREWALL VIOLATION: Share-B (bucket < 500) participant detected!")
+
+
+def _build_option_b1_multimodal_cohort(b1_root: Path, out_dir: Path) -> dict[str, Any]:
+    """Assemble a 100% Share-A multimodal discovery cohort from cached ``option_b1`` artifacts ($0 BQ cost)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    anchor = pd.read_parquet(b1_root / "anchor.parquet")
+    flags = pd.read_parquet(b1_root / "flags.parquet")
+    dx = pd.read_parquet(b1_root / "dx.parquet")
+    sleep = pd.read_parquet(b1_root / "sleep.parquet")
+    for name, df in (("anchor", anchor), ("flags", flags), ("dx", dx), ("sleep", sleep)):
+        verify_share_a(df["person_id"].to_numpy())
+
+    npz = np.load(b1_root / "sensor_keys.npz")
+    ids = npz["ids"].astype(np.int64)
+    verify_share_a(ids)
+    mask = npz["mask"].astype(bool)
+    totals = npz["totals"].astype(float)
+    usable = (mask[:, :56].sum(1) >= 14) & (mask[:, 56:].sum(1) >= 14)
+    usable_ids = ids[usable]
+
+    # Load all minute-level continuous state-space chunks (early & late windows)
+    chunk_dir = b1_root / "state_chunks"
+    chunk_files = sorted(chunk_dir.glob("*.json"), key=lambda p: int(p.stem.split("_")[-1]))
+    state_rows: list[dict[str, Any]] = []
+    for cf in chunk_files:
+        raw = json.loads(cf.read_text(encoding="utf-8"))
+        # Each chunk stores [[person_dict, ...]] or [person_dict, ...]
+        entries = raw[0] if (isinstance(raw, list) and len(raw) == 1 and isinstance(raw[0], list)) else raw
+        for rec in entries:
+            if not isinstance(rec, dict):
+                continue
+            row_d: dict[str, Any] = {}
+            for sig in ("gain", "minus15", "plus15", "spell", "interior"):
+                sd = rec.get(sig)
+                if not isinstance(sd, dict):
+                    continue
+                ev = sd.get("e_val")
+                lv = sd.get("l_val")
+                row_d[f"min_{sig}_early"] = float(ev) if ev is not None and np.isfinite(ev) else np.nan
+                row_d[f"min_{sig}_late"] = float(lv) if lv is not None and np.isfinite(lv) else np.nan
+                if np.isfinite(row_d[f"min_{sig}_early"]) and np.isfinite(row_d[f"min_{sig}_late"]):
+                    row_d[f"min_{sig}_mean"] = 0.5 * (row_d[f"min_{sig}_early"] + row_d[f"min_{sig}_late"])
+                    row_d[f"min_{sig}_delta"] = row_d[f"min_{sig}_late"] - row_d[f"min_{sig}_early"]
+                else:
+                    row_d[f"min_{sig}_mean"] = np.nan
+                    row_d[f"min_{sig}_delta"] = np.nan
+            state_rows.append(row_d)
+
+    if len(state_rows) != len(usable_ids):
+        raise RuntimeError(f"State chunk count ({len(state_rows)}) != usable tensor IDs ({len(usable_ids)})")
+    min_df = pd.DataFrame(state_rows)
+    min_df.insert(0, "person_id", usable_ids)
+
+    # Add daily step volume, variability, and wear summaries directly from sensor_keys.npz
+    u_mask = mask[usable]
+    u_tot = np.where(u_mask, totals[usable], np.nan)
+    with np.errstate(all="ignore"):
+        min_df["wear_valid_days"] = u_mask.sum(axis=1).astype(float)
+        min_df["act_steps_mean"] = np.nanmean(u_tot, axis=1)
+        min_df["act_steps_sd"] = np.nanstd(u_tot, axis=1)
+        min_df["act_steps_early_mean"] = np.nanmean(u_tot[:, :56], axis=1)
+        min_df["act_steps_late_mean"] = np.nanmean(u_tot[:, 56:], axis=1)
+        min_df["act_steps_delta"] = min_df["act_steps_late_mean"] - min_df["act_steps_early_mean"]
+
+    # 30-second sleep-stage Markov transition summaries per person (strictly pre-index 112-day window)
+    states = ("wake", "light", "deep", "rem")
+    trans_cols = [f"{a}_{b}" for a in states for b in states]
+    s_valid = sleep[
+        (sleep["bad"] == 0)
+        & sleep["n_epoch"].between(360, 1920)
+        & (sleep["asleep"] + sleep["awake"] == sleep["n_epoch"])
+    ].copy()
+    # Compute per-night transition rates (transitions / source-state epochs)
+    for src_st in states:
+        denom = s_valid[[f"{src_st}_{dst}" for dst in states]].sum(axis=1).replace(0, np.nan)
+        for dst_st in states:
+            if src_st != dst_st:
+                s_valid[f"rate_{src_st}_{dst_st}"] = s_valid[f"{src_st}_{dst_st}"] / denom
+    s_valid["sleep_asleep_min"] = s_valid["asleep"] * 0.5
+    s_valid["sleep_efficiency"] = s_valid["asleep"] / s_valid["n_epoch"].replace(0, np.nan)
+    s_valid["sleep_awakenings_per_hr"] = s_valid["awakenings"] / (s_valid["sleep_asleep_min"] / 60.0).replace(0, np.nan)
+
+    rate_cols = [f"rate_{a}_{b}" for a in states for b in states if a != b]
+    agg_cols = rate_cols + ["sleep_asleep_min", "sleep_efficiency", "sleep_awakenings_per_hr"]
+    sleep_agg = s_valid.groupby("person_id")[agg_cols].agg(["mean", "std"])
+    sleep_agg.columns = [f"sleep_{c}_{fn}" for c, fn in sleep_agg.columns]
+    sleep_agg["sleep_valid_nights"] = s_valid.groupby("person_id").size().astype(float)
+    sleep_agg = sleep_agg.reset_index()
+
+    # Merge anchor & flags (strictly pre-index covariates + incident major cardiometabolic endpoint AFTER idx+30d)
+    base = min_df.merge(anchor, on="person_id", how="inner").merge(flags, on="person_id", how="inner")
+    base = base.merge(sleep_agg, on="person_id", how="left")
+
+    # Define hard clinical composite endpoint strictly > 30 days after idx (and baseline prevalent flags <= idx)
+    # 10 SNOMED roots: HF(84114007), MI(22298006), Stroke(432504007), AFib(49436004), CAD(53741008),
+    # CKD(709044004), T2D(44054006), HTN(59621000), COPD(13645005), AKI(14669001)
+    idx_map = base.set_index("person_id")["idx"]
+    dx_m = dx[dx["person_id"].isin(idx_map.index)].copy()
+    dx_m["idx"] = dx_m["person_id"].map(idx_map)
+    dx_m["lag_first"] = (pd.to_datetime(dx_m["first_dx"]) - pd.to_datetime(dx_m["idx"])).dt.days
+    dx_m["lag_second"] = (pd.to_datetime(dx_m["second_dx"]) - pd.to_datetime(dx_m["idx"])).dt.days
+
+    cvd_codes = {"84114007", "22298006", "432504007", "49436004", "53741008"}
+    prevalent_cvd = set(dx_m.loc[dx_m["concept_code"].isin(cvd_codes) & (dx_m["lag_first"] <= 30), "person_id"])
+    prevalent_htn = set(dx_m.loc[(dx_m["concept_code"] == "59621000") & (dx_m["lag_first"] <= 0), "person_id"])
+    prevalent_t2d = set(dx_m.loc[(dx_m["concept_code"] == "44054006") & (dx_m["lag_first"] <= 0), "person_id"])
+    prevalent_ckd = set(dx_m.loc[(dx_m["concept_code"] == "709044004") & (dx_m["lag_first"] <= 0), "person_id"])
+    prevalent_copd = set(dx_m.loc[(dx_m["concept_code"] == "13645005") & (dx_m["lag_first"] <= 0), "person_id"])
+
+    inc_cvd_rows = dx_m[dx_m["concept_code"].isin(cvd_codes) & (dx_m["lag_first"] > 30)]
+    inc_cvd_first = inc_cvd_rows.groupby("person_id")["lag_first"].min()
+
+    base["baseline_htn"] = base["person_id"].isin(prevalent_htn).astype(int)
+    base["baseline_t2d"] = base["person_id"].isin(prevalent_t2d).astype(int)
+    base["baseline_ckd"] = base["person_id"].isin(prevalent_ckd).astype(int)
+    base["baseline_copd"] = base["person_id"].isin(prevalent_copd).astype(int)
+    base["prior_ehr_visits_1y"] = pd.to_numeric(base["prior_n"], errors="coerce").fillna(0.0)
+    base["has_specimen_active_day"] = (pd.to_numeric(base["same_day_active"], errors="coerce").fillna(0.0) > 0).astype(int)
+
+    # Restrict to baseline-CVD-free participants with EHR linkage for prospective incident CVD/HF discovery
+    cohort = base[(~base["person_id"].isin(prevalent_cvd)) & (base["has_ehr_data"] == 1)].copy()
+    cohort["incident_cvd_hf"] = cohort["person_id"].isin(inc_cvd_first.index).astype(int)
+    last_v_lag = (pd.to_datetime(cohort["last_visit"]) - pd.to_datetime(cohort["idx"])).dt.days
+    death_lag = (pd.to_datetime(cohort["death_dt"]) - pd.to_datetime(cohort["idx"])).dt.days
+    event_lag = cohort["person_id"].map(inc_cvd_first)
+    followup = np.where(cohort["incident_cvd_hf"] == 1, event_lag, np.fmin(last_v_lag.fillna(365.0), death_lag.fillna(99999.0)))
+    cohort["followup_days"] = pd.Series(followup, index=cohort.index).clip(lower=1.0, upper=2500.0)
+    cohort = cohort[cohort["followup_days"] >= 31.0].copy()
+
+    # Check Olink proteomics overlap count (strictly Share-A IDs, outcome-blind)
+    olink_manifest = Path("/home/jupyter/workspace/vwb-aou-datasets-controlled-v9/v9/multiomics/proteomics/manifest.tsv")
+    olink_overlap = 0
+    if olink_manifest.exists():
+        om = pd.read_csv(olink_manifest, sep="\t", usecols=["research_id"])
+        om_ids = pd.to_numeric(om["research_id"], errors="coerce").dropna().astype(np.int64)
+        olink_overlap = int(cohort["person_id"].isin(set(om_ids)).sum())
+
+    # Drop raw date/ID/post-index leakage columns before saving discovery CSV (row-indexed, zero person_id in CSV)
+    drop_leak = [
+        "idx", "follow_n", "last_visit", "first_visit", "death_dt", "same_day_active", "specimen_days",
+        "has_ehr_data", "has_fitbit", "has_fitbit_heart_rate_intraday", "has_fitbit_steps_intraday",
+        "has_fitbit_sleep_level", "has_whole_genome_variant", "has_lr_whole_genome_variant", "has_array_data",
+        "early_n", "late_n", "prior_n",
+    ]
+    cohort = cohort.reset_index(drop=True)
+    # Save bounded sleep-night auxiliary table aligned by anonymized row index (0..N-1)
+    pid_to_row = dict(zip(cohort["person_id"].to_numpy(), cohort.index.to_numpy()))
+    sleep_aux = s_valid[s_valid["person_id"].isin(pid_to_row)].copy()
+    sleep_aux["row"] = sleep_aux["person_id"].map(pid_to_row).astype(int)
+    sleep_aux = sleep_aux.drop(columns=["person_id", "sleep_date"], errors="ignore")
+    sleep_aux_path = out_dir / "share_a_sleep_markov_aux.parquet"
+    sleep_aux.to_parquet(sleep_aux_path, index=False)
+
+    # Save anonymized cohort CSV (no person_id!)
+    cohort_clean = cohort.drop(columns=["person_id", *drop_leak], errors="ignore")
+    csv_path = out_dir / "share_a_multimodal_cvd_hf.csv"
+    cohort_clean.to_csv(csv_path, index=False)
+
+    return {
+        "csv_path": str(csv_path),
+        "sleep_signals_path": str(sleep_aux_path),
+        "n_rows": int(len(cohort_clean)),
+        "n_cols": int(cohort_clean.shape[1]),
+        "n_events": int(cohort_clean["incident_cvd_hf"].sum()),
+        "olink_overlap_share_a": olink_overlap,
+        "sleep_aux_nights": int(len(sleep_aux)),
+    }
+
+
+async def _run_phase_a_live(
+    *,
+    csv_path: str,
+    target_column: str,
+    survival_time_column: str,
+    confounders: list[str],
+    out_dir: Path,
+    sleep_signals_path: str = "",
+    day_signals_path: str = "",
+    hour_signals_path: str = "",
+    optional_tables_note: str = "",
+    goal: str = "",
+) -> dict[str, Any]:
+    from google.adk.runners import Runner
+    from google.adk.sessions import InMemorySessionService
+    from google.genai import types
+
+    from codas.agents import agent as agent_mod
+    from codas.aou.privacy import mask_small_counts, mask_small_counts_in_text
+
+    session_service = InMemorySessionService()
+    initial_state: dict[str, Any] = {
+        "csv_path": csv_path,
+        "output_dir": str(out_dir),
+        "literature_cache": str(out_dir / "literature_cache.jsonl"),
+        "literature_store": {},
+        "a_priori_hypotheses": [],
+        "rounds": [],
+        "optional_tables_note": optional_tables_note,
+        "testable_predictions": [
+            "negative_controls_null",
+            "survives_lag",
+            "adherence_robust",
+            "attenuation_below_half_after_incumbent",
+        ],
+    }
+    if sleep_signals_path:
+        initial_state["sleep_signals_path"] = sleep_signals_path
+    if day_signals_path:
+        initial_state["day_signals_path"] = day_signals_path
+    if hour_signals_path:
+        initial_state["hour_signals_path"] = hour_signals_path
+
+    session = await session_service.create_session(
+        app_name="codas_phase_a_pi_benchmark",
+        user_id="researcher",
+        state=initial_state,
+    )
+    runner = Runner(
+        agent=agent_mod.data_understanding,
+        app_name="codas_phase_a_pi_benchmark",
+        session_service=session_service,
+    )
+
+    prompt_msg = goal or (
+        f"Discover truly novel, Nature/Nature Medicine-grade, mechanistically grounded hypotheses for "
+        f"incident {target_column} (survival time: {survival_time_column}; baseline confounders: "
+        f"{', '.join(confounders)}). First run deep outcome-blind Python EDA & diagnostic plots across "
+        f"all available wearable, minute-level state-space, and 30-second sleep-Markov resolutions; then "
+        f"conduct a deep top-journal & open-access full-text literature review to map unresolved paradoxes; "
+        f"then recombine both insights into sharp, falsifiable, non-obvious hypotheses."
+    )
+
+    t0 = time.monotonic()
+    agent_timings: list[dict[str, Any]] = []
+    usage_totals = {"prompt_tokens": 0, "output_tokens": 0, "thought_tokens": 0, "calls": 0}
+    last_author = None
+    last_t = t0
+
+    async for event in runner.run_async(
+        user_id="researcher",
+        session_id=session.id,
+        new_message=types.Content(role="user", parts=[types.Part(text=prompt_msg)]),
+    ):
+        now = time.monotonic()
+        author = getattr(event, "author", None) or "unknown"
+        if author != last_author:
+            if last_author is not None:
+                agent_timings.append({"agent": last_author, "elapsed_s": round(now - last_t, 2)})
+            last_author = author
+            last_t = now
+        um = getattr(event, "usage_metadata", None)
+        if um is not None:
+            usage_totals["calls"] += 1
+            usage_totals["prompt_tokens"] += int(getattr(um, "prompt_token_count", 0) or 0)
+            usage_totals["output_tokens"] += int(getattr(um, "candidates_token_count", 0) or 0)
+            usage_totals["thought_tokens"] += int(getattr(um, "thoughts_token_count", 0) or 0)
+
+    if last_author is not None:
+        agent_timings.append({"agent": last_author, "elapsed_s": round(time.monotonic() - last_t, 2)})
+    elapsed_total = round(time.monotonic() - t0, 2)
+
+    final_session = await session_service.get_session(
+        app_name="codas_phase_a_pi_benchmark",
+        user_id="researcher",
+        session_id=session.id,
+    )
+    st = dict(final_session.state)
+
+    # Assemble strictly masked aggregate audit report (zero participant data!)
+    plots = sorted(str(p.name) for p in (out_dir / "eda_plots").glob("*.png")) if (out_dir / "eda_plots").exists() else []
+    report = {
+        "elapsed_s": elapsed_total,
+        "agent_timings": agent_timings,
+        "usage_totals": usage_totals,
+        "target_column": st.get("target_column"),
+        "confounder_columns": st.get("confounder_columns") or [],
+        "deep_eda_calls": len(st.get("deep_eda_ledger") or []),
+        "deep_eda_plots": plots,
+        "deep_eda_ledger": [
+            {k: e.get(k) for k in ("id", "name", "agent", "status", "question", "tables_available", "metrics", "detail")}
+            for e in (st.get("deep_eda_ledger") or [])
+        ],
+        "data_memo": mask_small_counts_in_text(str(st.get("data_memo") or "")),
+        "literature_papers_retrieved": len(st.get("literature_store") or {}),
+        "papers_read_deeply": st.get("papers_read_deeply") or [],
+        "literature_synthesis": mask_small_counts_in_text(str(st.get("literature_synthesis") or "")),
+        "synthesized_phenotypes": [
+            {k: s.get(k) for k in ("name", "column", "panel", "reliability_icc", "rationale", "code")}
+            for s in (st.get("synthesized_phenotypes") or [])
+        ],
+        "a_priori_hypotheses": st.get("a_priori_hypotheses") or [],
+        "withdrawn_hypotheses": st.get("withdrawn_hypotheses") or [],
+        "hypothesis_review": st.get("hypothesis_review") or [],
+        "flagged_hypothesis_reviews": st.get("flagged_hypothesis_reviews") or [],
+    }
+    return mask_small_counts(report)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", choices=["option_b1_multimodal", "v7_heart_failure"], default="option_b1_multimodal")
+    parser.add_argument("--b1-root", default=str(Path.home() / "codas_v10_fresh_20261225" / "option_b1"))
+    parser.add_argument("--out-dir", default=str(Path.home() / "codas_v10_fresh_20261225" / "phase_a_pi_benchmark"))
+    args = parser.parse_args()
+
+    os.environ["CODAS_ALLOW_LITERATURE"] = "1"
+    os.environ["CODAS_AOU_MODE"] = "1"
+    out_dir = Path(args.out_dir) / args.mode
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.mode == "option_b1_multimodal":
+        meta = _build_option_b1_multimodal_cohort(Path(args.b1_root), out_dir)
+        opt_note = (
+            "Attached high-resolution Share-A multimodal stores (100% outcome-blind in Phase A):\n"
+            f"- Main table: {meta['n_rows']} baseline-CVD-free Share-A Fitbit participants x {meta['n_cols']} columns "
+            "(minute-level HRxSteps state-space early/late gain, plus15 recovery, minus15 pre-exertion, active-spell "
+            "endurance, interior slope; 30-second sleep-stage Markov transition rates wake/light/deep/rem; daily step "
+            "volume/SD/wear; baseline HTN/T2D/CKD/COPD & EHR visit counts).\n"
+            f"- Auxiliary `tables['sleep']` (`sleep_signals_path`): {meta['sleep_aux_nights']} person-nights of 30s "
+            "sleep-stage Markov transitions (awakenings, asleep/awake epochs, all 16 state transitions).\n"
+            f"- AoU v9 Controlled Tier Multi-Omics Context (downstream mechanistic/causal triangulation available in Phase B/D): "
+            f"Olink Explore HT 5,420 plasma proteins (Share-A overlap with this Fitbit cohort: ~{meta['olink_overlap_share_a']} "
+            "participants) + precomputed multi-ancestry SuSiE fine-mapped cis-pQTLs & blood RNA-seq eQTLs."
+        )
+        res = asyncio.run(_run_phase_a_live(
+            csv_path=meta["csv_path"],
+            target_column="incident_cvd_hf",
+            survival_time_column="followup_days",
+            confounders=["baseline_htn", "baseline_t2d", "baseline_ckd", "baseline_copd",
+                         "prior_ehr_visits_1y", "wear_valid_days"],
+            out_dir=out_dir,
+            sleep_signals_path=meta["sleep_signals_path"],
+            optional_tables_note=opt_note,
+        ))
+        res["cohort_meta"] = meta
+    else:
+        v7_dir = Path.home() / "codas-adk" / ".codas_runs" / "c2025q4r6_v7"
+        res = asyncio.run(_run_phase_a_live(
+            csv_path=str(v7_dir / "v7_heart_failure.csv"),
+            target_column="heart_failure",
+            survival_time_column="followup_days",
+            confounders=["age", "female", "bmi_cov", "sbp_cov", "dbp_cov", "hr_cov",
+                         "antihypertensive_use", "beta_blocker_use", "statin_use",
+                         "glucose_lowering_use", "ehr_visits", "act_days"],
+            out_dir=out_dir,
+            day_signals_path=str(v7_dir / "v7_heart_failure.days.parquet"),
+            hour_signals_path=str(v7_dir / "v7_heart_failure.hours.parquet"),
+            optional_tables_note=(
+                "Attached high-resolution Share-A stores: `tables['day']` (daily wearable panel) and "
+                "`tables['hour']` (96-bin hourly diurnal HR & step profile store)."
+            ),
+        ))
+
+    report_path = out_dir / "live_phase_a_pi_benchmark_report.json"
+    report_path.write_text(json.dumps(res, indent=2, default=str), encoding="utf-8")
+    print(json.dumps({
+        "mode": args.mode,
+        "report_path": str(report_path),
+        "elapsed_s": res["elapsed_s"],
+        "usage_totals": res["usage_totals"],
+        "deep_eda_calls": res["deep_eda_calls"],
+        "deep_eda_plots": res["deep_eda_plots"],
+        "literature_papers_retrieved": res["literature_papers_retrieved"],
+        "papers_read_deeply": res["papers_read_deeply"],
+        "n_hypotheses": len(res["a_priori_hypotheses"]),
+        "n_withdrawn": len(res["withdrawn_hypotheses"]),
+        "reviews_summary": [
+            {"feature": r.get("feature"), "scores": r.get("scores")}
+            for r in (res["hypothesis_review"] or [])
+        ],
+    }, indent=2), flush=True)
+
+
+if __name__ == "__main__":
+    main()

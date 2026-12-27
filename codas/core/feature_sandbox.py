@@ -764,3 +764,294 @@ def execute_analysis_code(code: str, df: pd.DataFrame, *, timeout_s: float = DEF
     if status != "ok":
         raise SandboxError(str(payload))
     return payload
+
+
+# --- Outcome-Blind Iterative EDA & Diagnostic Plotting Sandbox (Phase A Deep Data Understanding) ---
+
+MAX_EDA_AST_NODES = 650
+_MAX_EDA_PLOTS = 3
+
+
+def validate_eda_code(code: str) -> list[str]:
+    """AST validation for outcome-blind exploratory Python ``def explore(df, tables):`` scripts."""
+    text = normalize_code(code)
+    if not text:
+        return ["code is empty"]
+    if len(text) > 12000:
+        return ["code exceeds 12000 character limit"]
+    try:
+        tree = ast.parse(text, mode="exec")
+    except SyntaxError as exc:
+        return [f"syntax error at line {exc.lineno}: {exc.msg}"]
+
+    problems: list[str] = []
+    nodes = list(ast.walk(tree))
+    if len(nodes) > MAX_EDA_AST_NODES:
+        problems.append(f"code has {len(nodes)} AST nodes (max {MAX_EDA_AST_NODES})")
+
+    has_explore = False
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "explore":
+            if len(node.args.args) not in (1, 2):
+                problems.append("explore must accept 1 or 2 arguments: explore(df) or explore(df, tables)")
+            has_explore = True
+    if not has_explore:
+        problems.append("code must define a top-level function `def explore(df, tables):` returning a compact aggregate dict")
+
+    for node in nodes:
+        if isinstance(node, _DISALLOWED_NODES):
+            problems.append(f"disallowed syntax: {type(node).__name__}")
+        elif isinstance(node, ast.Name) and (node.id in _FORBIDDEN_NAMES or node.id.startswith("__")):
+            problems.append(f"disallowed identifier: {node.id}")
+        elif isinstance(node, ast.Attribute) and (node.attr.startswith("__") or node.attr in _FORBIDDEN_NAMES):
+            problems.append(f"disallowed attribute access: .{node.attr}")
+    return list(dict.fromkeys(problems))
+
+
+def _pca_profile_helper(frame_or_arr: Any, n_components: int = 5) -> dict[str, Any]:
+    """Standardized SVD/PCA summary revealing latent dimensionality and non-redundant feature axes."""
+    if isinstance(frame_or_arr, pd.DataFrame):
+        cols = [c for c in frame_or_arr.columns if pd.api.types.is_numeric_dtype(frame_or_arr[c])]
+        sub = frame_or_arr[cols].apply(pd.to_numeric, errors="coerce")
+        sub = sub.loc[:, sub.notna().mean() >= 0.35]
+        cols = list(sub.columns)
+        arr = sub.fillna(sub.median()).to_numpy(dtype=float)
+    else:
+        arr = np.asarray(frame_or_arr, dtype=float)
+        cols = [f"c{i}" for i in range(arr.shape[1])] if arr.ndim == 2 else []
+    if arr.ndim != 2 or arr.shape[0] < 20 or arr.shape[1] < 2:
+        return {"n_rows": int(arr.shape[0]) if arr.ndim >= 1 else 0, "n_features": int(arr.shape[1]) if arr.ndim == 2 else 0, "note": "insufficient matrix for PCA"}
+    col_sd = np.nanstd(arr, axis=0)
+    keep = np.isfinite(col_sd) & (col_sd > 1e-10)
+    arr = arr[:, keep]
+    cols = [c for c, k in zip(cols, keep) if k]
+    if arr.shape[1] < 2:
+        return {"n_rows": int(arr.shape[0]), "n_features": int(arr.shape[1]), "note": "fewer than 2 non-constant columns"}
+    z = (arr - np.nanmean(arr, axis=0)) / np.nanstd(arr, axis=0)
+    z = np.where(np.isfinite(z), z, 0.0)
+    _, s, vt = np.linalg.svd(z, full_matrices=False)
+    eig = (s ** 2) / max(len(z) - 1, 1)
+    tot = float(eig.sum()) or 1.0
+    var_ratio = eig / tot
+    eff_dim = float((eig.sum() ** 2) / max(float((eig ** 2).sum()), 1e-12))
+    k = max(1, min(int(n_components), len(var_ratio), 8))
+    top_loadings = {}
+    for idx in range(k):
+        order = np.argsort(-np.abs(vt[idx]))[:4]
+        top_loadings[f"PC{idx + 1}"] = [f"{cols[j]}:{vt[idx, j]:+.2f}" for j in order]
+    return {
+        "n_rows": int(arr.shape[0]),
+        "n_features": int(arr.shape[1]),
+        "effective_dimensionality": round(eff_dim, 2),
+        "explained_variance_ratio": [round(float(v), 4) for v in var_ratio[:k]],
+        "cumulative_variance_k": round(float(var_ratio[:k].sum()), 4),
+        "top_loadings": top_loadings,
+    }
+
+
+def _distribution_audit_helper(series: Any) -> dict[str, Any]:
+    """Expert distributional audit: quantiles, skew, excess kurtosis, Sarle bimodality, zero & missing rates."""
+    s = pd.to_numeric(pd.Series(series), errors="coerce")
+    n_tot = len(s)
+    v = s.dropna().to_numpy(dtype=float)
+    v = v[np.isfinite(v)]
+    if len(v) < 10:
+        return {"n_valid": int(len(v)), "missing_pct": round(100.0 * (1.0 - len(v) / max(n_tot, 1)), 2)}
+    q = np.quantile(v, [0.01, 0.05, 0.25, 0.50, 0.75, 0.95, 0.99])
+    skew = float(stats.skew(v)) if len(v) >= 20 else 0.0
+    kurt = float(stats.kurtosis(v)) if len(v) >= 20 else 0.0
+    # Sarle's bimodality coefficient (> 0.555 suggests multimodality or heavy-tailed regime mixture)
+    bimod = (skew ** 2 + 1.0) / max(kurt + 3.0, 1e-6)
+    iqr = max(float(q[4] - q[2]), 1e-12)
+    outliers_pct = float(np.mean((v < q[2] - 3.0 * iqr) | (v > q[4] + 3.0 * iqr)) * 100.0)
+    return {
+        "n_valid": int(len(v)),
+        "missing_pct": round(100.0 * (1.0 - len(v) / max(n_tot, 1)), 2),
+        "zero_pct": round(float(np.mean(v == 0.0) * 100.0), 2),
+        "p05": round(float(q[1]), 4),
+        "p25": round(float(q[2]), 4),
+        "median": round(float(q[3]), 4),
+        "p75": round(float(q[4]), 4),
+        "p95": round(float(q[5]), 4),
+        "skew": round(skew, 3),
+        "excess_kurtosis": round(kurt, 3),
+        "bimodality_coeff": round(float(bimod), 3),
+        "extreme_outlier_pct": round(outliers_pct, 2),
+    }
+
+
+def _cross_modal_redundancy_helper(df_a: pd.DataFrame, df_b: pd.DataFrame | None = None,
+                                   max_pairs: int = 8) -> dict[str, Any]:
+    """Identify the most redundant (collinear) and most orthogonal (independent) feature pairs."""
+    b = df_a if df_b is None else df_b
+    same = df_b is None
+    cols_a = [c for c in df_a.columns if pd.api.types.is_numeric_dtype(df_a[c])][:35]
+    cols_b = [c for c in b.columns if pd.api.types.is_numeric_dtype(b[c])][:35]
+    pairs: list[tuple[float, str, str]] = []
+    for i, ca in enumerate(cols_a):
+        xa = pd.to_numeric(df_a[ca], errors="coerce")
+        for j, cb in enumerate(cols_b):
+            if same and j <= i:
+                continue
+            if ca == cb:
+                continue
+            xb = pd.to_numeric(b[cb], errors="coerce")
+            r, _p, n = safe_spearman(xa, xb)
+            if math.isfinite(r) and n >= 30:
+                pairs.append((float(r), ca, cb))
+    if not pairs:
+        return {"redundant_pairs": [], "orthogonal_pairs": []}
+    k = max(1, min(int(max_pairs), 12))
+    by_high = sorted(pairs, key=lambda x: -abs(x[0]))[:k]
+    by_low = sorted(pairs, key=lambda x: abs(x[0]))[:k]
+    return {
+        "redundant_pairs": [f"{a}~{b}:rho={r:+.2f}" for r, a, b in by_high],
+        "orthogonal_pairs": [f"{a}~{b}:rho={r:+.2f}" for r, a, b in by_low],
+    }
+
+
+def _strip_blocked_columns(frame: pd.DataFrame, blocked: set[str]) -> pd.DataFrame:
+    """Physically remove outcome, survival, target, and excluded columns BEFORE entering the EDA sandbox."""
+    blocked_l = {str(c).strip().lower() for c in blocked if str(c).strip()}
+    drop_cols = [c for c in frame.columns if str(c).strip() in blocked or str(c).strip().lower() in blocked_l]
+    return frame.drop(columns=drop_cols, errors="ignore").copy()
+
+
+def _exec_eda_in_namespace(
+    code: str,
+    df: pd.DataFrame,
+    tables: dict[str, pd.DataFrame],
+    plot_dir: str | None = None,
+) -> dict[str, Any]:
+    from codas.core.statistics import partial_spearman
+    from codas.core.temporal_grammar import SANDBOX_PRIMITIVES
+
+    saved_plots: list[str] = []
+    plt_mod = None
+    try:
+        import matplotlib
+        matplotlib.use("Agg", force=True)
+        import matplotlib.pyplot as _plt
+        plt_mod = _plt
+    except Exception:  # noqa: BLE001
+        plt_mod = None
+
+    def _save_plot(fig: Any, tag: str = "eda") -> str:
+        if plt_mod is None or not plot_dir:
+            return "plotting_disabled"
+        if len(saved_plots) >= _MAX_EDA_PLOTS:
+            raise SandboxError(f"maximum {_MAX_EDA_PLOTS} diagnostic plots per EDA call exceeded")
+        safe_tag = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(tag or "eda")).strip("_")[:48] or "eda"
+        out_dir = Path(plot_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        fname = f"{safe_tag}_{len(saved_plots) + 1}.png"
+        fpath = out_dir / fname
+        fig.savefig(str(fpath), dpi=120, bbox_inches="tight")
+        plt_mod.close(fig)
+        saved_plots.append(str(fpath))
+        return fname
+
+    env: dict[str, Any] = {
+        "__builtins__": dict(_SAFE_BUILTINS),
+        "np": np,
+        "pd": pd,
+        "math": math,
+        "scipy_stats": stats,
+        "num": _num_helper,
+        "safe_spearman": safe_spearman,
+        "partial_spearman": partial_spearman,
+        "pca_profile": _pca_profile_helper,
+        "distribution_audit": _distribution_audit_helper,
+        "cross_modal_redundancy": _cross_modal_redundancy_helper,
+        "save_plot": _save_plot,
+        **SANDBOX_PRIMITIVES,
+    }
+    if plt_mod is not None:
+        # Expose plotting primitives without allowing arbitrary filesystem writes via plt.savefig
+        class _SafePlt:
+            subplots = staticmethod(plt_mod.subplots)
+            figure = staticmethod(plt_mod.figure)
+            close = staticmethod(plt_mod.close)
+        env["plt"] = _SafePlt
+
+    compiled = compile(normalize_code(code), "<outcome_blind_eda>", "exec")
+    exec(compiled, env, env)  # noqa: S102 - AST-validated + isolated subprocess + outcome-stripped frames
+    fn = env.get("explore")
+    if not callable(fn):
+        raise SandboxError("explore is not callable")
+    import inspect
+    n_args = len(inspect.signature(fn).parameters)
+    clean_tables = {k: v.copy() for k, v in (tables or {}).items()}
+    raw = fn(df.copy(), clean_tables) if n_args >= 2 else fn(df.copy())
+    if not isinstance(raw, dict):
+        raise SandboxError(f"explore(...) must return a compact dict of aggregate findings, got {type(raw).__name__}")
+    sanitized = _sanitize_aggregate_output(raw)
+    if saved_plots:
+        sanitized["_plots_saved"] = saved_plots
+    return sanitized
+
+
+_EDA_SUBPROCESS_DRIVER = """
+import pickle, sys
+try:
+    import resource
+    resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
+except Exception:
+    pass
+from codas.core.feature_sandbox import _exec_eda_in_namespace
+with open(sys.argv[1], "rb") as fh:
+    code, df, tables, plot_dir = pickle.load(fh)
+try:
+    res = _exec_eda_in_namespace(code, df, tables, plot_dir=plot_dir)
+    payload = ("ok", res)
+except Exception as exc:
+    payload = ("err", f"{type(exc).__name__}: {str(exc)[:240]}")
+with open(sys.argv[2], "wb") as fh:
+    pickle.dump(payload, fh, protocol=pickle.HIGHEST_PROTOCOL)
+"""
+
+
+def execute_outcome_blind_eda(
+    code: str,
+    df: pd.DataFrame,
+    tables: dict[str, pd.DataFrame] | None = None,
+    *,
+    blocked_columns: set[str] | tuple[str, ...] = (),
+    plot_dir: str | Path | None = None,
+    timeout_s: float = 45.0,
+    use_subprocess: bool = True,
+) -> dict[str, Any]:
+    """Outcome-blind exploratory Python sandbox for Phase A deep data understanding.
+
+    Physically strips all ``blocked_columns`` (target, survival time, competing event, excluded leakage columns)
+    from BOTH ``df`` and every auxiliary table in ``tables`` BEFORE execution, ensuring zero HARKing or target
+    leakage while giving the agent full iterative Python, PCA/distribution/redundancy diagnostics, and plotting."""
+    problems = validate_eda_code(code)
+    if problems:
+        raise SandboxError("; ".join(problems))
+    blocked = set(blocked_columns or ())
+    clean_df = _strip_blocked_columns(df, blocked)
+    clean_tables = {k: _strip_blocked_columns(v, blocked) for k, v in (tables or {}).items() if isinstance(v, pd.DataFrame)}
+    pdir_str = str(plot_dir) if plot_dir else None
+    if not use_subprocess:
+        return _exec_eda_in_namespace(code, clean_df, clean_tables, plot_dir=pdir_str)
+    with tempfile.TemporaryDirectory(prefix="codas_eda_") as tmpdir:
+        in_path = Path(tmpdir) / "in.pkl"
+        out_path = Path(tmpdir) / "out.pkl"
+        with in_path.open("wb") as fh:
+            pickle.dump((code, clean_df, clean_tables, pdir_str), fh, protocol=pickle.HIGHEST_PROTOCOL)
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-c", _EDA_SUBPROCESS_DRIVER, str(in_path), str(out_path)],
+                capture_output=True, text=True, timeout=timeout_s, check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise SandboxError(f"Outcome-blind EDA exceeded {timeout_s:g}s timeout") from exc
+        if not out_path.exists():
+            err_tail = (proc.stderr or "").strip().splitlines()[-1:] or [f"exit code {proc.returncode}"]
+            raise SandboxError(f"Outcome-blind EDA subprocess crashed: {err_tail[0][:200]}")
+        with out_path.open("rb") as fh:
+            status, payload = pickle.load(fh)
+    if status != "ok":
+        raise SandboxError(str(payload))
+    return payload
