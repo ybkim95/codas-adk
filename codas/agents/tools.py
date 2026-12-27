@@ -395,26 +395,97 @@ def record_literature_synthesis(synthesis_json: str, tool_context: ToolContext) 
 _MAX_EDA_CALLS = int(os.getenv("CODAS_MAX_OUTCOME_BLIND_EDA_CALLS", "40"))
 
 
-def _load_bounded_aux_table(raw_path: Any, *, max_rows: int = 120000) -> pd.DataFrame | None:
-    """Safely load a bounded sample of an auxiliary high-resolution/omics store for outcome-blind EDA."""
+def _count_consecutive_pairs(df: pd.DataFrame, id_col: str | None, time_col: str | None) -> int | None:
+    import numpy as np
+
+    if not id_col or not time_col or id_col not in df.columns or time_col not in df.columns:
+        return None
+    sub = df[[id_col, time_col]].dropna()
+    if len(sub) < 2:
+        return 0
+    t_num = pd.to_numeric(sub[time_col], errors="coerce")
+    if t_num.isna().all():
+        return None
+    sub = pd.DataFrame({"id": sub[id_col].to_numpy(), "t": t_num.to_numpy()}).dropna()
+    sub = sub.sort_values(["id", "t"], kind="mergesort")
+    same_id = sub["id"].to_numpy()[1:] == sub["id"].to_numpy()[:-1]
+    dt = np.diff(sub["t"].to_numpy())
+    return int(np.sum(same_id & (dt == 1)))
+
+
+def _load_bounded_aux_table_with_meta(
+    raw_path: Any, *, max_rows: int = 120000
+) -> tuple[pd.DataFrame | None, dict[str, Any] | None]:
+    """Safely load an auxiliary high-resolution/omics store for outcome-blind EDA.
+
+    When row-capped, subsamples WHOLE participants deterministically (never strided row slicing
+    ``iloc[::k]``, which destroys consecutive-day pairs) and returns separate full-table vs
+    sampled-table counts (rows, participants, consecutive pairs)."""
     s = str(raw_path or "").strip()
     if not s:
-        return None
+        return None, None
     low = s.lower()
     if any(tok in low for tok in ("holdout", "sealed", "share_b", "shareb")):
-        return None
+        return None, None
     p = Path(s)
     if not p.exists() or not p.is_file():
-        return None
+        return None, None
     try:
         df = pd.read_parquet(p) if p.suffix.lower() == ".parquet" else read_csv_dataset(p)
+        id_col = next((c for c in ("row", "person_id") if c in df.columns), None)
+        time_col = next((c for c in ("day", "night", "hour") if c in df.columns), None)
+        full_rows = int(len(df))
+        full_participants = int(df[id_col].nunique()) if id_col else None
+        full_consec = _count_consecutive_pairs(df, id_col, time_col)
+        sampling_mode = "full"
+
         if len(df) > max_rows:
-            # Deterministic stride subsample preserves temporal/cohort structure with zero randomness
-            step = max(1, len(df) // max_rows)
-            df = df.iloc[::step].head(max_rows).copy()
-        return df
+            if id_col is not None:
+                # Deterministic participant-complete sampling: keep EVERY observation of each selected participant
+                uniq_ids = pd.Index(df[id_col].dropna().unique()).sort_values().to_numpy()
+                counts = df.groupby(id_col).size().to_dict()
+                avg_per_p = max(1.0, full_rows / max(len(uniq_ids), 1))
+                target_n_p = max(1, int(max_rows // avg_per_p))
+                stride = max(1, len(uniq_ids) // max(target_n_p, 1))
+                ordered_ids = list(uniq_ids[::stride])
+                if len(ordered_ids) < len(uniq_ids):
+                    chosen_set = set(ordered_ids)
+                    ordered_ids.extend(x for x in uniq_ids if x not in chosen_set)
+                selected: list[Any] = []
+                acc = 0
+                for pid in ordered_ids:
+                    c = int(counts.get(pid, 0))
+                    if acc + c > max_rows and selected:
+                        continue
+                    selected.append(pid)
+                    acc += c
+                    if acc >= max_rows:
+                        break
+                df = df[df[id_col].isin(set(selected))].copy()
+                if time_col is not None:
+                    df = df.sort_values([id_col, time_col], kind="mergesort").reset_index(drop=True)
+                sampling_mode = "participant_complete"
+            else:
+                df = df.head(max_rows).copy()
+                sampling_mode = "row_head"
+
+        meta = {
+            "sampling_mode": sampling_mode,
+            "full_rows": full_rows,
+            "full_participants": full_participants,
+            "full_consecutive_pairs": full_consec,
+            "sampled_rows": int(len(df)),
+            "sampled_participants": int(df[id_col].nunique()) if id_col else None,
+            "sampled_consecutive_pairs": _count_consecutive_pairs(df, id_col, time_col),
+        }
+        return df, meta
     except Exception:  # noqa: BLE001
-        return None
+        return None, None
+
+
+def _load_bounded_aux_table(raw_path: Any, *, max_rows: int = 120000) -> pd.DataFrame | None:
+    df, _ = _load_bounded_aux_table_with_meta(raw_path, max_rows=max_rows)
+    return df
 
 
 def run_outcome_blind_eda(
@@ -461,6 +532,7 @@ def run_outcome_blind_eda(
     blocked.discard("")
 
     aux_tables: dict[str, pd.DataFrame] = {}
+    aux_table_meta: dict[str, dict[str, Any]] = {}
     aux_keys = (
         ("day", "day_signals_path"),
         ("hour", "hour_signals_path"),
@@ -470,9 +542,11 @@ def run_outcome_blind_eda(
         ("panel", "panel_csv_path"),
     )
     for key, state_key in aux_keys:
-        tbl = _load_bounded_aux_table(state.get(state_key))
+        tbl, tmeta = _load_bounded_aux_table_with_meta(state.get(state_key))
         if tbl is not None and not tbl.empty:
             aux_tables[key] = tbl
+            if tmeta is not None:
+                aux_table_meta[key] = mask_small_counts(tmeta) if aou_mode() else tmeta
 
     run_dir = str(state.get("output_dir") or state.get("run_dir") or "").strip()
     plot_dir = (Path(run_dir) / "eda_plots") if run_dir else (Path(path).parent / "eda_plots")
@@ -507,6 +581,7 @@ def run_outcome_blind_eda(
         "status": "ok",
         "question": str(question or "")[:220],
         "tables_available": sorted(aux_tables.keys()),
+        "aux_table_coverage": aux_table_meta,
         "metrics": res,
     }
     with _LOCK:

@@ -165,7 +165,11 @@ def _build_option_b1_multimodal_cohort(b1_root: Path, out_dir: Path) -> dict[str
             pooled_p = (grp[f"{src_st}_{dst_st}"].sum() / pooled_denom).clip(0.0, 1.0)
             obs_var = sleep_agg[f"sleep_rate_{src_st}_{dst_st}_std"] ** 2
             binom_noise_var = pooled_p * (1.0 - pooled_p) * sleep_agg[f"sleep_{src_st}_inv_denom_mean"]
-            sleep_agg[f"sleep_rate_{src_st}_{dst_st}_excess_sd"] = np.sqrt(np.maximum(0.0, obs_var - binom_noise_var))
+            # Unclipped signed excess variance (mean 0 under constant p across any denominator; avoids sqrt(max(0,.)) bias)
+            sleep_agg[f"sleep_rate_{src_st}_{dst_st}_excess_var"] = obs_var - binom_noise_var
+            sleep_agg[f"sleep_rate_{src_st}_{dst_st}_dispersion_ratio"] = (
+                obs_var / binom_noise_var.replace(0.0, np.nan)
+            ) - 1.0
     sleep_agg = sleep_agg.reset_index()
 
     # Merge anchor & flags (strictly pre-index covariates + incident major cardiometabolic endpoint AFTER idx+30d)
@@ -245,14 +249,36 @@ def _build_option_b1_multimodal_cohort(b1_root: Path, out_dir: Path) -> dict[str
     sleep_aux_path = out_dir / "share_a_sleep_markov_aux.parquet"
     sleep_aux.to_parquet(sleep_aux_path, index=False)
 
-    # Save anonymized cohort CSV (no person_id!)
+    # Save anonymized cohort CSV (no person_id!) + build manifest tying CSV & sleep_aux row alignment together
     cohort_clean = cohort.drop(columns=["person_id", *drop_leak], errors="ignore")
     csv_path = out_dir / "share_a_multimodal_cvd_hf.csv"
     cohort_clean.to_csv(csv_path, index=False)
 
+    import hashlib
+    manifest = {
+        "csv_name": csv_path.name,
+        "n_rows": int(len(cohort_clean)),
+        "n_cols": int(cohort_clean.shape[1]),
+        "n_events": int(cohort_clean["incident_cvd_hf"].sum()),
+        "n_admin_censored_events": n_admin_censored_events,
+        "n_dropped_unobserved_followup": n_dropped_unobserved,
+        "sleep_aux_name": sleep_aux_path.name,
+        "sleep_aux_rows": int(len(sleep_aux)),
+        "sleep_aux_participants": int(sleep_aux["row"].nunique()) if len(sleep_aux) else 0,
+        "sleep_aux_max_row": int(sleep_aux["row"].max()) if len(sleep_aux) else -1,
+        "sleep_aux_day_range": [int(sleep_aux["day"].min()), int(sleep_aux["day"].max())] if len(sleep_aux) else [],
+    }
+    manifest["cohort_build_sha256"] = hashlib.sha256(
+        json.dumps(manifest, sort_keys=True).encode("utf-8")
+    ).hexdigest()[:16]
+    manifest_path = out_dir / "cohort_manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
     return {
         "csv_path": str(csv_path),
         "sleep_signals_path": str(sleep_aux_path),
+        "manifest_path": str(manifest_path),
+        "cohort_build_sha256": manifest["cohort_build_sha256"],
         "n_rows": int(len(cohort_clean)),
         "n_cols": int(cohort_clean.shape[1]),
         "n_events": int(cohort_clean["incident_cvd_hf"].sum()),

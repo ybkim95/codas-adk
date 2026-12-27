@@ -1211,12 +1211,42 @@ def test_p0_cohort_admin_censoring_no_365_imputation_and_rem_binomial_noise_cont
     assert (df_out["followup_days"] <= 2500.0).all()
     assert 2500.0 in df_out["followup_days"].values
     assert int(df_out.loc[df_out["followup_days"] == 2500.0, "incident_cvd_hf"].iloc[0]) == 0
-    # Verify REM denominator & excess SD controls are present and distinguish valid nights from REM-denom nights
-    for col in ("sleep_rem_denom_nights", "sleep_rem_denom_mean", "sleep_rem_inv_denom_mean", "sleep_rate_rem_light_excess_sd"):
+    # Verify REM denominator & unbiased signed excess_var / dispersion_ratio controls are present
+    for col in ("sleep_rem_denom_nights", "sleep_rem_denom_mean", "sleep_rem_inv_denom_mean",
+                "sleep_rate_rem_light_excess_var", "sleep_rate_rem_light_dispersion_ratio"):
         assert col in df_out.columns, f"Missing {col}"
+    assert Path(meta["manifest_path"]).exists()
+    man = json.loads(Path(meta["manifest_path"]).read_text(encoding="utf-8"))
+    assert man["n_rows"] == 3 and man["sleep_aux_max_row"] < 3
     # p4 (row with followup=600) had 2 valid nights but only 1 night with REM denom > 0
     r_p4 = df_out.loc[df_out["followup_days"] == 600.0].iloc[0]
     assert r_p4["sleep_valid_nights"] == 2.0 and r_p4["sleep_rem_denom_nights"] == 1.0
+
+
+def test_p0_aux_table_participant_complete_sampling_preserves_consecutive_days_and_unbiased_excess_var(tmp_path):
+    # 1. Participant-complete bounded sampling MUST preserve consecutive day pairs (never iloc[::k]!)
+    rows = []
+    for p in range(60):
+        for d in range(-30, 0):  # 30 consecutive nights per participant = 1800 rows total
+            rows.append({"row": p, "day": d, "asleep": 420.0})
+    pq = tmp_path / "sleep_aux.parquet"
+    pd.DataFrame(rows).to_parquet(pq, index=False)
+
+    sampled, meta = tools._load_bounded_aux_table_with_meta(str(pq), max_rows=600)
+    assert sampled is not None and meta is not None
+    assert meta["sampling_mode"] == "participant_complete"
+    assert meta["full_rows"] == 1800 and meta["full_participants"] == 60 and meta["full_consecutive_pairs"] == 60 * 29
+    assert meta["sampled_rows"] <= 600 and meta["sampled_participants"] == 20
+    assert meta["sampled_consecutive_pairs"] == 20 * 29, "Every sampled participant must retain 100% of consecutive nights"
+
+    # 2. Signed unclipped excess_var has ~0 expectation under constant p=0.04 at both denom=20 and denom=400
+    rng = np.random.default_rng(155)
+    for n_opp in (20, 400):
+        a = rng.binomial(n_opp, 0.04, (20000, 56)) / n_opp
+        pooled_p = a.mean(axis=1)
+        excess_var = a.var(axis=1, ddof=1) - pooled_p * (1.0 - pooled_p) / n_opp
+        assert abs(float(excess_var.mean())) < 5e-5, f"Signed excess_var biased at N={n_opp}: {excess_var.mean()}"
+
 
 
 

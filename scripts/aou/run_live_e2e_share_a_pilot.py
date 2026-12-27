@@ -74,6 +74,23 @@ async def _run_pilot(
         )
     n_events_total = int(pd.to_numeric(hdr_df[target_column], errors="coerce").fillna(0).sum())
     n_censored_total = int(len(hdr_df) - n_events_total)
+    # Verify cohort CSV <-> sleep auxiliary table row alignment & build manifest version
+    if sleep_signals_path is not None and sleep_signals_path.exists():
+        sl_hdr = pd.read_parquet(sleep_signals_path, columns=["row", "day"])
+        if len(sl_hdr) > 0:
+            if int(sl_hdr["row"].min()) < 0 or int(sl_hdr["row"].max()) >= len(hdr_df):
+                raise RuntimeError(
+                    f"PREFLIGHT FAILED: sleep_aux row range [{int(sl_hdr['row'].min())}, {int(sl_hdr['row'].max())}] "
+                    f"out of bounds for cohort n_rows={len(hdr_df)}."
+                )
+        man_path = csv_path.parent / "cohort_manifest.json"
+        if man_path.exists():
+            man = json.loads(man_path.read_text(encoding="utf-8"))
+            if int(man.get("n_rows", -1)) != len(hdr_df) or int(man.get("sleep_aux_rows", -1)) != len(sl_hdr):
+                raise RuntimeError(
+                    f"PREFLIGHT FAILED: cohort_manifest.json mismatch (manifest n_rows={man.get('n_rows')}, "
+                    f"sleep_aux_rows={man.get('sleep_aux_rows')} vs actual {len(hdr_df)}, {len(sl_hdr)})."
+                )
 
     out_dir.mkdir(parents=True, exist_ok=True)
     # Work on a run-local copy so synthesize_phenotype never mutates the source cohort CSV across runs.
