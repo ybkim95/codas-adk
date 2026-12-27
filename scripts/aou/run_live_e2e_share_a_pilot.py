@@ -54,8 +54,20 @@ async def _run_pilot(
     if day_signals_path is not None:
         _assert_share_a_safe(day_signals_path)
 
+    import pandas as pd
     from codas.agents import agent as agent_mod
     from codas.aou.privacy import mask_small_counts, mask_small_counts_in_text
+
+    # Strict schema & leakage preflight BEFORE creating any session or calling any model
+    hdr_df = pd.read_csv(csv_path, usecols=[target_column, survival_time_column, *confounders])
+    all_cols = list(pd.read_csv(csv_path, nrows=0).columns)
+    missing_req = [c for c in (target_column, survival_time_column, *confounders) if c not in all_cols]
+    if missing_req:
+        raise RuntimeError(f"PREFLIGHT FAILED: required design column(s) missing from {csv_path.name}: {missing_req}")
+    if "has_specimen_active_day" in all_cols:
+        raise RuntimeError("PREFLIGHT FAILED: post-index leakage column 'has_specimen_active_day' must be removed from cohort CSV before discovery.")
+    n_events_total = int(pd.to_numeric(hdr_df[target_column], errors="coerce").fillna(0).sum())
+    n_censored_total = int(len(hdr_df) - n_events_total)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     trace_path = out_dir / "trace.jsonl"
@@ -64,6 +76,7 @@ async def _run_pilot(
     initial_state: dict[str, Any] = {
         "csv_path": str(csv_path),
         "survival_time_column": survival_time_column,
+        "adjusted_screen": True,
         "output_dir": str(out_dir),
         "checkpoint_path": str(ckpt_path),
         "literature_cache": str(out_dir / "literature_cache.jsonl"),
@@ -238,6 +251,17 @@ async def _run_pilot(
         "agent_event_counts": dict(agent_event_counts),
         "agent_timings": agent_timings,
         "target_column": st.get("target_column"),
+        "survival_time_column": st.get("survival_time_column"),
+        "adjusted_screen": bool(st.get("adjusted_screen")),
+        "censoring_summary": {
+            "n_total": len(hdr_df),
+            "n_events": n_events_total,
+            "n_censored": n_censored_total,
+            "cox_analyses_count": sum(
+                1 for a in (st.get("analyses") or [])
+                if isinstance(a, dict) and "cox" in str((a.get("result") or {}).get("model") or a.get("tool") or "").lower()
+            ),
+        },
         "confounder_columns": st.get("confounder_columns") or [],
         "rounds_completed": len(st.get("rounds") or []),
         "convergence_trajectory": st.get("convergence_trajectory") or [],
@@ -319,8 +343,11 @@ def main() -> None:
         default=str(Path.home() / "codas_v10_fresh_20261225" / "e2e_share_a_pilot"),
     )
     parser.add_argument("--target", default="incident_cvd_hf")
-    parser.add_argument("--time-col", default="survival_time_days")
-    parser.add_argument("--confounders", default="age,sex_male,bmi,htn_base,t2d_base,ckd_base,copd_base,ehr_visits_pre")
+    parser.add_argument("--time-col", default="followup_days")
+    parser.add_argument(
+        "--confounders",
+        default="baseline_htn,baseline_t2d,baseline_ckd,baseline_copd,prior_ehr_visits_1y,wear_valid_days",
+    )
     parser.add_argument("--max-rounds", type=int, default=4)
     args = parser.parse_args()
 

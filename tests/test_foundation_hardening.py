@@ -708,3 +708,83 @@ def test_callbacks_refund_turn_budget_recovery_hint_and_circuit_breaker():
     for _ in range(3):
         last_out = callbacks.after_tool_logger(cb_tool, {"code": "bad"}, tc_cb, {"error": "boom"})
     assert isinstance(last_out, dict) and last_out.get("do_not_retry") is True and "circuit_breaker" in last_out
+
+
+# ---------------------------------------------------------------------------
+# 5. P0 Integrity Guards (Codex Audit): time-role blinding, no silent timeless
+#    fallback, pre-exclusion memo quarantine, no post-index specimen / mixed manifest
+# ---------------------------------------------------------------------------
+
+def test_p0_time_column_and_survival_time_blocked_in_eda_and_missing_design_errors(tmp_path):
+    rng = np.random.default_rng(101)
+    n = 120
+    df = pd.DataFrame({
+        "row": np.arange(n),
+        "person_id": [f"P{i}" for i in range(n)],
+        "x": rng.normal(size=n),
+        "age": rng.normal(55, 10, size=n),
+        "followup_days": rng.uniform(50, 1000, size=n),
+        "event": rng.integers(0, 2, size=n),
+    })
+    csv_path = tmp_path / "surv.csv"
+    df.to_csv(csv_path, index=False)
+
+    # 1. Both time_column AND survival_time_column MUST be physically stripped from run_outcome_blind_eda
+    ctx_eda = _Ctx({
+        "csv_path": str(csv_path),
+        "target_column": "event",
+        "time_column": "followup_days",
+        "survival_time_column": "",
+    })
+    out_leak = tools.run_outcome_blind_eda(
+        name="check_time_leak",
+        question="Try reading followup_days",
+        code="def explore(df, tables):\n    return {'has_fu': int('followup_days' in df.columns), 'n': int(len(df))}",
+        tool_context=ctx_eda,
+    )
+    assert out_leak.get("outcome_blind_verified") is True
+    assert out_leak.get("stripped_columns_count") == 2
+    assert ctx_eda.state["deep_eda_ledger"][-1]["metrics"]["has_fu"] == 0
+
+    # 2. Missing survival_time_column MUST hard-error in set_target, _analysis_setup, AND run_discovery_round
+    ctx_missing = _Ctx({"csv_path": str(csv_path), "survival_time_column": "nonexistent_survival_time"})
+    res_set = tools.set_target("event", ctx_missing, participant_id_column="person_id", confounder_columns_csv="age")
+    assert "error" in res_set and "missing" in res_set["error"].lower()
+
+    ctx_bad_anl = _Ctx({
+        "csv_path": str(csv_path),
+        "target_column": "event",
+        "survival_time_column": "nonexistent_survival_time",
+        "confounder_columns": ["age"],
+    })
+    with pytest.raises(tools._Refused):
+        tools._analysis_setup(ctx_bad_anl)
+
+    res_disc = tools.run_discovery_round(ctx_bad_anl)
+    assert "error" in res_disc and "refusing timeless fallback" in res_disc["error"].lower()
+
+    # 3. exclude_features MUST quarantine pre-exclusion data_memo / deep_eda_summary lines mentioning excluded col
+    ctx_ex = _Ctx({
+        "csv_path": str(csv_path),
+        "target_column": "event",
+        "data_memo": "Summary:\n- x has mean 0.1\n- followup_days correlates with events",
+        "deep_eda_summary": "- [EDA1] followup_days min=50\n- [EDA2] x std=1.0",
+    })
+    ex_out = tools.exclude_features("followup_days", "post-index follow-up duration", ctx_ex)
+    assert "followup_days" in ex_out["newly_excluded"]
+    assert ctx_ex.state["pre_exclusion_memo_quarantined"] is True
+    assert "QUARANTINED PRE-EXCLUSION MEMO" in ctx_ex.state["data_memo"]
+    assert "correlates with events" not in ctx_ex.state["data_memo"]
+    assert "followup_days min=50" not in ctx_ex.state["deep_eda_summary"]
+
+
+def test_p0_aou_scripts_block_specimen_leak_and_mixed_omics_manifest():
+    repo = Path(__file__).resolve().parents[1]
+    phase_a_src = (repo / "scripts" / "aou" / "run_live_phase_a_pi_benchmark.py").read_text(encoding="utf-8")
+    pilot_src = (repo / "scripts" / "aou" / "run_live_e2e_share_a_pilot.py").read_text(encoding="utf-8")
+    assert "proteomics/manifest.tsv" not in phase_a_src
+    assert 'base["has_specimen_active_day"]' not in phase_a_src
+    assert '"adjusted_screen": True' in phase_a_src
+    assert '"adjusted_screen": True' in pilot_src
+    assert '--time-col", default="followup_days"' in pilot_src
+

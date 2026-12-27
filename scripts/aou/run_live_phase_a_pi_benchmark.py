@@ -179,7 +179,7 @@ def _build_option_b1_multimodal_cohort(b1_root: Path, out_dir: Path) -> dict[str
     base["baseline_ckd"] = base["person_id"].isin(prevalent_ckd).astype(int)
     base["baseline_copd"] = base["person_id"].isin(prevalent_copd).astype(int)
     base["prior_ehr_visits_1y"] = pd.to_numeric(base["prior_n"], errors="coerce").fillna(0.0)
-    base["has_specimen_active_day"] = (pd.to_numeric(base["same_day_active"], errors="coerce").fillna(0.0) > 0).astype(int)
+    # NOTE: Do NOT include has_specimen_active_day — option_b_recovery.py same_day_active lacks baseline date cap (specimen_date <= idx).
 
     # Restrict to baseline-CVD-free participants with EHR linkage for prospective incident CVD/HF discovery
     cohort = base[(~base["person_id"].isin(prevalent_cvd)) & (base["has_ehr_data"] == 1)].copy()
@@ -191,17 +191,13 @@ def _build_option_b1_multimodal_cohort(b1_root: Path, out_dir: Path) -> dict[str
     cohort["followup_days"] = pd.Series(followup, index=cohort.index).clip(lower=1.0, upper=2500.0)
     cohort = cohort[cohort["followup_days"] >= 31.0].copy()
 
-    # Check Olink proteomics overlap count (strictly Share-A IDs, outcome-blind)
-    olink_manifest = Path("/home/jupyter/workspace/vwb-aou-datasets-controlled-v9/v9/multiomics/proteomics/manifest.tsv")
-    olink_overlap = 0
-    if olink_manifest.exists():
-        om = pd.read_csv(olink_manifest, sep="\t", usecols=["research_id"])
-        om_ids = pd.to_numeric(om["research_id"], errors="coerce").dropna().astype(np.int64)
-        olink_overlap = int(cohort["person_id"].isin(set(om_ids)).sum())
+    # Strict Share-A isolation: NEVER read mixed-share (Share A + Share B) multi-omics manifest files.
+    olink_overlap = None
 
     # Drop raw date/ID/post-index leakage columns before saving discovery CSV (row-indexed, zero person_id in CSV)
     drop_leak = [
         "idx", "follow_n", "last_visit", "first_visit", "death_dt", "same_day_active", "specimen_days",
+        "has_specimen_active_day",
         "has_ehr_data", "has_fitbit", "has_fitbit_heart_rate_intraday", "has_fitbit_steps_intraday",
         "has_fitbit_sleep_level", "has_whole_genome_variant", "has_lr_whole_genome_variant", "has_array_data",
         "early_n", "late_n", "prior_n",
@@ -255,6 +251,7 @@ async def _run_phase_a_live(
     initial_state: dict[str, Any] = {
         "csv_path": csv_path,
         "survival_time_column": survival_time_column,
+        "adjusted_screen": True,
         "output_dir": str(out_dir),
         "checkpoint_path": str(out_dir / "phase_a_checkpoint.json"),
         "literature_cache": str(out_dir / "literature_cache.jsonl"),
@@ -411,9 +408,9 @@ def main() -> None:
             "volume/SD/wear; baseline HTN/T2D/CKD/COPD & EHR visit counts).\n"
             f"- Auxiliary `tables['sleep']` (`sleep_signals_path`): {meta['sleep_aux_nights']} person-nights of 30s "
             "sleep-stage Markov transitions (awakenings, asleep/awake epochs, all 16 state transitions).\n"
-            f"- AoU v9 Controlled Tier Multi-Omics Context (downstream mechanistic/causal triangulation available in Phase B/D): "
-            f"Olink Explore HT 5,420 plasma proteins (Share-A overlap with this Fitbit cohort: ~{meta['olink_overlap_share_a']} "
-            "participants) + precomputed multi-ancestry SuSiE fine-mapped cis-pQTLs & blood RNA-seq eQTLs."
+            "- AoU v9 Controlled Tier Multi-Omics Context (downstream mechanistic/causal triangulation available in Phase B/D; "
+            "mixed-share omics manifests are NEVER read during Share-A cohort assembly): "
+            "Olink Explore HT 5,420 plasma proteins + precomputed multi-ancestry SuSiE fine-mapped cis-pQTLs & blood RNA-seq eQTLs."
         )
         res = asyncio.run(_run_phase_a_live(
             csv_path=meta["csv_path"],

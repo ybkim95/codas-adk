@@ -451,6 +451,7 @@ def run_outcome_blind_eda(
     blocked = {
         str(state.get("target_column") or "").strip(),
         str(state.get("survival_time_column") or "").strip(),
+        str(state.get("time_column") or "").strip(),
         str(state.get("competing_event_column") or "").strip(),
         *(str(c).strip() for c in (state.get("excluded_columns") or [])),
         *(str(c).strip() for c in (state.get("outcome_columns") or [])),
@@ -698,7 +699,26 @@ def set_target(
     tool_context.state["base_confounders"] = list(confs)
     path = _resolve_csv_path(tool_context.state.get("csv_path"), "")
     if path is not None and path.exists():  # names only, for agents that no longer see the profile
-        tool_context.state["dataset_columns"] = list(pd.read_csv(path, nrows=0).columns)
+        cols_list = list(pd.read_csv(path, nrows=0).columns)
+        cols_set = set(cols_list)
+        missing_roles = []
+        for role_name, col_val in (
+            ("target_column", target_column.strip()),
+            ("participant_id_column", participant_id_column.strip()),
+            ("time_column", time_column.strip()),
+            ("survival_time_column", str(tool_context.state.get("survival_time_column") or "").strip()),
+            ("competing_event_column", str(tool_context.state.get("competing_event_column") or "").strip()),
+        ):
+            if col_val and col_val not in cols_set:
+                missing_roles.append(f"{role_name}={col_val!r}")
+        if missing_roles:
+            return {
+                "error": (
+                    "Refused set_target: configured design column(s) missing from dataset: "
+                    + ", ".join(missing_roles)
+                )
+            }
+        tool_context.state["dataset_columns"] = cols_list
         _record_dossier(tool_context.state, path)
     return {
         "target_column": target_column,
@@ -767,6 +787,21 @@ def declare_confounders(confounder_columns_csv: str, tool_context: ToolContext, 
     if added and tool_context.state.get("rounds"):
         # Rounds already ran without these; the loop must test the adjusted design before stopping.
         tool_context.state["design_revision"] = int(tool_context.state.get("design_revision") or 0) + 1
+    # Separate/quarantine any pre-exclusion data_memo or EDA text mentioning newly excluded leakage columns
+    if accepted:
+        q_note = f"[QUARANTINED PRE-EXCLUSION MEMO: columns excluded after initial EDA: {', '.join(accepted)} — do NOT cite prior stats for these columns]"
+        prior_memo = str(tool_context.state.get("data_memo") or "")
+        if prior_memo and any(col in prior_memo for col in accepted):
+            tool_context.state["pre_exclusion_data_memo_archive"] = prior_memo
+            tool_context.state["data_memo"] = f"{q_note}\n\n" + "\n".join(
+                ln for ln in prior_memo.splitlines() if not any(col in ln for col in accepted)
+            )
+        prior_eda = str(tool_context.state.get("deep_eda_summary") or "")
+        if prior_eda and any(col in prior_eda for col in accepted):
+            tool_context.state["deep_eda_summary"] = f"{q_note}\n\n" + "\n".join(
+                ln for ln in prior_eda.splitlines() if not any(col in ln for col in accepted)
+            )
+        tool_context.state["pre_exclusion_memo_quarantined"] = True
     if added:
         log = list(tool_context.state.get("confounder_log") or [])
         log.append({"columns": added, "reason": (reason or "").strip(),
@@ -835,6 +870,21 @@ def exclude_features(columns_csv: str, reason: str, tool_context: ToolContext) -
     log.append({"columns": accepted, "reason": reason.strip(), "after_round": len(tool_context.state.get("rounds") or [])})
     tool_context.state["exclusion_log"] = log
     tool_context.state["design_revision"] = int(tool_context.state.get("design_revision") or 0) + 1
+    # Separate/quarantine any pre-exclusion data_memo or EDA text mentioning newly excluded leakage columns
+    if accepted:
+        q_note = f"[QUARANTINED PRE-EXCLUSION MEMO: columns excluded after initial EDA: {', '.join(accepted)} — do NOT cite prior stats for these columns]"
+        prior_memo = str(tool_context.state.get("data_memo") or "")
+        if prior_memo and any(col in prior_memo for col in accepted):
+            tool_context.state["pre_exclusion_data_memo_archive"] = prior_memo
+            tool_context.state["data_memo"] = f"{q_note}\n\n" + "\n".join(
+                ln for ln in prior_memo.splitlines() if not any(col in ln for col in accepted)
+            )
+        prior_eda = str(tool_context.state.get("deep_eda_summary") or "")
+        if prior_eda and any(col in prior_eda for col in accepted):
+            tool_context.state["deep_eda_summary"] = f"{q_note}\n\n" + "\n".join(
+                ln for ln in prior_eda.splitlines() if not any(col in ln for col in accepted)
+            )
+        tool_context.state["pre_exclusion_memo_quarantined"] = True
     return {
         "excluded_columns": excluded,
         "newly_excluded": accepted,
@@ -1017,12 +1067,19 @@ def run_discovery_round(tool_context: ToolContext, csv_path: str = "", target_co
         max_ratio_features=ratio_features,
         validation_resamples=resamples,
         covariate_imputations=int(tool_context.state.get("covariate_imputations") or 0),
-        # The screen ranks the way the holdout tests: adjusted for the confounders, and for a time to event
-        # with a Cox model on the follow-up time (on when the runner asks for it).
-        screen_adjust=bool(tool_context.state.get("adjusted_screen")),
-        survival_time_column=(str(tool_context.state.get("survival_time_column") or "").strip() or None
-                              if tool_context.state.get("adjusted_screen") else None),
+        # The screen ranks the way the holdout tests: adjusted for confounders, and whenever a survival
+        # follow-up time column is declared, ALWAYS run Cox survival screening (never silently drop to timeless).
+        screen_adjust=bool(tool_context.state.get("adjusted_screen") or str(tool_context.state.get("survival_time_column") or "").strip()),
+        survival_time_column=(str(tool_context.state.get("survival_time_column") or "").strip() or None),
     )
+    surv_req = str(tool_context.state.get("survival_time_column") or "").strip()
+    if surv_req:
+        hdr_cols = set(pd.read_csv(path, nrows=0).columns)
+        if surv_req not in hdr_cols:
+            return {
+                "error": f"Configured survival_time_column {surv_req!r} is missing from {path.name}; refusing timeless fallback.",
+                "round": round_index,
+            }
     # A bad target/role choice makes the engine raise rather than crash the loop; return a recoverable
     # error so the agent can revise the design and retry.
     try:
@@ -1924,10 +1981,14 @@ def _analysis_setup(tool_context: ToolContext) -> tuple[pd.DataFrame, dict[str, 
     frame = _read_csv_cached(path)
     time = str(state.get("survival_time_column") or "").strip() or None
     if time and time not in frame.columns:
-        time = None
+        raise _Refused(
+            f"Configured survival_time_column {time!r} is not in dataset columns; refusing silent timeless fallback."
+        )
     competing = str(state.get("competing_event_column") or "").strip() or None
     if competing and competing not in frame.columns:
-        competing = None
+        raise _Refused(
+            f"Configured competing_event_column {competing!r} is not in dataset columns; refusing silent fallback."
+        )
     excluded = set(state.get("excluded_columns") or [])
     design = {
         "target": target, "time": time, "competing": competing,
