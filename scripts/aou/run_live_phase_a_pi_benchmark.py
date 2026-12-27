@@ -109,8 +109,9 @@ def _build_option_b1_multimodal_cohort(b1_root: Path, out_dir: Path) -> dict[str
                 continue
             pooled_p = (grp[f"{src_st}_{dst_st}"].sum() / pooled_denom).clip(0.0, 1.0)
             obs_var = sleep_agg[f"sleep_rate_{src_st}_{dst_st}_std"] ** 2
-            binom_noise_var = pooled_p * (1.0 - pooled_p) * sleep_agg[f"sleep_{src_st}_inv_denom_mean"]
-            # Unclipped signed excess variance (mean 0 under constant p across any denominator; avoids sqrt(max(0,.)) bias)
+            # Finite-sample N/(N-1) plug-in correction on pooled_p*(1-pooled_p); note NOT assumed exact under heterogeneous n_t or serial dependence
+            bessel_n = pooled_denom / (pooled_denom - 1.0).replace(0.0, np.nan)
+            binom_noise_var = (pooled_p * (1.0 - pooled_p) * bessel_n) * sleep_agg[f"sleep_{src_st}_inv_denom_mean"]
             sleep_agg[f"sleep_rate_{src_st}_{dst_st}_excess_var"] = obs_var - binom_noise_var
             sleep_agg[f"sleep_rate_{src_st}_{dst_st}_dispersion_ratio"] = (
                 obs_var / binom_noise_var.replace(0.0, np.nan)

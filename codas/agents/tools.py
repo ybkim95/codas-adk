@@ -2198,10 +2198,33 @@ def verify_evidence_id_integrity(analyses: list[dict[str, Any]]) -> dict[str, An
     }
 
 
+def _gate_m_receipt_for_feature(state: dict[str, Any], feature: str) -> dict[str, Any] | None:
+    """Return Gate M measurement validity receipt for a synthesized feature, if present."""
+    feat = str(feature or "").strip()
+    if not feat.startswith(("syn_", "phen_", "dsl_")):
+        return None
+    for s in (state.get("synthesized_phenotypes") or []):
+        if isinstance(s, dict) and s.get("column") == feat:
+            return s.get("measurement_validity_gate") if isinstance(s.get("measurement_validity_gate"), dict) else {}
+    return {"status": "MISSING_RECEIPT"}
+
+
 def _record(tool_context: ToolContext, tool: str, args: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     import hashlib
 
     result = _json_safe(_sig(result))
+    feat_arg = str((args or {}).get("feature") or (result.get("feature") if isinstance(result, dict) else "") or "").strip()
+    if isinstance(result, dict) and feat_arg:
+        gm = _gate_m_receipt_for_feature(tool_context.state, feat_arg)
+        if gm is not None:
+            gm_st = str(gm.get("status") or "MISSING_RECEIPT")
+            passed_gm = gm_st in {"PASS", "PASS_STATIC_RELIABILITY"}
+            result = {
+                **result,
+                "gate_m_status": gm_st,
+                "gate_m_passed": passed_gm,
+                **({"evidence_scope": "EXPLORATORY_ONLY_UNVERIFIED_MEASUREMENT"} if not passed_gm else {}),
+            }
     res_sha = hashlib.sha256(json.dumps(result, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
     with _LOCK:
         prev = list(tool_context.state.get("analyses") or [])
@@ -2826,6 +2849,16 @@ def update_working_hypothesis(
                 return {
                     "error": f"Ambiguous evidence_ref blocked: {bad_refs} map to multiple distinct analysis hashes; re-run or cite an unambiguous analysis_id.",
                     "collided_ids": bad_refs,
+                }
+        if str(new_status or "").strip().upper() == "SUPPORTED":
+            gm = _gate_m_receipt_for_feature(tool_context.state, feature)
+            if gm is not None and str(gm.get("status") or "") not in {"PASS", "PASS_STATIC_RELIABILITY"}:
+                return {
+                    "error": (
+                        f"Gate M enforcement: synthesized feature {feature!r} lacks a passing measurement-validity receipt "
+                        f"(gate_m_status={gm.get('status')!r}). Keep as EXPLORATORY_ONLY / UNDER_TEST / CHALLENGED until Gate M passes."
+                    ),
+                    "gate_m_status": gm.get("status"),
                 }
         res = hypothesis_lifecycle.update_belief(
             tool_context.state,

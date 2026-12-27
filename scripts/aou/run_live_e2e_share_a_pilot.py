@@ -91,12 +91,23 @@ async def _run_pilot(
         return h.hexdigest()
 
     # Mandatory cohort_manifest.json with full file-level SHA-256 verification (blocks missing manifest, row reversal, substitution, mixed builds)
+    ALLOWED_BUILD_VERSIONS = {"v10.5-strict-share-a-no-b1-minute"}
+    t_vals = pd.to_numeric(hdr_df[target_column], errors="coerce")
+    if t_vals.isna().any() or not set(t_vals.astype(float).unique()).issubset({0.0, 1.0}):
+        raise RuntimeError(f"PREFLIGHT FAILED: target column '{target_column}' must be strictly finite binary {{0, 1}}.")
+    fu_vals = pd.to_numeric(hdr_df[survival_time_column], errors="coerce")
+    if fu_vals.isna().any() or (fu_vals < 31.0).any() or (fu_vals > 2500.0).any():
+        raise RuntimeError(
+            f"PREFLIGHT FAILED: survival time '{survival_time_column}' must be finite and within [31.0, 2500.0] "
+            f"(observed min={fu_vals.min()}, max={fu_vals.max()}, na={int(fu_vals.isna().sum())})."
+        )
     man_path = csv_path.parent / "cohort_manifest.json"
     if not man_path.exists():
         raise RuntimeError(f"PREFLIGHT FAILED: required cohort_manifest.json missing alongside {csv_path.name}.")
     man = json.loads(man_path.read_text(encoding="utf-8"))
-    if not str(man.get("build_version") or "").strip():
-        raise RuntimeError("PREFLIGHT FAILED: cohort_manifest.json missing build_version.")
+    bver = str(man.get("build_version") or "").strip()
+    if bver not in ALLOWED_BUILD_VERSIONS:
+        raise RuntimeError(f"PREFLIGHT FAILED: disallowed cohort_manifest.json build_version={bver!r} (allowed={sorted(ALLOWED_BUILD_VERSIONS)}).")
     actual_csv_sha = _sha256_file_preflight(csv_path)
     if not man.get("csv_sha256") or actual_csv_sha != man.get("csv_sha256"):
         raise RuntimeError(
@@ -105,7 +116,9 @@ async def _run_pilot(
         )
     if int(man.get("n_rows", -1)) != len(hdr_df):
         raise RuntimeError(f"PREFLIGHT FAILED: manifest n_rows={man.get('n_rows')} != actual {len(hdr_df)}.")
-    if sleep_signals_path is not None and sleep_signals_path.exists():
+    if sleep_signals_path is not None or man.get("sleep_aux_sha256"):
+        if sleep_signals_path is None or not sleep_signals_path.exists():
+            raise RuntimeError(f"PREFLIGHT FAILED: required sleep auxiliary parquet missing: {sleep_signals_path}.")
         actual_sleep_sha = _sha256_file_preflight(sleep_signals_path)
         if not man.get("sleep_aux_sha256") or actual_sleep_sha != man.get("sleep_aux_sha256"):
             raise RuntimeError(
@@ -115,21 +128,27 @@ async def _run_pilot(
         if int(man.get("sleep_aux_rows", -1)) != len(sl_hdr):
             raise RuntimeError(f"PREFLIGHT FAILED: manifest sleep_aux_rows={man.get('sleep_aux_rows')} != actual {len(sl_hdr)}.")
         if len(sl_hdr) > 0:
-            if int(sl_hdr["row"].min()) < 0 or int(sl_hdr["row"].max()) >= len(hdr_df):
+            r_num = pd.to_numeric(sl_hdr["row"], errors="coerce")
+            d_num = pd.to_numeric(sl_hdr["day"], errors="coerce")
+            if r_num.isna().any() or d_num.isna().any() or not (r_num % 1 == 0).all() or not (d_num % 1 == 0).all():
+                raise RuntimeError("PREFLIGHT FAILED: sleep_aux 'row' and 'day' must be finite non-null integers.")
+            r_int = r_num.astype(int)
+            d_int = d_num.astype(int)
+            if int(r_int.min()) < 0 or int(r_int.max()) >= len(hdr_df):
                 raise RuntimeError(
-                    f"PREFLIGHT FAILED: sleep_aux row range [{int(sl_hdr['row'].min())}, {int(sl_hdr['row'].max())}] "
+                    f"PREFLIGHT FAILED: sleep_aux row range [{int(r_int.min())}, {int(r_int.max())}] "
                     f"out of bounds for cohort n_rows={len(hdr_df)}."
                 )
-            if int(sl_hdr["day"].max()) > -1:
-                raise RuntimeError(f"PREFLIGHT FAILED: post-index sleep day max={int(sl_hdr['day'].max())} > -1.")
+            if int(d_int.max()) > -1:
+                raise RuntimeError(f"PREFLIGHT FAILED: post-index sleep day max={int(d_int.max())} > -1.")
             if sl_hdr.duplicated(subset=["row", "day"]).any():
                 raise RuntimeError("PREFLIGHT FAILED: duplicate (row, day) in sleep_aux.")
             if "sleep_valid_nights" in all_cols:
-                svn = pd.to_numeric(pd.read_csv(csv_path, usecols=["sleep_valid_nights"])["sleep_valid_nights"], errors="coerce")
-                aux_cnt = sl_hdr.groupby("row").size()
-                mism = int(sum(1 for r, c in aux_cnt.items() if not pd.notna(svn.iloc[int(r)]) or int(round(float(svn.iloc[int(r)]))) != int(c)))
+                svn = pd.to_numeric(pd.read_csv(csv_path, usecols=["sleep_valid_nights"])["sleep_valid_nights"], errors="coerce").fillna(0).round().astype(int)
+                aux_cnt = r_int.value_counts().reindex(range(len(hdr_df)), fill_value=0).astype(int)
+                mism = int((svn.to_numpy() != aux_cnt.to_numpy()).sum())
                 if mism > 0:
-                    raise RuntimeError(f"PREFLIGHT FAILED: {mism} row(s) misaligned between CSV sleep_valid_nights and sleep_aux.")
+                    raise RuntimeError(f"PREFLIGHT FAILED: {mism} row(s) misaligned between CSV sleep_valid_nights and sleep_aux (full 0..N-1 reindex).")
 
     out_dir.mkdir(parents=True, exist_ok=True)
     # Work on a run-local copy so synthesize_phenotype never mutates the source cohort CSV across runs.
