@@ -75,14 +75,17 @@ def _e_value_from_rho(rho: float, se: float | None = None) -> dict[str, float | 
 
 
 def decision_curve(y_true: np.ndarray, prob: np.ndarray,
-                   thresholds: list[float] | None = None) -> dict[str, Any]:
-    """Vickers & Elkin (2006) Decision Curve Analysis: Net Benefit across clinical risk thresholds."""
-    ok = np.isfinite(y_true) & np.isfinite(prob)
-    y, p = (y_true[ok] > 0.5).astype(int), np.clip(prob[ok], 1e-6, 1 - 1e-6)
+                   thresholds: list[float] | None = None,
+                   sample_weight: np.ndarray | None = None) -> dict[str, Any]:
+    """Vickers & Elkin (2006) Decision Curve Analysis: IPCW-capable Net Benefit across clinical risk thresholds."""
+    sw_in = np.ones(len(y_true), dtype=float) if sample_weight is None else np.asarray(sample_weight, dtype=float)
+    ok = np.isfinite(y_true) & np.isfinite(prob) & np.isfinite(sw_in) & (sw_in > 0)
+    y, p, sw = (y_true[ok] > 0.5).astype(int), np.clip(prob[ok], 1e-6, 1 - 1e-6), sw_in[ok]
     n = len(y)
-    if n < 20 or y.sum() == 0 or y.sum() == n:
+    total_w = float(np.sum(sw))
+    if n < 20 or total_w <= 0 or y.sum() == 0 or y.sum() == n:
         return {"thresholds": [], "note": "insufficient events for decision curve analysis"}
-    prev = float(y.mean())
+    prev = float(np.sum(sw * y) / total_w)
     if thresholds is None:
         grid = sorted({round(float(np.clip(prev * m, 0.01, 0.85)), 3) for m in (0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0)})
     else:
@@ -91,9 +94,9 @@ def decision_curve(y_true: np.ndarray, prob: np.ndarray,
     for pt in grid:
         w = pt / (1.0 - pt)
         pred_pos = p >= pt
-        tp = float(np.sum(pred_pos & (y == 1)))
-        fp = float(np.sum(pred_pos & (y == 0)))
-        nb_model = (tp / n) - (fp / n) * w
+        tp = float(np.sum(sw[pred_pos & (y == 1)]))
+        fp = float(np.sum(sw[pred_pos & (y == 0)]))
+        nb_model = (tp / total_w) - (fp / total_w) * w
         nb_all = prev - (1.0 - prev) * w
         rows.append({
             "threshold": round(pt, 4),
@@ -105,17 +108,21 @@ def decision_curve(y_true: np.ndarray, prob: np.ndarray,
     return {"prevalence": round(prev, 4), "thresholds": rows}
 
 
-def reclassification(y_true: np.ndarray, prob_base: np.ndarray, prob_full: np.ndarray) -> dict[str, Any]:
-    """Category-free Net Reclassification Improvement (NRI) and Integrated Discrimination Improvement (IDI)."""
-    ok = np.isfinite(y_true) & np.isfinite(prob_base) & np.isfinite(prob_full)
+def reclassification(y_true: np.ndarray, prob_base: np.ndarray, prob_full: np.ndarray,
+                     sample_weight: np.ndarray | None = None) -> dict[str, Any]:
+    """IPCW-capable category-free Net Reclassification Improvement (NRI) and Integrated Discrimination Improvement (IDI)."""
+    sw_in = np.ones(len(y_true), dtype=float) if sample_weight is None else np.asarray(sample_weight, dtype=float)
+    ok = np.isfinite(y_true) & np.isfinite(prob_base) & np.isfinite(prob_full) & np.isfinite(sw_in) & (sw_in > 0)
     y = (y_true[ok] > 0.5).astype(int)
-    pb, pf = prob_base[ok], prob_full[ok]
+    pb, pf, sw = prob_base[ok], prob_full[ok], sw_in[ok]
     ev, nev = y == 1, y == 0
     if ev.sum() < 5 or nev.sum() < 5:
         return {"nri_total": None, "nri_events": None, "nri_nonevents": None, "idi": None}
-    nri_e = float(np.mean(pf[ev] > pb[ev]) - np.mean(pf[ev] < pb[ev]))
-    nri_ne = float(np.mean(pf[nev] < pb[nev]) - np.mean(pf[nev] > pb[nev]))
-    idi = float((np.mean(pf[ev]) - np.mean(pf[nev])) - (np.mean(pb[ev]) - np.mean(pb[nev])))
+    w_ev, w_nev = sw[ev], sw[nev]
+    nri_e = float(np.average(pf[ev] > pb[ev], weights=w_ev) - np.average(pf[ev] < pb[ev], weights=w_ev))
+    nri_ne = float(np.average(pf[nev] < pb[nev], weights=w_nev) - np.average(pf[nev] > pb[nev], weights=w_nev))
+    idi = float((np.average(pf[ev], weights=w_ev) - np.average(pf[nev], weights=w_nev))
+                - (np.average(pb[ev], weights=w_ev) - np.average(pb[nev], weights=w_nev)))
     return {
         "nri_total": round(nri_e + nri_ne, 4),
         "nri_events": round(nri_e, 4),
@@ -124,11 +131,14 @@ def reclassification(y_true: np.ndarray, prob_base: np.ndarray, prob_full: np.nd
     }
 
 
-def _calibration_bins(y_true: np.ndarray, prob: np.ndarray, n_bins: int = 10) -> list[dict[str, float]]:
-    """Aggregate quantile calibration curve points (predicted mean vs observed event rate, small-cell safe)."""
-    ok = np.isfinite(y_true) & np.isfinite(prob)
+def _calibration_bins(y_true: np.ndarray, prob: np.ndarray, n_bins: int = 10,
+                      sample_weight: np.ndarray | None = None) -> list[dict[str, float]]:
+    """Aggregate quantile calibration curve points (IPCW-weighted predicted mean vs observed rate, small-cell safe)."""
+    sw_in = np.ones(len(y_true), dtype=float) if sample_weight is None else np.asarray(sample_weight, dtype=float)
+    ok = np.isfinite(y_true) & np.isfinite(prob) & np.isfinite(sw_in) & (sw_in > 0)
     y = (y_true[ok] > 0.5).astype(float)
     p = np.clip(prob[ok], 1e-6, 1.0 - 1e-6)
+    sw = sw_in[ok]
     if len(y) < 100:
         return []
     k = min(n_bins, max(4, len(y) // 40))
@@ -139,28 +149,31 @@ def _calibration_bins(y_true: np.ndarray, prob: np.ndarray, n_bins: int = 10) ->
         if len(idx) < 25:
             continue
         pts.append({
-            "predicted": round(float(np.mean(p[idx])), 5),
-            "observed": round(float(np.mean(y[idx])), 5),
+            "predicted": round(float(np.average(p[idx], weights=sw[idx])), 5),
+            "observed": round(float(np.average(y[idx], weights=sw[idx])), 5),
         })
     return pts
 
 
-def _calibration(y_true: np.ndarray, prob: np.ndarray) -> dict[str, Any]:
-    """Brier score, calibration-in-the-large (intercept), calibration slope, and binned calibration curve."""
+def _calibration(y_true: np.ndarray, prob: np.ndarray,
+                 sample_weight: np.ndarray | None = None) -> dict[str, Any]:
+    """IPCW-weighted Brier score, calibration-in-the-large (intercept), calibration slope, and binned curve."""
     from sklearn.linear_model import LogisticRegression
     import sklearn
 
-    ok = np.isfinite(y_true) & np.isfinite(prob)
+    sw_in = np.ones(len(y_true), dtype=float) if sample_weight is None else np.asarray(sample_weight, dtype=float)
+    ok = np.isfinite(y_true) & np.isfinite(prob) & np.isfinite(sw_in) & (sw_in > 0)
     y = (y_true[ok] > 0.5).astype(float)
     p = np.clip(prob[ok], 1e-6, 1.0 - 1e-6)
+    sw = sw_in[ok]
     if len(y) < 20 or len(np.unique(y)) < 2:
         return {"brier": None, "intercept": None, "slope": None, "bins": []}
-    brier = float(np.mean((y - p) ** 2))
+    brier = float(np.average((y - p) ** 2, weights=sw))
     logit = np.log(p / (1.0 - p))
     ver = tuple(int("".join(c for c in part if c.isdigit()) or 0) for part in sklearn.__version__.split(".")[:2])
     kw = {"alpha": 1e-6} if ver >= (1, 10) else {"C": 1e6}
     try:
-        fit = LogisticRegression(max_iter=500, **kw).fit(logit.reshape(-1, 1), y.astype(int))
+        fit = LogisticRegression(max_iter=500, **kw).fit(logit.reshape(-1, 1), y.astype(int), sample_weight=sw)
         slope = float(fit.coef_[0, 0])
         intercept = float(fit.intercept_[0])
     except Exception:  # noqa: BLE001
@@ -169,12 +182,12 @@ def _calibration(y_true: np.ndarray, prob: np.ndarray) -> dict[str, Any]:
         "brier": round(brier, 5),
         "intercept": round(intercept, 4) if math.isfinite(intercept) else None,
         "slope": round(slope, 4) if math.isfinite(slope) else None,
-        "bins": _calibration_bins(y, p),
+        "bins": _calibration_bins(y, p, sample_weight=sw),
     }
 
 
 def _oof_linear(kind: str, x: np.ndarray | None, y: np.ndarray, t: np.ndarray | None,
-                folds: int, seed: int) -> tuple[np.ndarray, np.ndarray | None]:
+                folds: int, seed: int, *, horizon_tau: float | None = None) -> tuple[np.ndarray, np.ndarray | None]:
     """Out-of-fold risk score (and calibrated horizon probability for survival/binary)."""
     import sklearn
     from sklearn.linear_model import LinearRegression, LogisticRegression
@@ -205,8 +218,8 @@ def _oof_linear(kind: str, x: np.ndarray | None, y: np.ndarray, t: np.ndarray | 
             lp_tr = xtr @ beta
             lp_te = xte @ beta
             pred[te] = lp_te
-            # Map Cox linear predictor to calibrated horizon probability via IPCW logistic recalibration.
-            ipcw = ipcw_horizon(t[tr], y[tr])
+            # Map Cox linear predictor to calibrated horizon probability via IPCW logistic recalibration at fixed tau.
+            ipcw = ipcw_horizon(t[tr], y[tr], tau=horizon_tau)
             if ipcw is not None and len(np.unique(ipcw[1])) == 2:
                 mask, y_tau, w_tau, _ = ipcw
                 cal = LogisticRegression(max_iter=500, **lr_kw).fit(lp_tr[mask].reshape(-1, 1), y_tau, sample_weight=w_tau)
@@ -230,7 +243,7 @@ def incumbent_benchmark(frame: pd.DataFrame, feature: str, target: str,
                         clinical_covariates: list[str] | tuple[str, ...] = (),
                         incumbents: list[str] | tuple[str, ...] = (),
                         *, time: str | None = None, folds: int = 5, resamples: int = 100,
-                        seed: int = 17) -> dict[str, Any]:
+                        seed: int = 17, horizon_days: float | None = None) -> dict[str, Any]:
     """3-tier TRIPOD+AI clinical-utility benchmark: Clinical (M0) vs +Incumbents (M1) vs +Candidate (M2)."""
     y = _num(frame, target)
     x_cand = _num(frame, feature)
@@ -250,9 +263,12 @@ def incumbent_benchmark(frame: pd.DataFrame, feature: str, target: str,
     def _mat(cols: list[str]) -> np.ndarray | None:
         return np.column_stack([_num(frame, c)[ok] for c in cols]) if cols else None
 
-    p0, pr0 = _oof_linear(kind, _mat(clin_cols), yy, tt, folds, seed)
-    p1, pr1 = _oof_linear(kind, _mat([*clin_cols, *inc_cols]), yy, tt, folds, seed)
-    p2, pr2 = _oof_linear(kind, _mat([*clin_cols, *inc_cols, feature]), yy, tt, folds, seed)
+    eval_ipcw = ipcw_horizon(tt, yy, tau=horizon_days) if (kind == "cox" and tt is not None) else None
+    fixed_tau = eval_ipcw[3] if eval_ipcw is not None else horizon_days
+
+    p0, pr0 = _oof_linear(kind, _mat(clin_cols), yy, tt, folds, seed, horizon_tau=fixed_tau)
+    p1, pr1 = _oof_linear(kind, _mat([*clin_cols, *inc_cols]), yy, tt, folds, seed, horizon_tau=fixed_tau)
+    p2, pr2 = _oof_linear(kind, _mat([*clin_cols, *inc_cols, feature]), yy, tt, folds, seed, horizon_tau=fixed_tau)
 
     m0 = float(analyses._metric(kind, yy, p0, tt))
     m1 = float(analyses._metric(kind, yy, p1, tt))
@@ -295,17 +311,19 @@ def incumbent_benchmark(frame: pd.DataFrame, feature: str, target: str,
     }
 
     if kind != "ols" and pr1 is not None and pr2 is not None:
-        # For survival, evaluate calibration/DCA/NRI at horizon (IPCW eligible rows) or binary event indicator.
+        # For survival, evaluate IPCW-weighted calibration/DCA/NRI at the SAME fixed horizon tau used in OOF calibration.
         y_eval = yy
         p1_eval, p2_eval = pr1, pr2
-        if tt is not None:
-            ipcw = ipcw_horizon(tt, yy)
-            if ipcw is not None:
-                mask, y_tau, _w, tau = ipcw
-                y_eval, p1_eval, p2_eval = y_tau, pr1[mask], pr2[mask]
-                out["horizon_days"] = round(float(tau), 1)
-        cal1, cal2 = _calibration(y_eval, p1_eval), _calibration(y_eval, p2_eval)
-        dca1, dca2 = decision_curve(y_eval, p1_eval), decision_curve(y_eval, p2_eval)
+        w_eval: np.ndarray | None = None
+        if tt is not None and eval_ipcw is not None:
+            mask, y_tau, w_tau, tau = eval_ipcw
+            y_eval, p1_eval, p2_eval, w_eval = y_tau, pr1[mask], pr2[mask], w_tau
+            out["horizon_days"] = round(float(tau), 1)
+            out["ipcw_weighted"] = True
+        cal1 = _calibration(y_eval, p1_eval, sample_weight=w_eval)
+        cal2 = _calibration(y_eval, p2_eval, sample_weight=w_eval)
+        dca1 = decision_curve(y_eval, p1_eval, sample_weight=w_eval)
+        dca2 = decision_curve(y_eval, p2_eval, sample_weight=w_eval)
         dca_deltas = []
         for r1, r2 in zip(dca1.get("thresholds") or [], dca2.get("thresholds") or []):
             dca_deltas.append({
@@ -327,7 +345,7 @@ def incumbent_benchmark(frame: pd.DataFrame, feature: str, target: str,
             "max_delta_nb": round(max((d["delta_nb"] for d in dca_deltas), default=0.0), 5),
             "points": dca_deltas,
         }
-        out["reclassification"] = reclassification(y_eval, p1_eval, p2_eval)
+        out["reclassification"] = reclassification(y_eval, p1_eval, p2_eval, sample_weight=w_eval)
     return out
 
 
@@ -725,17 +743,20 @@ def equity_audit(frame: pd.DataFrame, feature: str, target: str,
     kind = "cox" if tt is not None else ("logistic" if analyses._is_binary(yy) else "ols")
     metric_name = {"cox": "c_index", "logistic": "auc", "ols": "r2"}[kind]
     mat = np.column_stack([_num(frame, c)[ok] for c in [*conf, feature]])
-    pred, prob = _oof_linear(kind, mat, yy, tt, folds, seed)
+    eq_ipcw = ipcw_horizon(tt, yy) if (kind == "cox" and tt is not None) else None
+    eq_tau = eq_ipcw[3] if eq_ipcw is not None else None
+    pred, prob = _oof_linear(kind, mat, yy, tt, folds, seed, horizon_tau=eq_tau)
 
     sub_frame = frame.loc[ok].reset_index(drop=True)
     y_eval, p_eval = yy, prob
     eval_mask = np.ones(len(yy), dtype=bool)
-    if kind == "cox" and prob is not None and tt is not None:
-        ipcw = ipcw_horizon(tt, yy)
-        if ipcw is not None:
-            eval_mask, y_tau, _w, _tau = ipcw
-            y_eval = np.full(len(yy), np.nan)
-            y_eval[eval_mask] = y_tau
+    w_eval = np.ones(len(yy), dtype=float)
+    if kind == "cox" and prob is not None and eq_ipcw is not None:
+        eval_mask, y_tau, w_tau, _tau = eq_ipcw
+        y_eval = np.full(len(yy), np.nan)
+        y_eval[eval_mask] = y_tau
+        w_eval = np.full(len(yy), np.nan)
+        w_eval[eval_mask] = w_tau
 
     audits: list[dict[str, Any]] = []
     max_gap = 0.0
@@ -763,9 +784,9 @@ def equity_audit(frame: pd.DataFrame, feature: str, target: str,
             disc = float(analyses._metric(kind, yy[m], pred[m], tt[m] if tt is not None else None))
             brier = None
             if kind != "ols" and p_eval is not None:
-                m_cal = m & eval_mask & np.isfinite(y_eval) & np.isfinite(p_eval)
+                m_cal = m & eval_mask & np.isfinite(y_eval) & np.isfinite(p_eval) & np.isfinite(w_eval) & (w_eval > 0)
                 if int(m_cal.sum()) >= 40:
-                    brier = round(float(np.mean((y_eval[m_cal] - p_eval[m_cal]) ** 2)), 5)
+                    brier = round(float(np.average((y_eval[m_cal] - p_eval[m_cal]) ** 2, weights=w_eval[m_cal])), 5)
             rows.append({
                 "stratum": label_g,
                 "effect": eff.get("effect"),

@@ -1019,4 +1019,52 @@ def test_p0_sequential_phase_b_entry_gate_zero_downstream_calls_and_confounder_m
     assert "error" in res_leak, "followup_days must remain blocked in panel='period'"
 
 
+def test_p0_clinical_eval_fixed_horizon_tau_and_ipcw_weighted_metrics():
+    from codas.core import clinical_eval as ce
+
+    rng = np.random.default_rng(991)
+    n = 650
+    x, z, a = rng.normal(size=(3, n))
+    event = rng.exponential(950 * np.exp(-0.7 * x - 0.4 * z))
+    censor = rng.uniform(10, 1050, n)
+    data = pd.DataFrame(dict(event=(event <= censor).astype(int), days=np.minimum(event, censor), x=x, z=z, a=a))
+
+    original = ce.ipcw_horizon
+
+    def _run(perturb_weights: bool, horizon_days: float | None = None):
+        taus: list[float] = []
+
+        def _audit(time, ev, **kwargs):
+            res = original(time, ev, **kwargs)
+            if res is None:
+                return None
+            m, y_t, w_t, tau = res
+            taus.append(round(float(tau), 4))
+            if perturb_weights and len(time) == n:
+                w_t = np.where(y_t > 0.5, 10.0, 1.0)
+            return m, y_t, w_t, tau
+
+        ce.ipcw_horizon = _audit
+        try:
+            out = ce.incumbent_benchmark(data, "x", "event", ["a"], ["z"], time="days", resamples=3, horizon_days=horizon_days)
+        finally:
+            ce.ipcw_horizon = original
+        return out, taus
+
+    o1, taus1 = _run(False)
+    o2, taus2 = _run(True)
+    # 1. Every CV fold and final evaluation MUST share the exact same single horizon tau
+    assert len(set(taus1)) == 1, f"Fold/eval horizon tau drifted: {taus1}"
+    assert o1.get("ipcw_weighted") is True
+    # 2. IPCW weights MUST actually affect calibration, decision_curve, and reclassification
+    assert o1["calibration"] != o2["calibration"]
+    assert o1["decision_curve"] != o2["decision_curve"]
+    assert o1["reclassification"] != o2["reclassification"]
+
+    # 3. Explicit pre-specified horizon_days is enforced across all folds & evaluation
+    o_fixed, taus_fixed = _run(False, horizon_days=400.0)
+    assert set(taus_fixed) == {400.0} and o_fixed["horizon_days"] == 400.0
+
+
+
 

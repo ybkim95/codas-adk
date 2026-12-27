@@ -476,29 +476,37 @@ def censoring_km(time: Any, event: Any) -> tuple[np.ndarray, np.ndarray]:
 
 
 def ipcw_horizon(time: Any, event: Any, *, quantile: float = 0.75, min_events: int = 15,
-                 max_weight: float = 10.0) -> tuple[np.ndarray, np.ndarray, np.ndarray, float] | None:
+                 max_weight: float = 10.0, tau: float | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray, float] | None:
     """Inverse-probability-of-censoring-weighted binary horizon targets for survival ML.
 
-    At horizon tau (default: 75th percentile of follow-up, shifted toward the 75th percentile of event times
-    when needed), participants with event by tau get y=1 (weight 1/G(T_i-)) and participants still under
-    follow-up at tau get y=0 (weight 1/G(tau)). Subjects censored before tau are excluded from the fold's
-    training fit so follow-up length cannot bias the risk model. Returns ``(mask, y_tau, weights, tau)`` or
-    None when too few events or controls remain."""
+    At a fixed horizon ``tau`` (or default: 75th percentile of follow-up when ``tau`` is None, shifted toward
+    the 75th percentile of event times when needed), participants with event by tau get y=1 (weight 1/G(T_i-))
+    and participants still under follow-up at tau get y=0 (weight 1/G(tau)). Subjects censored before tau are
+    excluded so follow-up length cannot bias the risk model. Returns ``(mask, y_tau, weights, tau)`` or None
+    when too few events or controls remain."""
     t = np.asarray(time, dtype=float)
     e = np.asarray(event, dtype=float).astype(bool)
     ok = np.isfinite(t) & (t > 0)
     if ok.sum() < 2 * min_events or e[ok].sum() < min_events:
         return None
-    tau = float(np.quantile(t[ok], quantile))
-    ev_by_tau = ok & e & (t <= tau)
-    ctrl_at_tau = ok & (t >= tau) & ~ev_by_tau
-    if ev_by_tau.sum() < min_events or ctrl_at_tau.sum() < min_events:
-        # Try the median of observed event times as a fallback horizon when events occur late.
-        tau = float(np.quantile(t[ok & e], 0.75))
+    if tau is not None and math.isfinite(float(tau)) and float(tau) > 0:
+        tau_val = float(tau)
+        ev_by_tau = ok & e & (t <= tau_val)
+        ctrl_at_tau = ok & (t >= tau_val) & ~ev_by_tau
+        if ev_by_tau.sum() < min_events or ctrl_at_tau.sum() < min_events:
+            return None
+        tau = tau_val
+    else:
+        tau = float(np.quantile(t[ok], quantile))
         ev_by_tau = ok & e & (t <= tau)
         ctrl_at_tau = ok & (t >= tau) & ~ev_by_tau
         if ev_by_tau.sum() < min_events or ctrl_at_tau.sum() < min_events:
-            return None
+            # Try the 75th percentile of observed event times as a fallback horizon when events occur late.
+            tau = float(np.quantile(t[ok & e], 0.75))
+            ev_by_tau = ok & e & (t <= tau)
+            ctrl_at_tau = ok & (t >= tau) & ~ev_by_tau
+            if ev_by_tau.sum() < min_events or ctrl_at_tau.sum() < min_events:
+                return None
     km_t, km_g = censoring_km(t[ok], e[ok])
 
     def g_at(vals: np.ndarray) -> np.ndarray:
