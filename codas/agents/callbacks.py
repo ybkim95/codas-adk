@@ -41,11 +41,12 @@ _MAX_TRACKED_TURNS = 2000
 # Commit / registration / recording tools are NEVER blocked by the per-turn exploration cap so an agent
 # that spent calls searching literature or iterating features can always record its final design/verdict.
 _TURN_CAP_EXEMPT = frozenset({
-    "set_target", "record_data_memo", "declare_confounders", "exclude_features",
+    "set_target", "record_data_memo", "record_literature_synthesis", "declare_confounders", "exclude_features",
     "register_hypotheses", "withdraw_hypothesis", "record_hypothesis_review",
     "record_gap_analysis", "record_debate", "record_lessons",
     "update_working_hypothesis", "post_agent_message", "open_conflict", "resolve_conflict",
 })
+_MAX_IDENTICAL_FAILING_RETRIES = 3
 
 
 class ToolFailureType:
@@ -195,9 +196,41 @@ def _record_tool_event_in_state(
 
 def _max_tools_per_turn() -> int:
     try:
-        return max(0, int(os.getenv("CODAS_MAX_TOOLS_PER_TURN", "40")))
+        return max(0, int(os.getenv("CODAS_MAX_TOOLS_PER_TURN", "120")))
     except ValueError:
-        return 40
+        return 120
+
+
+def _build_recovery_hint(tool_name: str, error_msg: str, state: Any) -> str | None:
+    """Generate a deterministic, actionable recovery hint so agents self-correct in 1 step instead of thrashing."""
+    low = str(error_msg or "").lower()
+    if "cox_ph" in low or "coxresult" in low:
+        return (
+            "Use cox_ph(time_arr, event_arr, X_2d) OR cox_ph(df, time_col, event_col, x_cols). "
+            "Access results via res.coef / res.beta, res.se, res.p, res.hr, or res.hazard_ratio(0) -> (hr, lo, hi)."
+        )
+    if "not enough values to unpack" in low or "too many values to unpack" in low:
+        return "safe_spearman(x, y) and partial_spearman(x, y, cov_2d) return a 3-tuple: (rho, p, n)."
+    if any(k in low for k in ("unknown feature", "unknown column", "missing column", "not a column", "keyerror")):
+        cols = list(
+            ((state.get("dataset_columns") or state.get("column_names")) or [])
+            if (state is not None and hasattr(state, "get")) else []
+        )
+        if cols:
+            import difflib
+            import re as _re
+            m = _re.search(r"['\"]([a-zA-Z0-9_]+)['\"]", str(error_msg or ""))
+            if m:
+                matches = difflib.get_close_matches(m.group(1), cols, n=5, cutoff=0.45)
+                if matches:
+                    return f"Closest valid column(s): {', '.join(matches)}."
+    if "disallowed import" in low or "disallowed syntax" in low:
+        return "Only numpy, pandas, math, scipy (and matplotlib.pyplot in EDA) are allowed; OS/file/network imports are blocked."
+    if "no monthly trajectory column" in low:
+        return "Pass the exact base signal name shown in available block columns (e.g., 'act_steps' instead of 'act_steps_mean')."
+    if "premature falsification" in low:
+        return "Run a completed feature-specific check (e.g. dose_response, subgroup_analysis, codeact_analysis, interaction_synergy_test) with current confounders and cite its ANL id or tool:feature."
+    return None
 
 
 def _is_allowed_path(value: str) -> bool:
@@ -293,12 +326,25 @@ def after_tool_logger(
             stage="after_tool_logger",
         )
         if is_err and ev is not None:
+            # Do NOT burn the agent's exploration turn budget on failed/retried calls.
+            cap = _max_tools_per_turn()
+            if cap > 0 and tool_name not in _TURN_CAP_EXEMPT:
+                key = _turn_budget_key(tool_context)
+                if key is not None and _TURN_TOOL_COUNTS.get(key, 0) > 0:
+                    _TURN_TOOL_COUNTS[key] -= 1
+            hint = _build_recovery_hint(tool_name, str((tool_response or {}).get("error") or ""), st)
             enriched = {
                 **tool_response,
                 "error_type": ev.get("primary_cause"),
                 "event_id": ev.get("event_id"),
                 "is_retry": ev.get("is_retry"),
+                **({"recovery_hint": hint} if hint else {}),
             }
+            if int(ev.get("attempt_number") or 1) >= _MAX_IDENTICAL_FAILING_RETRIES:
+                enriched["do_not_retry"] = True
+                enriched["circuit_breaker"] = (
+                    f"Identical failing call attempted {ev.get('attempt_number')} times; change arguments or pivot approach."
+                )
         # Surface remaining turn budget warning when <= 5 exploration calls remain so agents synthesize cleanly.
         cap = _max_tools_per_turn()
         if cap > 0 and tool_name not in _TURN_CAP_EXEMPT and isinstance(tool_response, dict):

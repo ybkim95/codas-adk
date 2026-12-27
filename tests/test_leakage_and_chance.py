@@ -51,7 +51,8 @@ def test_excluded_column_and_its_derivatives_leave_the_next_round(monkeypatch):
     assert second["excluded_features"] == ["steps_mean"] and second["design_revision"] == 1
 
 
-def test_convergence_waits_for_a_round_on_the_revised_design():
+def test_convergence_waits_for_a_round_on_the_revised_design(monkeypatch):
+    monkeypatch.setenv("CODAS_CONVERGENCE_PATIENCE", "1")
     ctx = _ctx()
     same = {"validated_count": 2, "ml_metric_name": "r2", "ml_metric_value": 0.1, "ml_above_chance": True}
     ctx.state["rounds"] = [dict(same, round=0, design_revision=0), dict(same, round=1, design_revision=0)]

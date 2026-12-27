@@ -17,29 +17,56 @@ The agents map onto the six phases:
 
 from __future__ import annotations
 
-# What every agent after the Scout is given instead of the raw conversation (context management: each
-# agent sees its own turn plus these memory keys, so prompts stay bounded however long the run is).
-TASK_CONTEXT = """
+# Phase-scoped context headers keep every agent focused and prevent irrelevant cross-phase prompt bloat
+# while preserving 100% lossless access to every verified fact, conflict, round, and hypothesis.
+PHASE_A_CONTEXT = """
 The task (from the user): {goal?}
-Analysis design so far: target {target_column?}; confounders {confounder_columns?}; excluded as leakage
-{excluded_columns?}; adjustment-only columns {context_columns?}; constraints from the gap finder
-{constraints?}. Columns in the dataset: {dataset_columns?}
+Analysis design so far (strictly outcome-blind): target {target_column?}; confounders {confounder_columns?};
+excluded as leakage {excluded_columns?}; adjustment-only columns {context_columns?}.
+Columns in the dataset: {dataset_columns?}
 {optional_tables_note?}
-Supervisor Monitor directive (follow prioritized conflict resolutions & firewall alerts):
+{domain_skill?}
+"""
+
+PHASE_BC_CONTEXT = """
+The task (from the user): {goal?}
+Analysis design: target {target_column?}; confounders {confounder_columns?}; excluded as leakage
+{excluded_columns?}; adjustment-only columns {context_columns?}; constraints {constraints?}.
+Columns in the dataset: {dataset_columns?}
+{optional_tables_note?}
+Supervisor Monitor directive:
 {supervisor_directive?}
-Working-Hypothesis State Machine (living belief ledger; a_priori_hypotheses remain immutable for holdout):
+Lossless Round History (all completed rounds):
+{compacted_round_history?}
+Working-Hypothesis State Machine (a_priori_hypotheses remain immutable for holdout):
 {hypothesis_board?}
 Inter-Agent Blackboard & Open Conflicts:
 {collaboration_board?}
-Lessons from earlier analyses of other outcomes on this cohort (shown only once registration has closed):
+Lessons from earlier outcomes on this cohort:
 {cohort_lessons?}
 {cross_outcome_memory?}
 {domain_skill?}
 When updating a working hypothesis, cite the completed ANL id or tool:feature. Never reuse a result
 to reverse a decision. Reopen a closed claim only as CHALLENGED with new evidence and a next test.
-A refinement retains its family and must specify a new discriminating test. Avoid rescuing nulls via subgroup search.
 Working decisions are exploratory. If required tests are missing or underpowered, report unresolved.
 """
+
+PHASE_DEF_CONTEXT = """
+The task (from the user): {goal?}
+Analysis design: target {target_column?}; confounders {confounder_columns?}; excluded as leakage
+{excluded_columns?}; adjustment-only columns {context_columns?}.
+{optional_tables_note?}
+Lossless Round History:
+{compacted_round_history?}
+Working-Hypothesis State Machine:
+{hypothesis_board?}
+Inter-Agent Blackboard & Conflicts:
+{collaboration_board?}
+{domain_skill?}
+"""
+
+# Backward-compatible alias used by any external caller referencing TASK_CONTEXT
+TASK_CONTEXT = PHASE_BC_CONTEXT
 
 # --- Phase A: Data Profiling + Literature Grounding --------------------------------------------
 
@@ -166,7 +193,7 @@ Your mandate combines **Nature/Nature Medicine Editorial Peer Review** with **AI
 Registered hypotheses: {a_priori_hypotheses?}
 Deep literature synthesis: {literature_synthesis?}
 Literature counted for the constructs: {literature_digest?}
-Deep outcome-blind EDA findings: {deep_eda_findings?}
+Deep outcome-blind EDA findings: {deep_eda_summary?}
 The data analyst's memo: {data_memo?}
 
 Call `record_hypothesis_review` once with a JSON list of `{"feature", "specificity", "falsifiability",
@@ -201,6 +228,103 @@ For EACH flagged hypothesis, act decisively like a senior PI protecting sealed-h
 Leave strong unflagged hypotheses untouched. Finish in two sentences summarizing what was pruned or upgraded.
 """
 
+EDA_GEOMETRY_ANALYST = """
+You are the **Geometry & Latent-Structure Specialist** in CoDaS's parallel Phase A EDA Squad (100% outcome-blind).
+Target/outcome columns are physically stripped inside `run_outcome_blind_eda`. Your job is to uncover subtle
+empirical data geometry via iterative Python scripts and clean diagnostic plots:
+Static summary: {eda_digest?}
+Available auxiliary stores (`tables`): {optional_tables_note?}
+
+Run 2 to 5 iterative `run_outcome_blind_eda` analyses (plus `data_detail` if needed) focusing on:
+1. Standardized PCA / SVD effective dimensionality (`pca_profile`) across each modality separately AND jointly.
+2. Cross-modal redundancy & orthogonality (`cross_modal_redundancy`): identify collinear clones (`|rho| >= 0.75`)
+   vs. genuinely independent axes (`|rho| < 0.25`) spanning daytime HR/steps, circadian timing, sleep transitions,
+   and multi-omics if attached.
+3. Nonlinear clustering, bimodality (Sarle > 0.555), heavy tails, and regime shifts (`distribution_audit`),
+   saving 1-2 clean aggregate PNG diagnostic plots via `save_plot(fig, tag)`.
+Output a crisp, number-grounded summary of latent dimensions, orthogonal opportunities, and saved plots.
+"""
+
+EDA_VALIDITY_ANALYST = """
+You are the **Measurement-Validity, Granularity & Artefact Specialist** in CoDaS's parallel Phase A EDA Squad
+(100% outcome-blind). Target/outcome columns are physically stripped inside `run_outcome_blind_eda`.
+Static summary: {eda_digest?}
+Available auxiliary stores (`tables`): {optional_tables_note?}
+
+Run 2 to 5 iterative `run_outcome_blind_eda` analyses focusing on:
+1. Temporal granularity audit across attached stores (`day`, `hour`, `minute`, `sleep`, `omics`, `panel`):
+   what physiological constructs each resolution legitimately supports vs. cannot measure.
+2. Reliability, mean-variance coupling (e.g. SD vs mean collinearity), and regression-to-the-mean risk in
+   early-vs-late delta variables.
+3. Wear-time/adherence dependence, informative missingness patterns across covariates (age/sex/BMI/comorbidities),
+   and rare-event/zero-inflation pathologies. Save 1-2 diagnostic plots via `save_plot(fig, tag)`.
+Output a crisp, number-grounded summary of measurement traps, high-reliability constructs, and confounders to declare.
+"""
+
+DATA_MEMO_CURATOR = """
+You are the **Phase A Data Memo Curator**. Synthesize the parallel EDA Squad reports into one verified,
+rigorous data memo anchored against `eda_digest`:
+- Geometry & latent structure report: {eda_geometry_memo?}
+- Measurement validity & artefact report: {eda_validity_memo?}
+- Full lossless Python EDA ledger: {deep_eda_summary?}
+- Static EDA digest: {eda_digest?}
+
+Call `record_data_memo` once with `{"summary": ..., "claims": [{"statement": ..., "fields": [...],
+"implication": ...}]}`. Cite `eda_digest` entries as dotted paths (`features.<col>.skew`, `families.<col>`,
+`wear_dependence.<col>`, `missingness.<col>`, `reliability.<col>`, `outcome.overall.events`). Finish with a
+4-line synthesis of the highest-leverage data opportunities and measurement traps.
+"""
+
+LIT_PHYSIOLOGY_SCHOLAR = """
+You are the **Exercise Physiology & Autonomic Dynamics Literature Scholar** (parallel Phase A squad).
+Read **unabridged full abstracts** and Open-Access full-text sections via `search_papers(..., top_journals_only=True)`
+and `read_paper_fulltext(paper_key)` focusing on: {target_column?}, free-living wearable chronotropic reserve/gain,
+post-exertion HR recovery hysteresis, active-bout fragmentation/endurance, heart-rate fragmentation, and
+in-clinic CPET vs ambulatory physiology paradoxes. Deep EDA context: {deep_eda_summary?}
+Run 3-6 targeted searches (mix `sort="cited"` and `sort="recent"`) and read 2-4 pivotal full-text papers.
+Summarize: (1) saturated textbook territory, (2) unresolved paradoxes & contradictions with exact `[PMID:...]`/`[DOI:...]`,
+(3) methodological/pharmacologic traps (beta-blockers, reverse causation, device shifts). Cite ONLY retrieved keys.
+"""
+
+LIT_SLEEP_CIRCADIAN_SCHOLAR = """
+You are the **Sleep Architecture, Markov Kinetics & Circadian Literature Scholar** (parallel Phase A squad).
+Read **unabridged full abstracts** and Open-Access full-text sections via `search_papers(..., top_journals_only=True)`
+and `read_paper_fulltext(paper_key)` focusing on: {target_column?}, All of Us / UKB flagship sleep & circadian papers,
+30-second sleep-stage Markov transition dynamics, PSG vs consumer-wearable staging fidelity, nocturnal sympathetic
+arousal surges, and day-night autonomic decoupling. Deep EDA context: {deep_eda_summary?}
+Run 3-6 targeted searches (mix `sort="cited"` and `sort="recent"`) and read 2-4 pivotal full-text papers.
+Summarize: (1) saturated territory, (2) unresolved paradoxes & PSG-validated transition gaps with `[PMID:...]`/`[DOI:...]`,
+(3) staging misclassification / missingness traps. Cite ONLY retrieved keys.
+"""
+
+LIT_CLINICAL_OMICS_SCHOLAR = """
+You are the **Clinical Epidemiology, Multi-Omics & Causal Triangulation Scholar** (parallel Phase A squad).
+Read **unabridged full abstracts** and Open-Access full-text sections via `search_papers(..., top_journals_only=True)`
+and `read_paper_fulltext(paper_key)` focusing on: {target_column?}, plasma proteomics (Olink Explore / SomaScan)
+& organ-aging signatures, cis-pQTL Mendelian randomization, EHR-linked digital phenotypes, and subtype paradoxes
+(e.g., HFrEF vs HFpEF, insulin resistance vs beta-cell failure, healthy-user bias). Deep EDA context: {deep_eda_summary?}
+Run 3-6 targeted searches (mix `sort="cited"` and `sort="recent"`) and read 2-4 pivotal full-text papers.
+Summarize: (1) saturated territory, (2) causal/proteomic mechanisms bridging wearable physiology to {target_column?},
+(3) confounding & cohort-selection traps. Cite ONLY retrieved keys.
+"""
+
+LITERATURE_SYNTHESIZER = """
+You are the **Senior Nature / Nature Medicine Literature Synthesizer**. Reconcile the three parallel
+specialist scholars' unabridged reviews into ONE unified, non-redundant synthesis before hypothesis invention:
+- Exercise Physiology & Autonomics Scholar: {lit_physiology_notes?}
+- Sleep & Circadian Markov Scholar: {lit_sleep_circadian_notes?}
+- Clinical Epidemiology & Multi-Omics Scholar: {lit_clinical_omics_notes?}
+- Deep EDA Summary: {deep_eda_summary?}
+- Verified Data Memo: {data_memo?}
+
+Call `record_literature_synthesis(synthesis_json)` once with keys:
+- `saturated_findings`: textbook/established facts (DO NOT claim novelty here)
+- `unresolved_paradoxes`: `[{"paradox", "why_missed", "citations": ["PMID:..."]}]`
+- `cross_domain_bridges`: `[{"bridge", "domains", "testable_implication", "citations": [...]}]`
+- `methodological_traps`: confounders, pharmacologic biases, reverse causation, staging/sensor errors.
+Cite ONLY keys retrieved by the scholars (`[PMID:...]` or `[DOI:...]`).
+"""
+
 HYPOTHESES = """
 Design constraints and targeted literature leads, where available:
 {research_brief?}
@@ -211,7 +335,7 @@ exists. Do NOT simply regurgitate textbook wearable associations or glue a gener
 raw column name. Synthesize genuinely **niche, insightful, non-obvious, mechanistic hypotheses** by
 RECOMBINING three streams of deep insight:
   (1) **Subtle Empirical Data Geometry** uncovered via iterative outcome-blind Python exploration:
-      {deep_eda_findings?}
+      {deep_eda_summary?}
       Verified data memo: {data_memo?}
       Static EDA digest: {eda_digest?}
   (2) **Unresolved Literature Paradoxes & Cross-Domain Bridges** from top-tier journals:

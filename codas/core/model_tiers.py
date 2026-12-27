@@ -132,14 +132,12 @@ def fallback_order(tier: str) -> list[str]:
 def flex_enabled() -> bool:
     """Whether Vertex AI Flex PayGo headers should be attempted on background calls.
 
-    Explicit ``CODAS_VERTEX_FLEX`` (1/0) wins; otherwise enabled by default in All of Us Vertex AI mode
-    (latency-tolerant background research) and off for interactive / developer-key runs.
-    """
+    Explicit ``CODAS_VERTEX_FLEX`` (1/0) wins. Defaults to ``False`` because Vertex Flex queues can
+    stall multi-agent runs for 4+ minutes per turn; opt in explicitly with ``CODAS_VERTEX_FLEX=1``."""
     raw = os.getenv("CODAS_VERTEX_FLEX", "").strip().lower()
     if raw:
         return raw not in ("0", "false", "no", "off")
-    return (os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").strip().upper() == "TRUE"
-            and os.getenv("CODAS_AOU_MODE", "").strip().lower() in ("1", "true", "yes", "on"))
+    return False
 
 
 def is_flex_unsupported_error(exc: Any) -> bool:

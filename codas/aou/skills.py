@@ -130,4 +130,14 @@ def aou_wearable_skill(spec: Any, label: str | None = None) -> str:
             "8. Genetic triangulation note: Mendelian randomisation runs on the sealed holdout when instruments "
             "exist; interpret any causal hypothesis conservatively given weak-instrument bias and pleiotropy."
         )
+    rules.append(
+        "9. AoU v9 Multi-Resolution, Cohort-Uniqueness & Multi-Omics Discovery Bar: Every novel hypothesis should "
+        "pass the Cohort-Uniqueness Test — explaining why 7-day UK Biobank accelerometry or 1-night lab PSG could "
+        "NOT have discovered it. Exploit multi-year longitudinal tracking, minute-level HRxSteps state-space "
+        "dynamics (cardiac gain, +15/-15 recovery hysteresis, active-spell endurance), 30-second sleep-stage Markov "
+        "transition kinetics (prioritizing PSG-concordant transitions like deep->wake, light->REM, and REM "
+        "maintenance while controlling for efficiency/WASO and mean-variance coupling), dual-hit interaction tests "
+        "(run_interaction_and_synergy_test), and Olink Explore HT 5,420 proteomics + SuSiE cis-pQTL triangulation "
+        "(run_multiomics_triangulation) wherever attached."
+    )
     return "\n".join(rules)

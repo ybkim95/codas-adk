@@ -513,6 +513,166 @@ def _effect(res: dict[str, Any]) -> str:
     return f"rho {_g(res.get('rho'))} ({_g(ci[0])} to {_g(ci[1])})"
 
 
+def interaction_and_synergy_test(
+    frame: pd.DataFrame,
+    feature_a: str,
+    feature_b: str,
+    target: str,
+    *,
+    time_col: str | None = None,
+    confounders: list[str] = (),
+    min_cell: int = 21,
+) -> dict[str, Any]:
+    """Deterministic confounder-adjusted multiplicative interaction, additive synergy (RERI with
+    delta-method 95% CI for survival/binary), and 2x2 high/low quadrant risk breakdown."""
+    if feature_a not in frame.columns or feature_b not in frame.columns or target not in frame.columns:
+        return {"error": f"Missing column among {feature_a!r}, {feature_b!r}, {target!r}."}
+    if feature_a == feature_b:
+        return {"error": "feature_a and feature_b must be distinct."}
+    a_raw = _num(frame, feature_a)
+    b_raw = _num(frame, feature_b)
+    y_raw = _num(frame, target)
+    conf_cols = [c for c in confounders if c in frame.columns and c not in (feature_a, feature_b, target, time_col)]
+    t_raw = _num(frame, time_col) if (time_col and time_col in frame.columns) else None
+
+    keep = np.isfinite(a_raw) & np.isfinite(b_raw) & np.isfinite(y_raw)
+    if t_raw is not None:
+        keep &= np.isfinite(t_raw) & (t_raw > 0)
+    c_mat = _matrix(frame, conf_cols)
+    if c_mat is not None:
+        keep &= np.all(np.isfinite(c_mat), axis=1)
+    n = int(keep.sum())
+    if n < 30:
+        return {"error": f"Insufficient complete cases ({n}) for interaction test."}
+
+    za = _z(a_raw[keep])
+    zb = _z(b_raw[keep])
+    if not (np.all(np.isfinite(za)) and np.all(np.isfinite(zb))):
+        return {"error": "Zero variance in feature_a or feature_b."}
+    zab = za * zb
+    y = y_raw[keep]
+    c_k = c_mat[keep] if c_mat is not None else None
+    binary = _is_binary(y)
+
+    cols_x = [za, zb, zab] + ([c_k[:, j] for j in range(c_k.shape[1])] if c_k is not None else [])
+    X_int = np.column_stack(cols_x)
+
+    out: dict[str, Any] = {
+        "feature_a": feature_a,
+        "feature_b": feature_b,
+        "n": n,
+        "confounders": conf_cols,
+        "corr_ab_spearman": round(float(safe_spearman(a_raw[keep], b_raw[keep])[0]), 4),
+    }
+
+    if t_raw is not None:
+        tk = t_raw[keep]
+        fit = cox_ph(tk, y, X_int)
+        if not fit.converged:
+            return {"error": "Cox interaction model did not converge."}
+        out["model"] = "cox_ph"
+        out["events"] = int(fit.events)
+        for idx, lbl in ((0, "main_a"), (1, "main_b"), (2, "interaction_axb")):
+            hr, lo, hi = fit.hazard_ratio(idx)
+            out[lbl] = {
+                "log_hr": round(float(fit.coef[idx]), 4),
+                "hr_per_sd": round(float(hr), 4),
+                "ci95": [round(float(lo), 4), round(float(hi), 4)],
+                "p": float(f"{fit.p[idx]:.3g}") if math.isfinite(fit.p[idx]) else None,
+            }
+        b1, b2, b3 = float(fit.coef[0]), float(fit.coef[1]), float(fit.coef[2])
+        reri = math.exp(b1 + b2 + b3) - math.exp(b1) - math.exp(b2) + 1.0
+        if fit.cov is not None and np.all(np.isfinite(fit.cov[:3, :3])):
+            e1, e2, e123 = math.exp(b1), math.exp(b2), math.exp(b1 + b2 + b3)
+            grad = np.array([e123 - e1, e123 - e2, e123])
+            se_reri = math.sqrt(max(float(grad @ fit.cov[:3, :3] @ grad), 0.0))
+            out["additive_synergy_reri"] = {
+                "reri": round(float(reri), 4),
+                "ci95": [round(float(reri - _Z * se_reri), 4), round(float(reri + _Z * se_reri), 4)],
+                "supra_additive": bool((reri - _Z * se_reri) > 0.0),
+            }
+        else:
+            out["additive_synergy_reri"] = {"reri": round(float(reri), 4), "ci95": None, "supra_additive": None}
+    elif binary:
+        from sklearn.linear_model import LogisticRegression
+        X_design = np.column_stack([np.ones(n), X_int])
+        lr = LogisticRegression(C=1e4, max_iter=1000, solver="lbfgs")
+        lr.fit(X_int, y.astype(int))
+        probs = np.clip(lr.predict_proba(X_int)[:, 1], 1e-6, 1 - 1e-6)
+        w = probs * (1.0 - probs)
+        info = X_design.T @ (w[:, None] * X_design) + np.eye(X_design.shape[1]) * 1e-6
+        cov = np.linalg.inv(info)
+        coefs = np.r_[float(lr.intercept_[0]), lr.coef_[0]]
+        ses = np.sqrt(np.maximum(np.diag(cov), 1e-12))
+        out["model"] = "logistic"
+        out["events"] = int(y.sum())
+        for idx, lbl in ((1, "main_a"), (2, "main_b"), (3, "interaction_axb")):
+            b, s = float(coefs[idx]), float(ses[idx])
+            out[lbl] = {
+                "log_or": round(b, 4),
+                "or_per_sd": round(math.exp(b), 4),
+                "ci95": [round(math.exp(b - _Z * s), 4), round(math.exp(b + _Z * s), 4)],
+                "p": float(f"{_p(b, s):.3g}"),
+            }
+        b1, b2, b3 = float(coefs[1]), float(coefs[2]), float(coefs[3])
+        e1, e2, e123 = math.exp(b1), math.exp(b2), math.exp(b1 + b2 + b3)
+        reri = e123 - e1 - e2 + 1.0
+        grad = np.array([e123 - e1, e123 - e2, e123])
+        se_reri = math.sqrt(max(float(grad @ cov[1:4, 1:4] @ grad), 0.0))
+        out["additive_synergy_reri"] = {
+            "reri": round(float(reri), 4),
+            "ci95": [round(float(reri - _Z * se_reri), 4), round(float(reri + _Z * se_reri), 4)],
+            "supra_additive": bool((reri - _Z * se_reri) > 0.0),
+        }
+    else:
+        X_design = np.column_stack([np.ones(n), X_int])
+        beta, _, _, _ = np.linalg.lstsq(X_design, y, rcond=None)
+        resid = y - X_design @ beta
+        dof = max(n - X_design.shape[1], 1)
+        sigma2 = float(np.dot(resid, resid)) / dof
+        cov = sigma2 * np.linalg.pinv(X_design.T @ X_design)
+        ses = np.sqrt(np.maximum(np.diag(cov), 1e-12))
+        out["model"] = "ols"
+        for idx, lbl in ((1, "main_a"), (2, "main_b"), (3, "interaction_axb")):
+            b, s = float(beta[idx]), float(ses[idx])
+            out[lbl] = {
+                "beta_per_sd": round(b, 4),
+                "ci95": [round(b - _Z * s, 4), round(b + _Z * s, 4)],
+                "p": float(f"{_p(b, s):.3g}"),
+            }
+
+    med_a = float(np.median(a_raw[keep]))
+    med_b = float(np.median(b_raw[keep]))
+    ha = a_raw[keep] >= med_a
+    hb = b_raw[keep] >= med_b
+    quads: dict[str, dict[str, Any]] = {}
+    for qname, mask_q in (
+        ("low_a_low_b", (~ha) & (~hb)),
+        ("high_a_low_b", ha & (~hb)),
+        ("low_a_high_b", (~ha) & hb),
+        ("high_a_high_b", ha & hb),
+    ):
+        nq = int(mask_q.sum())
+        if nq < min_cell:
+            quads[qname] = {"n": f"<{min_cell}", "suppressed": True}
+            continue
+        entry_q: dict[str, Any] = {"n": nq}
+        if binary or t_raw is not None:
+            ev_q = int(y[mask_q].sum())
+            if 0 < ev_q < min_cell:
+                entry_q["events"] = f"<{min_cell}"
+                entry_q["rate"] = None
+            else:
+                entry_q["events"] = ev_q
+                entry_q["rate"] = round(ev_q / max(nq, 1), 4)
+        else:
+            entry_q["mean_y"] = round(float(np.mean(y[mask_q])), 4)
+            entry_q["sd_y"] = round(float(np.std(y[mask_q])), 4)
+        quads[qname] = entry_q
+    out["quadrants_2x2"] = quads
+    return out
+
+
 def headline(tool: str, result: dict[str, Any]) -> str:
     """A one-line reading of an analysis result, for reports and notebook tables."""
     if "error" in result:
@@ -520,6 +680,14 @@ def headline(tool: str, result: dict[str, Any]) -> str:
     if result.get("status") == "BLOCKED":
         feat_lbl = f"{result['feature']}: " if result.get("feature") else ""
         return f"{feat_lbl}BLOCKED ({result.get('reason', 'not applicable for this outcome design')})"
+    if tool == "interaction_synergy_test":
+        ix = result.get("interaction_axb") or {}
+        eff = ix.get("hr_per_sd", ix.get("or_per_sd", ix.get("beta_per_sd")))
+        reri = (result.get("additive_synergy_reri") or {}).get("reri")
+        return (
+            f"{result.get('feature_a')} x {result.get('feature_b')} ({result.get('model')}): "
+            f"interaction={_g(eff)} (p={_g(ix.get('p'))}), RERI={_g(reri)}, rho_ab={_g(result.get('corr_ab_spearman'))}"
+        )
     if tool == "survival_screen":
         top = result.get("results") or []
         return "; ".join(f"{r['feature']}: {_effect(r)}, q {_g(r.get('q'))}" for r in top[:4])

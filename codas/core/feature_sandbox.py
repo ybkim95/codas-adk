@@ -37,9 +37,9 @@ from scipy import stats
 
 from codas.core.statistics import safe_spearman
 
-MAX_CODE_CHARS = 8000
-MAX_AST_NODES = 1200
-DEFAULT_TIMEOUT_S = 25.0
+MAX_CODE_CHARS = 40000
+MAX_AST_NODES = 6000
+DEFAULT_TIMEOUT_S = 45.0
 _SLUG_RE = re.compile(r"[^a-z0-9_]+")
 
 _FORBIDDEN_NAMES = frozenset({
@@ -73,8 +73,31 @@ _SAFE_BUILTINS: dict[str, Any] = {
     "min": min, "pow": pow, "range": range, "round": round, "set": set, "sorted": sorted,
     "str": str, "sum": sum, "tuple": tuple, "zip": zip, "True": True, "False": False, "None": None,
 }
-_DISALLOWED_NODES = (ast.Import, ast.ImportFrom, ast.Global, ast.Nonlocal, ast.ClassDef, ast.AsyncFunctionDef,
+_DISALLOWED_NODES = (ast.Global, ast.Nonlocal, ast.ClassDef, ast.AsyncFunctionDef,
                      ast.AsyncFor, ast.AsyncWith, ast.With, ast.Delete, ast.Await, ast.Yield, ast.YieldFrom)
+_USER_IMPORT_ALLOWLIST = frozenset({"numpy", "pandas", "math", "scipy", "statistics", "collections", "itertools", "functools"})
+_USER_EDA_IMPORT_ALLOWLIST = _USER_IMPORT_ALLOWLIST | frozenset({"matplotlib"})
+
+
+def _check_imports(tree: ast.AST, *, allow_matplotlib: bool = False) -> list[str]:
+    """Allow strictly read-only scientific imports (numpy, pandas, math, scipy, and matplotlib in EDA);
+    hard-block all OS, filesystem, network, subprocess, reflection, and arbitrary imports."""
+    allowed = _USER_EDA_IMPORT_ALLOWLIST if allow_matplotlib else _USER_IMPORT_ALLOWLIST
+    errs: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = str(alias.name or "").split(".", 1)[0]
+                if root not in allowed:
+                    errs.append(f"disallowed import: {alias.name}")
+        elif isinstance(node, ast.ImportFrom):
+            if node.level and node.level > 0:
+                errs.append("disallowed relative import")
+                continue
+            mod = str(node.module or "").split(".", 1)[0]
+            if mod not in allowed:
+                errs.append(f"disallowed import from: {node.module}")
+    return errs
 
 
 class SandboxError(ValueError):
@@ -120,6 +143,7 @@ def validate_code(code: str) -> list[str]:
     if not has_compute:
         problems.append("code must define a top-level function `def compute(days):` returning a Series indexed by row")
 
+    problems.extend(_check_imports(tree, allow_matplotlib=False))
     for node in nodes:
         if isinstance(node, _DISALLOWED_NODES):
             problems.append(f"disallowed syntax: {type(node).__name__}")
@@ -207,8 +231,8 @@ def execute(code: str, days: pd.DataFrame, *, timeout_s: float = DEFAULT_TIMEOUT
     problems = validate_code(code)
     if problems:
         raise SandboxError("; ".join(problems))
-    if "row" not in days.columns or ("day" not in days.columns and "hour" not in days.columns):
-        raise SandboxError("panel table must contain 'row' and either 'day' or 'hour' columns")
+    if "row" not in days.columns or not any(c in days.columns for c in ("day", "hour", "sleep_date", "night", "date")):
+        raise SandboxError("panel table must contain 'row' and a time index ('day', 'hour', 'sleep_date', 'night', or 'date')")
     if not use_subprocess:
         return _exec_in_namespace(code, days)
     with tempfile.TemporaryDirectory(prefix="codas_sandbox_") as tmpdir:
@@ -251,6 +275,12 @@ def split_half_reliability(code: str, days: pd.DataFrame, *, timeout_s: float = 
         med_day = day_int.groupby(days["row"]).transform("median")
         splits.append((days.loc[day_int < med_day], days.loc[day_int >= med_day]))
         splits.append((days.loc[(day_int % 2) == 0], days.loc[(day_int % 2) == 1]))
+    elif any(c in days.columns for c in ("sleep_date", "night", "date")):
+        tcol = next(c for c in ("sleep_date", "night", "date") if c in days.columns)
+        order = days.groupby("row")[tcol].rank(method="first")
+        med_ord = order.groupby(days["row"]).transform("median")
+        splits.append((days.loc[order < med_ord], days.loc[order >= med_ord]))
+        splits.append((days.loc[(order.astype(int) % 2) == 0], days.loc[(order.astype(int) % 2) == 1]))
     elif "is_weekend" in days.columns and not splits:
         wk = pd.to_numeric(days["is_weekend"], errors="coerce")
         splits.append((days.loc[wk == 0], days.loc[wk == 1]))
@@ -602,12 +632,12 @@ def evolution_fitness(series: pd.Series, frame: pd.DataFrame, target: str, confo
 
 # --- General Analytical CodeAct Sandbox (aggregate-only, zero participant-row leakage) ----------
 
-_MAX_ANALYSIS_SCALARS = 120
-_MAX_ANALYSIS_LIST = 25
-_MAX_ANALYSIS_STR = 240
-_MAX_ANALYSIS_DICT_KEYS = 80
-MAX_ANALYSIS_CODE_CHARS = 16000
-MAX_ANALYSIS_AST_NODES = 3000
+_MAX_ANALYSIS_SCALARS = 1000
+_MAX_ANALYSIS_LIST = 150
+_MAX_ANALYSIS_STR = 400
+_MAX_ANALYSIS_DICT_KEYS = 250
+MAX_ANALYSIS_CODE_CHARS = 40000
+MAX_ANALYSIS_AST_NODES = 6000
 
 
 def validate_analysis_code(code: str) -> list[str]:
@@ -636,6 +666,7 @@ def validate_analysis_code(code: str) -> list[str]:
     if not has_analyze:
         problems.append("code must define a top-level function `def analyze(df):` returning a compact aggregate dict")
 
+    problems.extend(_check_imports(tree, allow_matplotlib=False))
     for node in nodes:
         if isinstance(node, _DISALLOWED_NODES):
             problems.append(f"disallowed syntax: {type(node).__name__}")
@@ -700,19 +731,86 @@ def _sanitize_aggregate_output(
     raise SandboxError(f"analyze(df) returned disallowed type {type(obj).__name__}; return compact dict of aggregates")
 
 
+def _codeact_safe_builtins(safe_plt: Any = None) -> dict[str, Any]:
+    """Safe builtins allowing read-only scientific imports (and SafePlt wrapper for matplotlib.pyplot in EDA)."""
+    allowed = _USER_EDA_IMPORT_ALLOWLIST if safe_plt is not None else _USER_IMPORT_ALLOWLIST
+
+    def _safe_user_import(name: str, globals: Any = None, locals: Any = None,
+                          fromlist: tuple = (), level: int = 0) -> Any:
+        root = str(name or "").split(".", 1)[0]
+        if safe_plt is not None and name in ("matplotlib.pyplot", "matplotlib"):
+            if name == "matplotlib.pyplot":
+                return safe_plt
+            class _SafeMpl:
+                pyplot = safe_plt
+                @staticmethod
+                def use(*_a: Any, **_kw: Any) -> None:
+                    return None
+            return _SafeMpl()
+        if level == 0 and (root in _INTERNAL_IMPORT_ALLOWLIST or root in allowed):
+            return __import__(name, globals, locals, fromlist, level)
+        raise ImportError(f"import of {name!r} is not permitted in the sandbox")
+
+    b = dict(_SAFE_BUILTINS)
+    b["__import__"] = _safe_user_import
+    return b
+
+
+def _make_codeact_cox_ph(cox_ph_fn: Any):
+    """Defensive wrapper around ``cox_ph`` accepting BOTH canonical ``cox_ph(time, event, X)`` AND
+    common agent calling conventions (``cox_ph(df, time_col, event_col, x_cols)``, ``time_col=``,
+    ``event_col=``, ``penalizer=``)."""
+    def _wrapped(*args: Any, **kwargs: Any):
+        kwargs.pop("penalizer", None)
+        kwargs.pop("l2", None)
+        if len(args) >= 4 and isinstance(args[0], pd.DataFrame) and isinstance(args[1], str) and isinstance(args[2], str):
+            df_in, t_col, e_col, x_cols = args[0], args[1], args[2], args[3]
+            if isinstance(x_cols, str):
+                x_cols = [x_cols]
+            x_mat = np.column_stack([_num_helper(df_in, c).to_numpy(dtype=float) for c in x_cols])
+            return cox_ph_fn(
+                _num_helper(df_in, t_col).to_numpy(dtype=float),
+                _num_helper(df_in, e_col).to_numpy(dtype=float),
+                x_mat,
+                max_iter=int(kwargs.get("max_iter", 50)),
+                tol=float(kwargs.get("tol", 1e-9)),
+            )
+        if "df" in kwargs and "time_col" in kwargs and "event_col" in kwargs:
+            df_in = kwargs["df"]
+            x_cols = kwargs.get("x_cols") or kwargs.get("features") or []
+            if isinstance(x_cols, str):
+                x_cols = [x_cols]
+            x_mat = np.column_stack([_num_helper(df_in, c).to_numpy(dtype=float) for c in x_cols])
+            return cox_ph_fn(
+                _num_helper(df_in, kwargs["time_col"]).to_numpy(dtype=float),
+                _num_helper(df_in, kwargs["event_col"]).to_numpy(dtype=float),
+                x_mat,
+                max_iter=int(kwargs.get("max_iter", 50)),
+                tol=float(kwargs.get("tol", 1e-9)),
+            )
+        if len(args) == 3 and isinstance(args[0], (np.ndarray, pd.Series, list, tuple)):
+            return cox_ph_fn(args[0], args[1], args[2],
+                             max_iter=int(kwargs.get("max_iter", 50)),
+                             tol=float(kwargs.get("tol", 1e-9)),
+                             entry=kwargs.get("entry"))
+        return cox_ph_fn(*args, **kwargs)
+
+    return _wrapped
+
+
 def _exec_analysis_in_namespace(code: str, df: pd.DataFrame) -> dict[str, Any]:
     from codas.core.statistics import partial_spearman
     from codas.core.survival import cox_ph
     from codas.core.temporal_grammar import SANDBOX_PRIMITIVES
 
     env: dict[str, Any] = {
-        "__builtins__": dict(_SAFE_BUILTINS),
+        "__builtins__": _codeact_safe_builtins(None),
         "np": np,
         "pd": pd,
         "math": math,
         "scipy_stats": stats,
         "num": _num_helper,
-        "cox_ph": cox_ph,
+        "cox_ph": _make_codeact_cox_ph(cox_ph),
         "safe_spearman": safe_spearman,
         "partial_spearman": partial_spearman,
         **SANDBOX_PRIMITIVES,
@@ -781,11 +879,11 @@ def execute_analysis_code(code: str, df: pd.DataFrame, *, timeout_s: float = DEF
 
 # --- Outcome-Blind Iterative EDA & Diagnostic Plotting Sandbox (Phase A Deep Data Understanding) ---
 
-MAX_EDA_AST_NODES = 2200
-_MAX_EDA_SCALARS = 400
-_MAX_EDA_LIST = 80
-_MAX_EDA_DICT_KEYS = 140
-_MAX_EDA_PLOTS = 3
+MAX_EDA_AST_NODES = 8000
+_MAX_EDA_SCALARS = 1500
+_MAX_EDA_LIST = 200
+_MAX_EDA_DICT_KEYS = 300
+_MAX_EDA_PLOTS = 6
 
 
 def validate_eda_code(code: str) -> list[str]:
@@ -793,8 +891,8 @@ def validate_eda_code(code: str) -> list[str]:
     text = normalize_code(code)
     if not text:
         return ["code is empty"]
-    if len(text) > 12000:
-        return ["code exceeds 12000 character limit"]
+    if len(text) > 40000:
+        return ["code exceeds 40000 character limit"]
     try:
         tree = ast.parse(text, mode="exec")
     except SyntaxError as exc:
@@ -814,6 +912,7 @@ def validate_eda_code(code: str) -> list[str]:
     if not has_explore:
         problems.append("code must define a top-level function `def explore(df, tables):` returning a compact aggregate dict")
 
+    problems.extend(_check_imports(tree, allow_matplotlib=True))
     for node in nodes:
         if isinstance(node, _DISALLOWED_NODES):
             problems.append(f"disallowed syntax: {type(node).__name__}")
@@ -967,8 +1066,27 @@ def _exec_eda_in_namespace(
         saved_plots.append(str(fpath))
         return fname
 
+    safe_plt = None
+    if plt_mod is not None:
+        # Expose plotting primitives without allowing arbitrary filesystem writes via plt.savefig
+        class _SafePlt:
+            subplots = staticmethod(plt_mod.subplots)
+            figure = staticmethod(plt_mod.figure)
+            close = staticmethod(plt_mod.close)
+            plot = staticmethod(plt_mod.plot)
+            hist = staticmethod(plt_mod.hist)
+            scatter = staticmethod(plt_mod.scatter)
+            bar = staticmethod(plt_mod.bar)
+            barh = staticmethod(plt_mod.barh)
+            imshow = staticmethod(plt_mod.imshow)
+            title = staticmethod(plt_mod.title)
+            xlabel = staticmethod(plt_mod.xlabel)
+            ylabel = staticmethod(plt_mod.ylabel)
+            tight_layout = staticmethod(plt_mod.tight_layout)
+        safe_plt = _SafePlt
+
     env: dict[str, Any] = {
-        "__builtins__": dict(_SAFE_BUILTINS),
+        "__builtins__": _codeact_safe_builtins(safe_plt),
         "np": np,
         "pd": pd,
         "math": math,
@@ -982,13 +1100,8 @@ def _exec_eda_in_namespace(
         "save_plot": _save_plot,
         **SANDBOX_PRIMITIVES,
     }
-    if plt_mod is not None:
-        # Expose plotting primitives without allowing arbitrary filesystem writes via plt.savefig
-        class _SafePlt:
-            subplots = staticmethod(plt_mod.subplots)
-            figure = staticmethod(plt_mod.figure)
-            close = staticmethod(plt_mod.close)
-        env["plt"] = _SafePlt
+    if safe_plt is not None:
+        env["plt"] = safe_plt
 
     compiled = compile(normalize_code(code), "<outcome_blind_eda>", "exec")
     exec(compiled, env, env)  # noqa: S102 - AST-validated + isolated subprocess + outcome-stripped frames

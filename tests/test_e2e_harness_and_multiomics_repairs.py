@@ -21,18 +21,20 @@ from codas.core import model_tiers, physiological_state_space as pss
 
 
 def test_discovery_loop_causal_ordering_and_same_round_fast_fail():
-    """Fix #1: supervisor_monitor & specialist_router MUST precede evolution_gate & gap_finder."""
+    """Fix #1: supervisor_monitor MUST precede parallel specialist_router ∥ evolution_gate squad, gap_finder_guarded & gapcheck."""
     names = [a.name for a in agent_mod.discovery_loop.sub_agents]
     assert names[0] == "search_agent"
     assert names[-1] == "gapcheck_agent"
     assert (
         names.index("defender_agent")
         < names.index("supervisor_monitor")
-        < names.index("specialist_router")
-        < names.index("evolution_gate")
-        < names.index("gap_finder")
+        < names.index("post_monitor_squad")
+        < names.index("gap_finder_guarded")
         < names.index("gapcheck_agent")
     )
+    pm = agent_mod.discovery_loop.sub_agents[names.index("post_monitor_squad")]
+    assert isinstance(pm, runners.ParallelStateMerger)
+    assert {a.name for a in pm.sub_agents} == {"specialist_router", "evolution_gate"}
 
 
 def test_candidate_debate_deep_isolation_and_lossless_blackboard_merge():

@@ -200,9 +200,10 @@ def test_stability_power_novelty_and_mandatory_evolution_gate(tmp_path):
 
     evs = asyncio.run(_run_gate(evo_state))
     assert len(dispatched) == 1 and len(evs) == 1
-    # Once 2 Gen>=1 phenotypes exist, EvolutionGate skips (0 extra LLM calls)
+    # Once 4 Gen>=1 phenotypes exist (raised from 2 -> 4 in foundation hardening), EvolutionGate skips
     evo_state["synthesized_phenotypes"].extend([
-        {"column": "g1", "generation": 1}, {"column": "g2", "generation": 1}
+        {"column": "g1", "generation": 1}, {"column": "g2", "generation": 1},
+        {"column": "g3", "generation": 1}, {"column": "g4", "generation": 1},
     ])
     dispatched.clear()
     asyncio.run(_run_gate(evo_state))

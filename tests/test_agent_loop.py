@@ -14,6 +14,7 @@ import pandas as pd
 import pytest
 
 from google.adk.agents import LoopAgent, ParallelAgent, SequentialAgent
+from codas.agents.runners import ParallelStateMerger
 
 from codas.agents.agent import discovery_loop, reporting, root_agent
 from codas.agents.tools import check_convergence, declare_confounders, run_discovery_round, set_target
@@ -62,9 +63,13 @@ def test_discovery_is_a_loop_wrapping_a_parallel_dual_track():
     assert discovery_loop.max_iterations >= 1
     names = [a.name for a in discovery_loop.sub_agents]
     assert names[0] == "search_agent" and names[-1] == "gapcheck_agent"
-    parallels = [a for a in discovery_loop.sub_agents if isinstance(a, ParallelAgent)]
-    assert len(parallels) == 1
-    assert {a.name for a in parallels[0].sub_agents} == {"statistical_interpreter", "ml_interpreter"}
+    parallels = {
+        a.name: a for a in discovery_loop.sub_agents if isinstance(a, (ParallelAgent, ParallelStateMerger))
+    }
+    assert "dual_track" in parallels
+    assert {a.name for a in parallels["dual_track"].sub_agents} == {"statistical_interpreter", "ml_interpreter"}
+    assert "post_monitor_squad" in parallels
+    assert {a.name for a in parallels["post_monitor_squad"].sub_agents} == {"specialist_router", "evolution_gate"}
 
 
 def test_reporting_phase_writes_the_report_last_after_review():
@@ -112,12 +117,17 @@ def test_gapcheck_escalates_on_saturation(tmp_path):
     ctx = _Ctx({"csv_path": str(_signal_csv(tmp_path / "signal.csv"))})
     set_target("outcome", ctx)
     run_discovery_round(ctx)
-    assert check_convergence(ctx)["converged"] is False  # one round in: keep going
+    assert check_convergence(ctx)["converged"] is False  # round 1: keep going
     assert ctx.actions.escalate is False
     run_discovery_round(ctx)
-    verdict = check_convergence(ctx)  # second round saturates (no new validated, tiny metric gain)
+    r2 = check_convergence(ctx)  # first plateau round (patience=2 -> keep going once more)
+    assert r2["converged"] is False
+    assert ctx.actions.escalate is False
+    run_discovery_round(ctx)
+    verdict = check_convergence(ctx)  # second consecutive plateau round -> converge & escalate
     assert verdict["converged"] is True
     assert ctx.actions.escalate is True
+    assert len(ctx.state["convergence_trajectory"]) == 3
 
 
 def test_gapcheck_escalates_on_a_clear_null_after_one_round(tmp_path):

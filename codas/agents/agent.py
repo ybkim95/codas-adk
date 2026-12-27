@@ -90,6 +90,7 @@ from codas.agents.tools import (
     run_dose_response,
     run_equity_audit,
     run_incumbent_benchmark,
+    run_interaction_and_synergy_test,
     run_missingness_audit,
     run_mixed_model,
     run_multiomics_triangulation,
@@ -118,12 +119,14 @@ from codas.agents.tools import (
 from codas.agents.runners import (
     ArtifactRunner,
     CandidateDebate,
+    ContractGuardedAgent,
     DeepResearchGate,
     EvolutionGate,
     GapCheckRunner,
     GroundingGuardedReviser,
     HypothesisGate,
     MethodRunner,
+    ParallelStateMerger,
     SearchRunner,
     SpecialistRouter,
     SupervisorMonitor,
@@ -140,9 +143,9 @@ _MODEL_RETRY = HttpRetryOptions(
     exp_base=2.0,
     http_status_codes=[408, 429, 500, 502, 503, 504],
 )
-_FALLBACK_CODES = {404, 429}
+_FALLBACK_CODES = {404, 408, 429, 500, 502, 503, 504}
 MODEL_TIMEOUT_S = float(os.getenv("CODAS_MODEL_TIMEOUT_S", "240"))
-MODEL_TIMEOUT_RETRIES = int(os.getenv("CODAS_MODEL_TIMEOUT_RETRIES", "1"))
+MODEL_TIMEOUT_RETRIES = int(os.getenv("CODAS_MODEL_TIMEOUT_RETRIES", "2"))
 LOGGER = logging.getLogger("codas.agents")
 
 
@@ -275,7 +278,7 @@ class FallbackLlm(BaseLlm):
                         use_flex = False
                         request = _with_flex_headers(request, False)
                         continue
-                    if produced or code not in _FALLBACK_CODES or i == len(self.models) - 1:
+                    if produced or (code not in _FALLBACK_CODES and not isinstance(exc, (ConnectionError, TimeoutError, OSError))) or i == len(self.models) - 1:
                         raise
                     break
             LOGGER.warning("model %s unavailable; retrying the call on %s", llm.model, self.models[i + 1].model)
@@ -306,7 +309,7 @@ FRONTIER_MODEL = MODELS["frontier"]
 REASONING_MODEL = MODELS["reasoning"]
 FAST_MODEL = MODELS["fast"]
 LITE_MODEL = MODELS["lite"]
-MAX_DISCOVERY_ROUNDS = int(os.getenv("CODAS_MAX_DISCOVERY_ROUNDS", "3"))
+MAX_DISCOVERY_ROUNDS = int(os.getenv("CODAS_MAX_DISCOVERY_ROUNDS", "8"))
 
 
 def _off_the_loop(fn):
@@ -338,6 +341,7 @@ _ASYNC_DOSE_RESPONSE = _off_the_loop(run_dose_response)
 _ASYNC_MIXED = _off_the_loop(run_mixed_model)
 _ASYNC_WITHIN_BETWEEN = _off_the_loop(run_within_between_decomposition)
 _ASYNC_INCUMBENT_BENCHMARK = _off_the_loop(run_incumbent_benchmark)
+_ASYNC_INTERACTION_SYNERGY = _off_the_loop(run_interaction_and_synergy_test)
 _ASYNC_SENSITIVITY_BATTERY = _off_the_loop(run_sensitivity_battery)
 _ASYNC_TRAJECTORY = _off_the_loop(run_trajectory_analysis)
 _ASYNC_PH_DIAGNOSTICS = _off_the_loop(run_ph_diagnostics)
@@ -371,10 +375,16 @@ def _agent(
     after_agent: Any = None,
     before_agent: Any = None,
     include_contents: str = "none",
+    context_phase: str = "BC",
 ) -> LlmAgent:
-    """Construct an LlmAgent with role-calibrated tier, thinking, temperature, and guardrails."""
+    """Construct an LlmAgent with role-calibrated tier, thinking, temperature, phase-scoped context, and guardrails."""
     if include_contents == "none":
-        instruction = prompts.TASK_CONTEXT + instruction
+        header = (
+            prompts.PHASE_A_CONTEXT if context_phase == "A"
+            else prompts.PHASE_DEF_CONTEXT if context_phase == "DEF"
+            else prompts.PHASE_BC_CONTEXT
+        )
+        instruction = header + instruction
     cfg_kwargs: dict[str, Any] = {
         "thinking_config": types.ThinkingConfig(
             thinking_level=thinking or model_tiers.THINKING[tier],
@@ -407,7 +417,7 @@ def _agent(
     return LlmAgent(**kwargs)
 
 
-# --- Phase A: Data Profiling + Literature Grounding + Pre-Discovery Gate -----------------------
+# --- Phase A: Parallel Deep EDA + Parallel Unabridged Literature + Combinatorial PI + Gate ------
 
 scout_agent = _agent(
     "scout_agent",
@@ -420,24 +430,113 @@ scout_agent = _agent(
     before_agent=remember_goal,
     include_contents="default",  # the first agent reads the user's task directly
 )
-data_analyst_agent = _agent(
-    "data_analyst_agent",
-    "Runs iterative outcome-blind Python EDA & diagnostic plots across all resolutions, then writes the verified data memo.",
-    prompts.DATA_ANALYST,
+scout_guarded = ContractGuardedAgent(
+    name="scout_guarded",
+    description="Guarantees scout_agent commits target_column via set_target.",
+    required_key="target_column",
+    nudge_message="You must call set_target once with the selected target and roles to proceed.",
+    sub_agents=[scout_agent],
+)
+eda_geometry_analyst = _agent(
+    "eda_geometry_analyst",
+    "Parallel EDA specialist: PCA effective dimensionality, cross-modal orthogonality, bimodality & plots.",
+    prompts.EDA_GEOMETRY_ANALYST,
     tier="reasoning",
     thinking="MEDIUM",
     temperature=0.15,
-    tools=[data_detail, _ASYNC_OUTCOME_BLIND_EDA, record_data_memo],
+    tools=[data_detail, _ASYNC_OUTCOME_BLIND_EDA],
+    output_key="eda_geometry_memo",
+    context_phase="A",
 )
-literature_scholar_agent = _agent(
-    "literature_scholar_agent",
-    "Conducts deep top-journal & full-text literature review to map saturated territory, paradoxes, and cross-domain bridges.",
-    prompts.LITERATURE_SCHOLAR,
+eda_validity_analyst = _agent(
+    "eda_validity_analyst",
+    "Parallel EDA specialist: granularity, split-half reliability, wear/missingness & artefact traps.",
+    prompts.EDA_VALIDITY_ANALYST,
+    tier="reasoning",
+    thinking="MEDIUM",
+    temperature=0.15,
+    tools=[data_detail, _ASYNC_OUTCOME_BLIND_EDA],
+    output_key="eda_validity_memo",
+    context_phase="A",
+)
+eda_squad = ParallelStateMerger(
+    name="eda_squad",
+    description="Parallel outcome-blind Python EDA squad (geometry ∥ validity) with lossless state merge.",
+    sub_agents=[eda_geometry_analyst, eda_validity_analyst],
+)
+data_memo_curator = _agent(
+    "data_memo_curator",
+    "Reconciles parallel EDA squad findings against eda_digest into one verified data memo.",
+    prompts.DATA_MEMO_CURATOR,
+    tier="reasoning",
+    thinking="MEDIUM",
+    temperature=0.1,
+    tools=[data_detail, record_data_memo],
+    context_phase="A",
+)
+data_memo_curator_guarded = ContractGuardedAgent(
+    name="data_memo_curator_guarded",
+    description="Guarantees record_data_memo commits a verified data memo.",
+    required_key="data_memo",
+    nudge_message="Call record_data_memo once with exact eda_digest dotted field paths to commit the verified memo.",
+    sub_agents=[data_memo_curator],
+)
+lit_physiology_scholar = _agent(
+    "lit_physiology_scholar",
+    "Parallel literature scholar: exercise physiology, autonomic gain, HR recovery hysteresis & CPET paradoxes.",
+    prompts.LIT_PHYSIOLOGY_SCHOLAR,
     tier="frontier",
     thinking="MEDIUM",
     temperature=0.25,
-    tools=[_ASYNC_SEARCH_PAPERS, _ASYNC_READ_PAPER_FULLTEXT, _ASYNC_SEARCH_LITERATURE, record_literature_synthesis],
+    tools=[_ASYNC_SEARCH_PAPERS, _ASYNC_READ_PAPER_FULLTEXT, _ASYNC_SEARCH_LITERATURE],
+    output_key="lit_physiology_notes",
+    context_phase="A",
+)
+lit_sleep_circadian_scholar = _agent(
+    "lit_sleep_circadian_scholar",
+    "Parallel literature scholar: 30s sleep-stage Markov kinetics, PSG validation & circadian decoupling.",
+    prompts.LIT_SLEEP_CIRCADIAN_SCHOLAR,
+    tier="frontier",
+    thinking="MEDIUM",
+    temperature=0.25,
+    tools=[_ASYNC_SEARCH_PAPERS, _ASYNC_READ_PAPER_FULLTEXT, _ASYNC_SEARCH_LITERATURE],
+    output_key="lit_sleep_circadian_notes",
+    context_phase="A",
+)
+lit_clinical_omics_scholar = _agent(
+    "lit_clinical_omics_scholar",
+    "Parallel literature scholar: plasma proteomics, cis-pQTL MR, clinical subtypes & cohort bias traps.",
+    prompts.LIT_CLINICAL_OMICS_SCHOLAR,
+    tier="frontier",
+    thinking="MEDIUM",
+    temperature=0.25,
+    tools=[_ASYNC_SEARCH_PAPERS, _ASYNC_READ_PAPER_FULLTEXT, _ASYNC_SEARCH_LITERATURE],
+    output_key="lit_clinical_omics_notes",
+    context_phase="A",
+)
+literature_squad = ParallelStateMerger(
+    name="literature_squad",
+    description="Parallel 3-scholar unabridged literature review squad (physiology ∥ sleep ∥ clinical-omics).",
+    sub_agents=[lit_physiology_scholar, lit_sleep_circadian_scholar, lit_clinical_omics_scholar],
+)
+literature_synthesizer = _agent(
+    "literature_synthesizer",
+    "Senior Nature/Nature Medicine synthesizer merging all 3 scholars' unabridged reviews into literature_synthesis.",
+    prompts.LITERATURE_SYNTHESIZER,
+    tier="frontier",
+    thinking="MEDIUM",
+    temperature=0.2,
+    tools=[record_literature_synthesis],
     output_key="literature_review",
+    context_phase="A",
+)
+literature_synthesizer_guarded = ContractGuardedAgent(
+    name="literature_synthesizer_guarded",
+    description="Guarantees record_literature_synthesis commits verified literature_synthesis.",
+    required_key="literature_synthesis",
+    nudge_message="Call record_literature_synthesis once with valid JSON covering saturated_findings, unresolved_paradoxes, cross_domain_bridges, and methodological_traps.",
+    sub_agents=[literature_synthesizer],
+    save_checkpoint_after=True,
 )
 hypotheses_agent = _agent(
     "hypotheses_agent",
@@ -450,15 +549,31 @@ hypotheses_agent = _agent(
            data_detail, declare_confounders, exclude_features,
            _ASYNC_PROPOSE_FEATURE, _ASYNC_DEFINE_PHENOTYPE, _ASYNC_SYNTHESIZE_PHENOTYPE, _ASYNC_REGISTER_HYPOTHESES],
     output_key="hypotheses",
+    context_phase="A",
+)
+hypotheses_guarded = ContractGuardedAgent(
+    name="hypotheses_guarded",
+    description="Guarantees hypotheses_agent commits a_priori_hypotheses.",
+    required_key="a_priori_hypotheses",
+    nudge_message="Call register_hypotheses now to register your complete portfolio of hypotheses (1-2 controls + 4-7 novel mechanistic constructs).",
+    sub_agents=[hypotheses_agent],
 )
 hypothesis_reviewer = _agent(
     "hypothesis_reviewer",
-    "Nature/Nature Medicine Editor-in-Chief referee scoring validity and niche novelty; weak/cliché hypotheses trigger pruning.",
+    "Nature/Nature Medicine Editor-in-Chief referee scoring validity, niche novelty, tournament rank & proximity.",
     prompts.HYPOTHESIS_REVIEWER,
     tier="frontier",
     thinking="MEDIUM",
     temperature=0.1,  # calibrated, reproducible scoring
     tools=[record_hypothesis_review],
+    context_phase="A",
+)
+hypothesis_reviewer_guarded = ContractGuardedAgent(
+    name="hypothesis_reviewer_guarded",
+    description="Guarantees record_hypothesis_review scores every registered hypothesis.",
+    required_key="hypothesis_review",
+    nudge_message="Call record_hypothesis_review once covering every registered hypothesis with tournament_rank and proximity_overlap_with.",
+    sub_agents=[hypothesis_reviewer],
 )
 hypothesis_reviser = _agent(
     "hypothesis_reviser",
@@ -469,6 +584,7 @@ hypothesis_reviser = _agent(
     temperature=0.3,
     tools=[withdraw_hypothesis, declare_confounders, _ASYNC_OUTCOME_BLIND_EDA, _ASYNC_SEARCH_PAPERS,
            _ASYNC_SYNTHESIZE_PHENOTYPE, _ASYNC_REGISTER_HYPOTHESES],
+    context_phase="A",
 )
 hypothesis_post_reviewer = _agent(
     "hypothesis_post_reviewer",
@@ -478,6 +594,7 @@ hypothesis_post_reviewer = _agent(
     thinking="MEDIUM",
     temperature=0.1,
     tools=[record_hypothesis_review],
+    context_phase="A",
 )
 hypothesis_gate = HypothesisGate(
     name="hypothesis_gate",
@@ -486,8 +603,17 @@ hypothesis_gate = HypothesisGate(
 )
 data_understanding = SequentialAgent(
     name="data_understanding",
-    description="Phase A: profile dataset, run deep outcome-blind Python EDA, conduct top-journal full-text literature synthesis, invent combinatorial hypotheses, and enforce PI referee gate.",
-    sub_agents=[scout_agent, data_analyst_agent, literature_scholar_agent, hypotheses_agent, hypothesis_reviewer, hypothesis_gate],
+    description="Phase A: profile dataset, run parallel outcome-blind EDA squad, run parallel 3-scholar unabridged literature squad, synthesize paradoxes, invent combinatorial hypotheses, and enforce PI tournament/proximity referee gate.",
+    sub_agents=[
+        scout_guarded,
+        eda_squad,
+        data_memo_curator_guarded,
+        literature_squad,
+        literature_synthesizer_guarded,
+        hypotheses_guarded,
+        hypothesis_reviewer_guarded,
+        hypothesis_gate,
+    ],
 )
 
 # --- Phase B&C: Parallel Agentic Search + Adversarial Validation (iterative loop) ---------------
@@ -509,7 +635,7 @@ statistical_interpreter = _agent(
     temperature=0.45,  # constructive feature synthesis + disciplined statistical testing
     tools=[_ASYNC_PROPOSE_FEATURE, _ASYNC_DEFINE_PHENOTYPE, _ASYNC_SYNTHESIZE_PHENOTYPE,
            _ASYNC_SURVIVAL_SCREEN, _ASYNC_SUBGROUP, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED, _ASYNC_WITHIN_BETWEEN,
-           _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS, _ASYNC_COMPETING_RISK,
+           _ASYNC_INTERACTION_SYNERGY, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS, _ASYNC_COMPETING_RISK,
            _ASYNC_MULTIOMICS_TRIANGULATION, _ASYNC_CODEACT_ANALYSIS,
            _ASYNC_STABILITY_AUDIT, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, _ASYNC_CONSULT_ADVISOR,
            update_working_hypothesis, post_agent_message],
@@ -526,9 +652,9 @@ ml_interpreter = _agent(
            _ASYNC_CODEACT_ANALYSIS, _ASYNC_RUN_METHOD, _ASYNC_CONSULT_ADVISOR, open_conflict, post_agent_message],
     output_key="ml_interpretation",
 )
-dual_track = ParallelAgent(
+dual_track = ParallelStateMerger(
     name="dual_track",
-    description="Parallel statistical ∥ machine-learning iterations over the same round.",
+    description="Parallel statistical ∥ machine-learning iterations over the same round with lossless state merge.",
     sub_agents=[statistical_interpreter, ml_interpreter],
 )
 critic_agent = _agent(
@@ -539,7 +665,7 @@ critic_agent = _agent(
     thinking="MEDIUM",
     temperature=0.2,
     tools=[declare_confounders, exclude_features, _ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE,
-           _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS,
+           _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_INTERACTION_SYNERGY, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS,
            _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_COMPETING_RISK,
            _ASYNC_MULTIOMICS_TRIANGULATION, _ASYNC_CODEACT_ANALYSIS,
            _ASYNC_STABILITY_AUDIT, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, open_conflict, post_agent_message],
@@ -553,7 +679,7 @@ defender_agent = _agent(
     thinking="MEDIUM",
     temperature=0.35,
     tools=[_ASYNC_SURVIVAL_SCREEN, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED, _ASYNC_WITHIN_BETWEEN, _ASYNC_MULTIVARIABLE,
-           _ASYNC_NONLINEAR, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY,
+           _ASYNC_NONLINEAR, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_INTERACTION_SYNERGY, _ASYNC_SENSITIVITY_BATTERY,
            _ASYNC_MULTIOMICS_TRIANGULATION, _ASYNC_CODEACT_ANALYSIS,
            _ASYNC_RUN_METHOD, _ASYNC_CONSULT_ADVISOR, update_working_hypothesis, resolve_conflict, post_agent_message],
     output_key="defense",
@@ -585,8 +711,9 @@ methodological_specialist = _agent(
     thinking="MEDIUM",
     temperature=0.15,
     tools=[_ASYNC_CODEACT_ANALYSIS, _ASYNC_SYNTHESIZE_PHENOTYPE, _ASYNC_PH_DIAGNOSTICS,
-           _ASYNC_COMPETING_RISK, _ASYNC_MULTIOMICS_TRIANGULATION, _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT,
-           _ASYNC_SENSITIVITY_BATTERY, resolve_conflict, update_working_hypothesis, post_agent_message],
+           _ASYNC_COMPETING_RISK, _ASYNC_INTERACTION_SYNERGY, _ASYNC_MULTIOMICS_TRIANGULATION,
+           _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_SENSITIVITY_BATTERY,
+           resolve_conflict, update_working_hypothesis, post_agent_message],
     output_key="specialist_resolution",
 )
 specialist_router = SpecialistRouter(
@@ -605,7 +732,7 @@ phenotype_evolver = _agent(
     "Review the current round's supervisor directive ({supervisor_directive?}), evolution brief ({evolution_brief?}), "
     "prior cross-outcome registry ({prior_cross_outcome_memory?}), and surprise anomalies ({surprise_board?}).\n"
     "Your goal is to evolve 1 to 2 distinct Gen-1/Gen-2 descendant phenotypes via `synthesize_phenotype(..., parent_column=...)` "
-    "across the highest-resolution temporal store available (`panel='minute'`, `'hour'`, `'day'`, or `'period'` per {optional_tables_note?}) "
+    "across the highest-resolution temporal store available (`panel='minute'`, `'hour'`, `'sleep'`, `'day'`, or `'period'` per {optional_tables_note?}) "
     "that satisfy ALL four scientific validity gates:\n"
     "1. Mechanistic & mathematical fidelity: zero comment-to-code mismatch, invariance to arbitrary observation-count extremes and calendar shifts.\n"
     "2. Measurement validity (`Gate M`): strong static and longitudinal within-person change reliability (`change_reliability_sb >= 0.55` where estimable) and low wear-time correlation (`max_wear_rho < 0.35`).\n"
@@ -623,12 +750,25 @@ evolution_gate = EvolutionGate(
     description="Mandatory Gen-1/Gen-2 evolution gate: dispatches phenotype_evolver when Gen-0 constructs need evolution.",
     sub_agents=[phenotype_evolver],
 )
+gap_finder_guarded = ContractGuardedAgent(
+    name="gap_finder_guarded",
+    description="Guarantees gap_finder records structured gap_analysis each round.",
+    required_key="gap_analysis",
+    nudge_message="Call record_gap_analysis once with JSON keys gaps, next_methods, and constraints.",
+    sub_agents=[gap_finder],
+    max_nudges=1,
+)
+post_monitor_squad = ParallelStateMerger(
+    name="post_monitor_squad",
+    description="Runs conflict resolution specialist ∥ Gen-1/Gen-2 phenotype evolution concurrently with lossless merge.",
+    sub_agents=[specialist_router, evolution_gate],
+)
 discovery_loop = LoopAgent(
     name="discovery_loop",
-    description="Phases B&C: iterate deepening parallel search, adversarial validation, supervisor monitoring, specialist conflict routing, phenotype evolution, and gap planning.",
+    description="Phases B&C: adaptive marginal-gain loop with parallel search/methods, dual-track interpreters, adversarial critic/defender, lossless monitor, parallel specialist∥evolution squad, and gap planning.",
     max_iterations=MAX_DISCOVERY_ROUNDS,
     sub_agents=[search_agent, method_runner, dual_track, critic_agent, defender_agent,
-                supervisor_monitor, specialist_router, evolution_gate, gap_finder, gapcheck_agent],
+                supervisor_monitor, post_monitor_squad, gap_finder_guarded, gapcheck_agent],
 )
 
 # --- Phase D/E/F: Parallel Debate + Deep Research + Strategy + Artifacts + Verified Report ------
@@ -640,10 +780,11 @@ candidate_critic = _agent(
     tier="frontier",
     thinking="MEDIUM",
     temperature=0.2,
-    tools=[_ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY,
-           _ASYNC_PH_DIAGNOSTICS, _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_COMPETING_RISK,
-           _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, open_conflict],
+    tools=[_ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_INTERACTION_SYNERGY,
+           _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS, _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT,
+           _ASYNC_COMPETING_RISK, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, open_conflict],
     output_key="candidate_critique",
+    context_phase="DEF",
 )
 candidate_defender = _agent(
     "candidate_defender",
@@ -653,9 +794,10 @@ candidate_defender = _agent(
     thinking="MEDIUM",
     temperature=0.35,
     tools=[_ASYNC_SURVIVAL_SCREEN, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED, _ASYNC_WITHIN_BETWEEN, _ASYNC_MULTIVARIABLE,
-           _ASYNC_NONLINEAR, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_RUN_METHOD,
-           update_working_hypothesis, post_agent_message],
+           _ASYNC_NONLINEAR, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_INTERACTION_SYNERGY, _ASYNC_SENSITIVITY_BATTERY,
+           _ASYNC_RUN_METHOD, update_working_hypothesis, post_agent_message],
     output_key="candidate_defense",
+    context_phase="DEF",
 )
 candidate_judge = _agent(
     "candidate_judge",
@@ -666,6 +808,7 @@ candidate_judge = _agent(
     temperature=0.1,
     tools=[record_debate, resolve_conflict],
     output_key="candidate_judgment",
+    context_phase="DEF",
 )
 candidate_debate = CandidateDebate(
     name="candidate_debate",
@@ -681,6 +824,7 @@ mechanism_agent = _agent(
     temperature=0.25,
     tools=[_ASYNC_SEARCH_LITERATURE, _ASYNC_SEARCH_PAPERS, _ASYNC_MULTIOMICS_TRIANGULATION],
     output_key="mechanisms",
+    context_phase="DEF",
 )
 novelty_agent = _agent(
     "novelty_agent",
@@ -691,10 +835,11 @@ novelty_agent = _agent(
     temperature=0.25,
     tools=[_ASYNC_SEARCH_LITERATURE, _ASYNC_SEARCH_PAPERS],
     output_key="novelty",
+    context_phase="DEF",
 )
-deep_research_parallel = ParallelAgent(
+deep_research_parallel = ParallelStateMerger(
     name="deep_research",
-    description="Phase D: parallel literature-grounded mechanism ∥ novelty analysis.",
+    description="Phase D: parallel literature-grounded mechanism ∥ novelty analysis with lossless state merge.",
     sub_agents=[mechanism_agent, novelty_agent],
 )
 deep_research_gate = DeepResearchGate(
@@ -710,6 +855,7 @@ strategy_agent = _agent(
     thinking="MEDIUM",
     temperature=0.2,
     output_key="strategy",
+    context_phase="DEF",
 )
 artifact_agent = ArtifactRunner(
     name="artifact_agent",
@@ -724,6 +870,7 @@ report_agent = _agent(
     temperature=0.2,
     output_key="report",
     after_agent=report_grounding_audit,
+    context_phase="DEF",
 )
 report_reviewer = _agent(
     "report_reviewer",
@@ -733,6 +880,7 @@ report_reviewer = _agent(
     thinking="MEDIUM",
     temperature=0.1,
     output_key="report_review",
+    context_phase="DEF",
 )
 report_reviser_llm = _agent(
     "report_reviser_pass",
@@ -744,6 +892,7 @@ report_reviser_llm = _agent(
     tools=[_ASYNC_INCUMBENT_BENCHMARK, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS,
            _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_SUBGROUP, _ASYNC_DOSE_RESPONSE],
     output_key="report",
+    context_phase="DEF",
 )
 report_reviser = GroundingGuardedReviser(
     name="report_reviser",
@@ -758,11 +907,17 @@ lessons_agent = _agent(
     thinking="LOW",
     temperature=0.1,
     tools=[record_lessons],
+    context_phase="DEF",
+)
+strategy_and_artifacts = ParallelAgent(
+    name="strategy_and_artifacts",
+    description="Phase E: parallel strategy recommendation ∥ deterministic grounded artifact packaging.",
+    sub_agents=[strategy_agent, artifact_agent],
 )
 reporting = SequentialAgent(
     name="reporting",
-    description="Phases D-F: parallel debate, parallel mechanism ∥ novelty, strategy, artifacts, and verified report.",
-    sub_agents=[candidate_debate, deep_research_gate, strategy_agent, artifact_agent, report_agent,
+    description="Phases D-F: parallel debate, parallel mechanism ∥ novelty, parallel strategy ∥ artifacts, and verified report.",
+    sub_agents=[candidate_debate, deep_research_gate, strategy_and_artifacts, report_agent,
                 report_reviewer, report_reviser, lessons_agent],
 )
 
@@ -795,6 +950,7 @@ __all__ = [
     "define_phenotype",
     "synthesize_phenotype",
     "run_incumbent_benchmark",
+    "run_interaction_and_synergy_test",
     "run_sensitivity_battery",
     "run_trajectory_analysis",
     "run_ph_diagnostics",

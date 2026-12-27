@@ -22,6 +22,45 @@ from google.genai import types
 
 LOGGER = logging.getLogger("codas.agents")
 
+
+def save_checkpoint(state: dict[str, Any], path: str | Any) -> str:
+    """Atomically persist JSON-safe session state so multi-hour discovery runs can resume cleanly."""
+    import json
+    from pathlib import Path
+    from codas.aou.privacy import aou_mode, mask_small_counts, sanitize_shared_state
+
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    snap = dict(state or {})
+    if aou_mode():
+        sanitize_shared_state(snap)
+        snap = mask_small_counts(snap)
+
+    def _default(obj: Any) -> Any:
+        if hasattr(obj, "item"):
+            try:
+                return obj.item()
+            except Exception:
+                pass
+        return str(obj)
+
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    tmp.write_text(json.dumps(snap, default=_default, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, target)
+    return str(target)
+
+
+def load_checkpoint(path: str | Any) -> dict[str, Any]:
+    """Load a previously persisted JSON session-state checkpoint."""
+    import json
+    from pathlib import Path
+
+    p = Path(path)
+    if not p.exists():
+        return {}
+    data = json.loads(p.read_text(encoding="utf-8"))
+    return data if isinstance(data, dict) else {}
+
 # Optional wall-clock ceiling for one pipeline run (0 = disabled). Set below the platform request
 # timeout to fail gracefully (a clean 504) instead of being hard-killed mid-run.
 AGENT_TIMEOUT_SECONDS = float(os.getenv("CODAS_AGENT_TIMEOUT_SECONDS", "0") or 0)

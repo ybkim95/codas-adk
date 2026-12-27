@@ -127,8 +127,18 @@ def test_blackboard_conflicts_block_convergence_and_supervisor_firewall_catches_
     res_c = tools.resolve_conflict(cid, "Multivariable model confirmed positive HR=1.22", "position_a",
                                    "multivariable_model", SimpleNamespace(state=state, agent_name="candidate_judge"))
     assert res_c["resolved"]["status"] == "resolved"
-    conv2 = tools.check_convergence(SimpleNamespace(state=state, actions=actions))
-    assert conv2["converged"] is True and actions.escalate is True
+    # Resolve conflict -> with patience=2, needs a second plateau round (or patience=1 stops immediately)
+    import os as _os
+    old_p = _os.environ.get("CODAS_CONVERGENCE_PATIENCE")
+    _os.environ["CODAS_CONVERGENCE_PATIENCE"] = "1"
+    try:
+        conv2 = tools.check_convergence(SimpleNamespace(state=state, actions=actions))
+        assert conv2["converged"] is True and actions.escalate is True
+    finally:
+        if old_p is None:
+            _os.environ.pop("CODAS_CONVERGENCE_PATIENCE", None)
+        else:
+            _os.environ["CODAS_CONVERGENCE_PATIENCE"] = old_p
 
 
 # --- 3. True Role Specialization Beyond System Prompts ------------------------------------------
@@ -157,7 +167,9 @@ def test_agent_specialization_temperatures_tools_and_zero_fishing_judge():
     # Discovery loop runs supervisor_monitor -> specialist_router BEFORE evolution_gate -> gap_finder -> gapcheck_agent
     # so Round-1 fast_fail_null, supervisor_directive, and conflict resolutions steer evolution & gap planning same-round.
     loop_names = [a.name for a in agent_module.discovery_loop.sub_agents]
-    assert loop_names[-5:] == ["supervisor_monitor", "specialist_router", "evolution_gate", "gap_finder", "gapcheck_agent"]
+    assert loop_names[-4:] == ["supervisor_monitor", "post_monitor_squad", "gap_finder_guarded", "gapcheck_agent"]
+    pm_names = {a.name for a in agent_module.discovery_loop.sub_agents[-3].sub_agents}
+    assert pm_names == {"specialist_router", "evolution_gate"}
 
 
 # --- 4. 3-Tier Epistemic Verifier: Citation-Topic Alignment & Non-Verifiable Boundaries ---------

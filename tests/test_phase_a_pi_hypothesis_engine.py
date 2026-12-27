@@ -270,19 +270,29 @@ def test_hypothesis_gate_enforces_novelty_on_claimed_novel_and_all_textbook_slat
 def test_phase_a_graph_contains_literature_scholar_and_deep_eda_tools():
     names = [a.name for a in agent_mod.data_understanding.sub_agents]
     assert names == [
-        "scout_agent",
-        "data_analyst_agent",
-        "literature_scholar_agent",
-        "hypotheses_agent",
-        "hypothesis_reviewer",
+        "scout_guarded",
+        "eda_squad",
+        "data_memo_curator_guarded",
+        "literature_squad",
+        "literature_synthesizer_guarded",
+        "hypotheses_guarded",
+        "hypothesis_reviewer_guarded",
         "hypothesis_gate",
     ]
-    analyst_tools = {getattr(t, "__name__", str(t)) for t in agent_mod.data_analyst_agent.tools}
-    scholar_tools = {getattr(t, "__name__", str(t)) for t in agent_mod.literature_scholar_agent.tools}
+    eda_names = [a.name for a in agent_mod.eda_squad.sub_agents]
+    assert eda_names == ["eda_geometry_analyst", "eda_validity_analyst"]
+    lit_names = [a.name for a in agent_mod.literature_squad.sub_agents]
+    assert lit_names == ["lit_physiology_scholar", "lit_sleep_circadian_scholar", "lit_clinical_omics_scholar"]
+    for a in agent_mod.eda_squad.sub_agents:
+        tset = {getattr(t, "__name__", str(t)) for t in a.tools}
+        assert "run_outcome_blind_eda" in tset
+    for a in agent_mod.literature_squad.sub_agents:
+        tset = {getattr(t, "__name__", str(t)) for t in a.tools}
+        assert {"search_papers", "read_paper_fulltext"} <= tset
+    synth_tools = {getattr(t, "__name__", str(t)) for t in agent_mod.literature_synthesizer.tools}
     hyp_tools = {getattr(t, "__name__", str(t)) for t in agent_mod.hypotheses_agent.tools}
     rev_tools = {getattr(t, "__name__", str(t)) for t in agent_mod.hypothesis_reviser.tools}
-    assert "run_outcome_blind_eda" in analyst_tools
-    assert {"search_papers", "read_paper_fulltext", "record_literature_synthesis"} <= scholar_tools
+    assert "record_literature_synthesis" in synth_tools
     assert {"run_outcome_blind_eda", "read_paper_fulltext", "synthesize_phenotype"} <= hyp_tools
     assert {"run_outcome_blind_eda", "synthesize_phenotype", "withdraw_hypothesis"} <= rev_tools
     assert [a.name for a in agent_mod.hypothesis_gate.sub_agents] == [
@@ -359,11 +369,14 @@ def explore(df, tables):
     )
     assert len(res) == 45 and "target" not in res
 
-    # 4. read_paper_fulltext deduplicates already-read papers cleanly
+    # 4. read_paper_fulltext always returns full unabridged sections cleanly (zero premature skipping/truncation)
     monkeypatch.setenv("CODAS_ALLOW_LITERATURE", "1")
     ctx_lit = SimpleNamespace(state={
         "papers_read_deeply": ["PMID:36216933"],
         "literature_store": {"PMID:36216933": {"key": "PMID:36216933", "title": "Master Nat Med", "journal": "Nature Medicine", "year": 2022}},
     })
-    dedup = tools.read_paper_fulltext("PMID:36216933", ctx_lit)
-    assert dedup.get("already_read_deeply") is True
+    monkeypatch.setattr(literature, "fetch_fulltext_sections", lambda key, **kw: {
+        "key": key, "open_access_fulltext": True, "sections": {"results": "FULL " * 2000},
+    })
+    full = tools.read_paper_fulltext("PMID:36216933", ctx_lit)
+    assert full.get("open_access_fulltext") is True and len(full["sections"]["results"]) == 10000

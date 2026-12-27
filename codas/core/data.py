@@ -142,26 +142,29 @@ def _bounded_read_rows(path: Path) -> int | None:
 
 
 def _count_data_rows(path: Path) -> int:
-    """Fast streaming line count (O(1) memory) minus the header row."""
+    """Fast streaming line count (O(1) memory) minus the header row, supporting .gz files."""
+    if path.suffix.lower() == ".gz":
+        import gzip
+        with gzip.open(path, "rb") as f:
+            n = sum(buf.count(b"\n") for buf in iter(lambda: f.read(1 << 20), b""))
+        return max(1, n - 1)
     with open(path, "rb") as f:
         n = sum(buf.count(b"\n") for buf in iter(lambda: f.read(1 << 20), b""))
     return max(1, n - 1)
 
 
 def _read_csv_systematic_sample(path: Path, cap_rows: int) -> pd.DataFrame:
-    """Memory-bounded REPRESENTATIVE read of a large CSV. Streams the file LINE BY LINE (O(1) memory —
-    pandas' chunked parser still buffers GBs for a multi-GB file), keeps the header + every stride-th
-    data line into a small in-memory buffer, then parses only that. Spans the WHOLE file, so all
-    participants are represented even when rows are grouped by subject; peak memory ≈ the sample, not
-    the file."""
+    """Memory-bounded REPRESENTATIVE read of a large CSV (including .gz). Streams the file LINE BY LINE."""
+    import gzip
     import io
     total = _count_data_rows(path)
     stride = max(1, total // max(1, cap_rows))
     if stride <= 1:
         return _robust_read_csv(path, low_memory=False)
     buf = io.StringIO()
+    opener = (lambda p: gzip.open(p, "rt", newline="", encoding="utf-8", errors="replace")) if path.suffix.lower() == ".gz" else (lambda p: open(p, "r", newline="", encoding="utf-8", errors="replace"))
     try:
-        with open(path, "r", newline="", encoding="utf-8", errors="replace") as f:
+        with opener(path) as f:
             header = f.readline()
             if not header:
                 return _robust_read_csv(path, nrows=cap_rows, low_memory=False)
@@ -173,7 +176,6 @@ def _read_csv_systematic_sample(path: Path, cap_rows: int) -> pd.DataFrame:
         return _robust_read_csv(path, nrows=cap_rows, low_memory=False)  # fall back to head sample
     buf.seek(0)
     try:
-        # on_bad_lines="skip": real data exports are often ragged (a few rows with an extra field).
         return pd.read_csv(buf, low_memory=False, on_bad_lines="skip")
     except Exception:
         return _robust_read_csv(path, nrows=cap_rows, low_memory=False)
@@ -216,6 +218,20 @@ def read_csv_dataset(path: str | Path, nrows: int | None = None, *, coerce_numer
             df = df.loc[:, ~df.columns.astype(str).str.match(r"^Unnamed: 0$")]
             return _normalize_string_extension_dtypes(_coerce_numeric_like_columns(df) if coerce_numeric else df)
     df = _robust_read_csv(path, nrows=nrows, low_memory=False)
+    # Repair malformed single-column exports where an entire comma-delimited header (and rows) collapsed into 1 column
+    if df.shape[1] == 1 and isinstance(df.columns[0], str) and df.columns[0].count(",") >= 2:
+        try:
+            reparsed = _robust_read_csv(path, sep=",", nrows=nrows, low_memory=False)
+            if reparsed.shape[1] > 1:
+                df = reparsed
+            else:
+                cols = [c.strip().strip('"').strip("'") for c in df.columns[0].split(",")]
+                parts = df.iloc[:, 0].astype(str).str.strip().str.strip('"').str.split(",", expand=True)
+                if parts.shape[1] == len(cols):
+                    parts.columns = cols
+                    df = parts
+        except Exception:
+            pass
     unnamed_fraction = sum(str(column).startswith("Unnamed") for column in df.columns) / max(1, len(df.columns))
     if unnamed_fraction > 0.35:
         probe = _robust_read_csv(path, header=None, nrows=3)

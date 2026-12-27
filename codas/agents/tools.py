@@ -224,23 +224,23 @@ def search_papers(
     query: str,
     tool_context: ToolContext,
     top_journals_only: bool = False,
-    page_size: int = 8,
+    page_size: int = 15,
     sort: str = "",
 ) -> dict[str, Any]:
-    """Search the published literature (Europe PMC / OpenAlex) for papers you may cite, returning full
-    abstracts (up to 1,200 chars), journal, year, publication types, citation count, and PMCID when
-    open access. Set ``top_journals_only=True`` to focus on flagship venues (Nature, Nature Medicine,
-    NEJM, Lancet, JAMA, Circulation, EHJ, Cell, Science, npj Digital Medicine, Diabetes Care, Sleep).
-    ``sort`` may be ``""`` (relevance), ``"cited"`` (most cited), or ``"recent"`` (newest first).
-    Only papers retrieved in this run can be cited ([PMID:...] or [DOI:...]). Only the query leaves
-    the machine, so write a short phrase about constructs and outcomes, never a number from the data."""
+    """Search the published literature (Europe PMC -> OpenAlex -> PubMed E-utilities -> Crossref) for
+    papers you may cite, returning **unabridged full abstracts** (zero truncation), journal, year,
+    publication types, citation count, and PMCID when open access. Set ``top_journals_only=True`` to focus
+    on flagship venues (Nature, Nature Medicine, NEJM, Lancet, JAMA, Circulation, EHJ, Cell, Science,
+    npj Digital Medicine, Diabetes Care, Sleep, JCI). ``sort`` may be ``""`` (relevance), ``"cited"``
+    (most cited), or ``"recent"`` (newest first). Only papers retrieved in this run can be cited
+    ([PMID:...] or [DOI:...]). Only the query leaves the machine."""
     state = tool_context.state
     if not query or not query.strip():
         return {"papers": [], "note": "empty query"}
     if not literature_search_enabled():
         return {"papers": [], "note": "Literature search is turned off for this run; cite nothing."}
     text = literature.sanitize(query)
-    n_req = max(1, min(int(page_size or 8), 15))
+    n_req = max(1, min(int(page_size or 15), 50))
     sort_l = str(sort or "").strip().lower()
     epmc_sort = ("CITED desc" if sort_l in {"cited", "citations", "cited_desc"}
                  else "P_PDATE_D desc" if sort_l in {"recent", "newest", "date"} else None)
@@ -250,7 +250,7 @@ def search_papers(
             page_size=n_req,
             sort=epmc_sort,
             abstracts=True,
-            abstract_chars=1200,
+            abstract_chars=None,
             top_journals_only=bool(top_journals_only),
             cache=_literature_cache(state),
         )
@@ -263,7 +263,7 @@ def search_papers(
         for paper in papers:
             if not paper.key:
                 continue
-            record = {**paper.as_dict(), "abstract": (paper.abstract or "")[:1200] or None}
+            record = {**paper.as_dict(), "abstract": paper.abstract or None}
             store[paper.key] = record
             found.append({k: record.get(k) for k in ("key", "title", "journal", "year", "pub_types", "cited_by",
                                                       "pmcid", "abstract")})
@@ -272,33 +272,18 @@ def search_papers(
 
 
 def read_paper_fulltext(paper_key: str, tool_context: ToolContext, force: bool = False) -> dict[str, Any]:
-    """Read the full unabridged abstract AND (when Open Access on Europe PMC or NCBI PMC) the structured
-    Results, Discussion/Limitations, and Methods sections of a specific paper identified by ``PMID:<id>``,
-    ``DOI:<doi>``, or ``PMCID:<id>``. Use this on the 3-5 most pivotal papers in Phase A to extract
-    exact effect sizes, confounders, unresolved paradoxes, and author-acknowledged limitations. If a paper
-    was already read deeply in this session, returns a compact pointer unless ``force=True``."""
+    """Read the full unabridged abstract AND (when Open Access on Europe PMC, NCBI PMC XML, or NCBI BioC)
+    the structured Results, Discussion/Limitations, and Methods sections (up to 24,000 chars) of a specific
+    paper identified by ``PMID:<id>``, ``DOI:<doi>``, or ``PMCID:<id>``. Use this on the most pivotal papers
+    to extract exact effect sizes, confounders, unresolved paradoxes, and author-acknowledged limitations."""
     state = tool_context.state
     key = str(paper_key or "").strip()
     if not key:
         return {"error": "Provide paper_key such as PMID:36216933 or DOI:10.1038/s41591-022-02012-w"}
     if not literature_search_enabled():
         return {"error": "Literature search is turned off for this run."}
-    if not force:
-        read_log = list(state.get("papers_read_deeply") or [])
-        store = state.get("literature_store") or {}
-        if key in read_log and key in store:
-            rec = store[key]
-            return _json_safe({
-                "key": key,
-                "already_read_deeply": True,
-                "title": rec.get("title"),
-                "journal": rec.get("journal"),
-                "year": rec.get("year"),
-                "cited_by": rec.get("cited_by"),
-                "note": "Already read deeply earlier in this session; key findings are in `literature_synthesis`. Pass force=True only if you need the raw sections again.",
-            })
     try:
-        res = literature.fetch_fulltext_sections(key, cache=_literature_cache(state), max_chars=5000)
+        res = literature.fetch_fulltext_sections(key, cache=_literature_cache(state), max_chars=24000)
     except literature.Unreachable as exc:
         return {"error": f"Could not fetch paper full text ({exc})."}
     if "error" not in res and res.get("key"):
@@ -407,7 +392,7 @@ def record_literature_synthesis(synthesis_json: str, tool_context: ToolContext) 
     })
 
 
-_MAX_EDA_CALLS = int(os.getenv("CODAS_MAX_OUTCOME_BLIND_EDA_CALLS", "8"))
+_MAX_EDA_CALLS = int(os.getenv("CODAS_MAX_OUTCOME_BLIND_EDA_CALLS", "40"))
 
 
 def _load_bounded_aux_table(raw_path: Any, *, max_rows: int = 120000) -> pd.DataFrame | None:
@@ -456,7 +441,7 @@ def run_outcome_blind_eda(
       (e.g., quantile/density/correlation/eigen-spectrum plots; aggregate summaries only, no participant IDs!)."""
     state = tool_context.state
     ledger = list(state.get("deep_eda_ledger") or [])
-    if len(ledger) >= _MAX_EDA_CALLS:
+    if _MAX_EDA_CALLS > 0 and len(ledger) >= _MAX_EDA_CALLS:
         return {"error": f"Outcome-blind EDA budget ({_MAX_EDA_CALLS} calls) reached; synthesize your findings into record_data_memo or hypotheses."}
     path = _resolve_csv_path(state.get("csv_path"), "")
     if path is None or not path.exists():
@@ -524,12 +509,12 @@ def run_outcome_blind_eda(
     with _LOCK:
         ledger = list(state.get("deep_eda_ledger") or [])
         ledger.append(entry)
-        state["deep_eda_ledger"] = ledger[-40:]
+        state["deep_eda_ledger"] = ledger[-120:]
         prev_txt = str(state.get("deep_eda_findings") or "").strip()
-        line = f"- [{entry['id']}:{clean_name}] Q: {entry['question']} -> {compact_metrics}"
+        line = f"- [{entry['id']}:{clean_name}] ({author}) Q: {entry['question']} -> {compact_metrics}"
         if aou_mode():
             line = mask_small_counts_in_text(line)
-        state["deep_eda_findings"] = ((prev_txt + "\n" + line).strip())[-8000:]
+        state["deep_eda_findings"] = ((prev_txt + "\n" + line).strip())[-32000:]
     return _json_safe({
         "id": entry["id"],
         "name": clean_name,
@@ -537,7 +522,7 @@ def run_outcome_blind_eda(
         "stripped_columns_count": len(blocked),
         "tables_available": sorted(aux_tables.keys()),
         "findings": res,
-        "remaining_eda_calls": max(0, _MAX_EDA_CALLS - len(ledger)),
+        "remaining_eda_calls": (None if _MAX_EDA_CALLS <= 0 else max(0, _MAX_EDA_CALLS - len(ledger))),
     })
 
 
@@ -1101,7 +1086,7 @@ def _coverage(path: Path, columns: list[str]) -> dict[str, Any]:
 # --- a-priori hypotheses -----------------------------------------------------------------------
 
 _KNOWNNESS = ("established", "emerging", "unexplored")
-_MAX_A_PRIORI = int(os.getenv("CODAS_MAX_A_PRIORI_HYPOTHESES", "10"))
+_MAX_A_PRIORI = int(os.getenv("CODAS_MAX_A_PRIORI_HYPOTHESES", "12"))
 
 
 def register_hypotheses(hypotheses_json: str, tool_context: ToolContext) -> dict[str, Any]:
@@ -1222,7 +1207,7 @@ def _rank_with(frame: Any, feature: str, other: str, candidates: set[str]) -> fl
 
 
 _PHENOTYPE_BUDGET = int(os.getenv("CODAS_PHENOTYPE_BUDGET", "8"))  # phenotypes an outcome's agents may define
-_SYNTHESIS_BUDGET = int(os.getenv("CODAS_SYNTHESIS_BUDGET", "10"))  # custom Python temporal features per outcome
+_SYNTHESIS_BUDGET = int(os.getenv("CODAS_SYNTHESIS_BUDGET", "24"))  # custom Python temporal features per outcome
 _DAYS: dict[str, pd.DataFrame] = {}  # the day table, read once per process (keyed by path and modification time)
 
 
@@ -1435,8 +1420,8 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
         if registration_open(state)
         else f"discovery_round_{len(state.get('rounds') or [])}"
     )
-    if panel_kind not in ("day", "hour", "period", "minute"):
-        return {"error": f"panel must be 'day', 'hour', 'period', or 'minute', got {panel!r}."}
+    if panel_kind not in ("day", "hour", "period", "minute", "sleep"):
+        return {"error": f"panel must be 'day', 'hour', 'sleep', 'period', or 'minute', got {panel!r}."}
     path = _resolve_csv_path(state.get("csv_path"), "")
     if path is None or not path.exists():
         return {"error": "No dataset in memory yet: call set_target first."}
@@ -1568,6 +1553,20 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
         except feature_sandbox.SandboxError as exc:
             _log_rejected_mutation(str(exc))
             return {"error": f"Synthesized period phenotype rejected: {exc}",
+                    "panel": panel_kind, "available_signals": sig_cols}
+    elif panel_kind == "sleep":
+        s_raw = str(state.get("sleep_signals_path") or "").strip()
+        if not s_raw or not Path(s_raw).exists():
+            return {"error": "This run has no night-by-night sleep-Markov store (sleep_signals_path); use panel='day', 'hour', or 'period'."}
+        panel_df = pd.read_parquet(s_raw) if Path(s_raw).suffix.lower() == ".parquet" else read_csv_dataset(Path(s_raw))
+        if "row" not in panel_df.columns:
+            return {"error": "sleep_signals_path must contain a 'row' index column aligned to the cohort CSV."}
+        sig_cols = [c for c in panel_df.columns if c not in ("row", "sleep_date", "person_id", "bad")]
+        try:
+            series, meta = feature_sandbox.verify_and_compute(name, code, panel_df)
+        except feature_sandbox.SandboxError as exc:
+            _log_rejected_mutation(str(exc))
+            return {"error": f"Synthesized sleep phenotype rejected: {exc}",
                     "panel": panel_kind, "available_signals": sig_cols}
     elif panel_kind == "hour":
         panel_df = _hour_table(state)
@@ -2464,6 +2463,25 @@ def run_discovery_stability_audit(feature: str, tool_context: ToolContext) -> di
     return _run_analysis(tool_context, "stability_audit", {"feature": feature.strip()}, body)
 
 
+def run_interaction_and_synergy_test(feature_a: str, feature_b: str, tool_context: ToolContext) -> dict[str, Any]:
+    """Test multiplicative interaction (feature_a x feature_b), additive synergy (RERI with 95% CI
+    for survival/binary outcomes), and 2x2 high/low quadrant risk breakdown, adjusted for all declared
+    confounders (with automatic AoU small-cell masking). Ideal for dual-hit / compensated-deterioration
+    hypotheses (e.g. Cardiac Cost x Endurance, Daytime Autonomics x Nocturnal Sleep Fragility)."""
+    from codas.core import analyses as anl_mod
+
+    fa, fb = str(feature_a or "").strip(), str(feature_b or "").strip()
+    def body(frame, design):
+        data = _with_features(frame, design, [fa, fb])
+        return anl_mod.interaction_and_synergy_test(
+            data, fa, fb, design["target"],
+            time_col=design["time"],
+            confounders=design["confounders"],
+            min_cell=(SMALL_CELL_MAX + 1) if aou_mode() else 5,
+        )
+    return _run_analysis(tool_context, "interaction_synergy_test", {"feature_a": fa, "feature_b": fb}, body)
+
+
 def run_codeact_analysis(name: str, rationale: str, code: str, tool_context: ToolContext) -> dict[str, Any]:
     """CodeAct analytical sandbox (Code Mode): execute custom vectorized Python ``def analyze(df):``
     on the discovery cohort table inside an isolated subprocess to test custom statistical hypotheses
@@ -2877,6 +2895,29 @@ def debate_candidates(state: dict[str, Any], cap: int = 5) -> list[dict[str, Any
 
     chosen = sorted((c for c in report.get("candidates") or [] if c.get("verdict") in {"validated", "conditional"}),
                     key=lambda c: -_strength(c))[:cap]
+    seen_feats = {c.get("feature") for c in chosen}
+    if len(chosen) < cap:
+        wh_map = {h.get("feature"): h for h in (state.get("working_hypotheses") or []) if h.get("feature")}
+        for c in sorted(report.get("candidates") or [], key=lambda c: -_strength(c)):
+            fn = c.get("feature")
+            if not fn or fn in seen_feats:
+                continue
+            wh = wh_map.get(fn) or {}
+            if wh.get("origin") == "a_priori" and wh.get("status") in ("SUPPORTED", "REFINED", "CHALLENGED"):
+                chosen.append(c)
+                seen_feats.add(fn)
+            if len(chosen) >= cap:
+                break
+        if len(chosen) < cap:
+            for h in (state.get("working_hypotheses") or []):
+                fn = h.get("refined_feature") or h.get("feature")
+                if not fn or fn in seen_feats:
+                    continue
+                if h.get("status") in ("SUPPORTED", "REFINED", "CHALLENGED"):
+                    chosen.append({"feature": fn, "rho": None, "verdict": f"working:{h.get('status')}", "q_value": None})
+                    seen_feats.add(fn)
+                if len(chosen) >= cap:
+                    break
     out = []
     for c in chosen:
         name = c.get("feature")
@@ -2967,7 +3008,16 @@ def run_method_batch(state: dict[str, Any], per_pool: int = 1) -> dict[str, Any]
     requests = methods.next_methods(explored, list(state.get("next_methods") or []), bool(design["time"]),
                                     _is_binary(target), per_pool)
     round_index = max(len(state.get("rounds") or []) - 1, 0)
-    records = [_execute_method(frame, design, request, names, round_index) for request in requests]
+    if len(requests) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _exec_one(req: dict[str, Any]) -> dict[str, Any]:
+            return _execute_method(frame, design, req, names, round_index)
+
+        with ThreadPoolExecutor(max_workers=min(4, len(requests))) as pool:
+            records = list(pool.map(_exec_one, requests))
+    else:
+        records = [_execute_method(frame, design, request, names, round_index) for request in requests]
     ran = [request["method"] for request in requests]
     if aou_mode():
         from codas.aou.privacy import mask_small_counts
@@ -3058,43 +3108,108 @@ def _method_pool_stop(state: dict[str, Any], rounds: list[dict[str, Any]]) -> st
 
 
 def check_convergence(tool_context: ToolContext) -> dict[str, Any]:
-    """GapChecker: decide whether the iterative search has saturated and the loop should stop.
-
-    Compares the two most recent rounds in shared memory. The loop should continue while a deeper
-    round still pays off — it validates a new candidate or lifts the held-out model metric by a
-    meaningful margin. Once an extra round adds no validated candidate and no metric gain (or the
-    dataset shows no signal at all), the search has converged: this sets ``actions.escalate`` so the
-    LoopAgent exits and the pipeline moves on to mechanism, novelty, and reporting.
-    """
+    """Adaptive Marginal-Gain GapChecker: tracks per-round improvement across validation count, held-out ML
+    metric, best incumbent delta, evolved Gen>=1 phenotypes, and newly supported/refined working hypotheses.
+    Stops only on explicit round_limit, clear fast-fail null, or ``patience`` (2) consecutive plateau rounds
+    with zero pending design revisions, unscreened features, open high conflicts, or unexplored methods."""
     rounds: list[dict[str, Any]] = list(tool_context.state.get("rounds") or [])
     if not rounds:
         return {"converged": False, "reason": "No discovery round has run yet.", "rounds_completed": 0}
 
     current = rounds[-1]
-    limit = int(tool_context.state.get("round_limit") or 0)
-    if limit and len(rounds) >= limit:  # a run that asked for a fixed number of rounds (e.g. a rehearsal)
+    state = tool_context.state
+    patience = max(1, int(os.getenv("CODAS_CONVERGENCE_PATIENCE", "2")))
+
+    prev = rounds[-2] if len(rounds) >= 2 else None
+    gain_validated = int(current.get("validated_count") or 0) - (int(prev.get("validated_count") or 0) if prev else 0)
+    prev_metric = prev.get("ml_metric_value") if prev else None
+    curr_metric = current.get("ml_metric_value")
+    same_metric = bool(prev and prev.get("ml_metric_name") == current.get("ml_metric_name"))
+    gain_metric = (
+        float(curr_metric) - float(prev_metric)
+        if same_metric and curr_metric is not None and prev_metric is not None
+        else 0.0
+    )
+    ledger = state.get("evidence_ledger") or {}
+    best_inc_delta = max(
+        (
+            float((v.get("incumbent_benchmark") or {}).get("delta_over_incumbents"))
+            for v in ledger.values()
+            if isinstance((v.get("incumbent_benchmark") or {}).get("delta_over_incumbents"), (int, float))
+        ),
+        default=0.0,
+    )
+    gen_ge1 = sum(1 for s in (state.get("synthesized_phenotypes") or []) if int(s.get("generation") or 0) >= 1)
+    live_hyps = sum(
+        1 for h in (state.get("working_hypotheses") or [])
+        if h.get("status") in ("SUPPORTED", "REFINED")
+    )
+    high_conflicts = [c for c in state.get("open_conflicts") or []
+                      if c.get("status") == "open" and c.get("severity") == "high"]
+
+    traj = list(state.get("convergence_trajectory") or [])
+    prior_pt = traj[-1] if traj else None
+    gain_inc = best_inc_delta - (float(prior_pt.get("best_incumbent_delta") or 0.0) if prior_pt else 0.0)
+    new_gen = gen_ge1 > (int(prior_pt.get("gen_ge1_evolved") or 0) if prior_pt else 0)
+    new_live_hyp = live_hyps > (int(prior_pt.get("supported_or_refined_hyps") or 0) if prior_pt else 0)
+    methods_ran = list(current.get("methods_run") or [])
+    design_changed = int(state.get("design_revision") or 0) > int(current.get("design_revision") or 0)
+    unscreened = int(state.get("unscreened_features") or 0) > 0
+
+    marginal_gain = bool(
+        (prev is None and (int(current.get("validated_count") or 0) > 0 or bool(current.get("ml_above_chance"))))
+        or gain_validated > 0
+        or gain_metric >= _MIN_METRIC_GAIN
+        or gain_inc >= 0.002
+        or new_gen
+        or new_live_hyp
+        or design_changed
+        or unscreened
+        or bool(high_conflicts)
+    )
+    prev_plateau = int(prior_pt.get("plateau_streak") or 0) if prior_pt else 0
+    plateau_streak = 0 if marginal_gain else (prev_plateau + 1)
+
+    point = {
+        "round": len(rounds),
+        "validated_count": int(current.get("validated_count") or 0),
+        "gain_validated": gain_validated,
+        "ml_metric_name": current.get("ml_metric_name"),
+        "ml_metric_value": curr_metric,
+        "gain_metric": round(gain_metric, 4),
+        "best_incumbent_delta": round(best_inc_delta, 4),
+        "gen_ge1_evolved": gen_ge1,
+        "supported_or_refined_hyps": live_hyps,
+        "open_high_conflicts": len(high_conflicts),
+        "methods_run": methods_ran,
+        "marginal_gain": marginal_gain,
+        "plateau_streak": plateau_streak,
+    }
+    if not traj or traj[-1].get("round") != len(rounds):
+        traj.append(point)
+    else:
+        traj[-1] = point
+    state["convergence_trajectory"] = traj
+
+    limit = int(state.get("round_limit") or 0)
+    if limit and len(rounds) >= limit:
         tool_context.actions.escalate = True
         return {"converged": True, "reason": f"This run's limit of {limit} discovery round(s) is reached.",
-                "rounds_completed": len(rounds)}
-    # A revised design (features excluded as leakage after this round ran) has not been tested yet, so
-    # the loop must not stop on the old design's numbers; the LoopAgent's iteration bound still applies.
-    if int(tool_context.state.get("design_revision") or 0) > int(current.get("design_revision") or 0):
+                "rounds_completed": len(rounds), "plateau_streak": plateau_streak}
+    if design_changed:
         return {
             "converged": False,
-            "reason": "The analysis design changed after the latest round (features excluded or "
-                      "confounders added); run one more round on the revised design before judging "
-                      "convergence.",
+            "reason": "The analysis design changed after the latest round (features excluded or confounders added); "
+                      "run one more round on the revised design before judging convergence.",
             "rounds_completed": len(rounds),
         }
-    if int(tool_context.state.get("unscreened_features") or 0) > 0:
+    if unscreened:
         return {
             "converged": False,
-            "reason": f"{int(tool_context.state['unscreened_features'])} newly defined or synthesized phenotype(s) "
+            "reason": f"{int(state['unscreened_features'])} newly defined or synthesized phenotype(s) "
                       "have not yet been screened in a discovery round; run one more round before judging convergence.",
             "rounds_completed": len(rounds),
         }
-    high_conflicts = [c for c in tool_context.state.get("open_conflicts") or []
-                      if c.get("status") == "open" and c.get("severity") == "high"]
     if high_conflicts:
         return {
             "converged": False,
@@ -3105,19 +3220,17 @@ def check_convergence(tool_context: ToolContext) -> dict[str, Any]:
         }
     if len(rounds) == 1 and any(
         h.get("origin") == "a_priori" and h.get("status") in ("UNDER_TEST", "CHALLENGED", "REFINED")
-        for h in tool_context.state.get("working_hypotheses") or []
+        for h in state.get("working_hypotheses") or []
     ) and current.get("validated_count") == 0:
         return {"converged": False, "reason": "One bounded follow-up for unresolved prior hypotheses. "
                 "Prefer an orthogonal falsification test, then stop if uninformative.", "rounds_completed": 1}
-    if tool_context.state.get("fast_fail_null"):
+    if state.get("fast_fail_null"):
         tool_context.actions.escalate = True
         return {
             "converged": True,
             "reason": "Fast-fail early exit: zero surviving candidates after adjustment/falsification and zero open conflicts.",
             "rounds_completed": len(rounds),
         }
-    # A clear null after the first round: nothing validated and the held-out model is not above its
-    # permutation null. Deeper feature engineering cannot manufacture signal that is not there, so stop.
     if len(rounds) == 1:
         if current["validated_count"] == 0 and not current.get("ml_above_chance"):
             tool_context.actions.escalate = True
@@ -3129,48 +3242,44 @@ def check_convergence(tool_context: ToolContext) -> dict[str, Any]:
             }
         return {
             "converged": False,
-            "reason": "Signal present after the first round; run one deeper round to test whether it "
-            "strengthens or saturates.",
+            "reason": "Signal present after the first round; continuing deeper adaptive search.",
             "rounds_completed": 1,
         }
 
-    if tool_context.state.get("method_pool_active"):
-        stop = _method_pool_stop(tool_context.state, rounds)
-        if stop:
+    if state.get("method_pool_active"):
+        stop = _method_pool_stop(state, rounds)
+        if stop and ("exhausted" in stop or plateau_streak >= patience):
             tool_context.actions.escalate = True
-            return {"converged": True, "reason": stop, "rounds_completed": len(rounds)}
+            return {"converged": True, "reason": stop, "rounds_completed": len(rounds), "plateau_streak": plateau_streak}
+        if methods_ran:
+            return {
+                "converged": False,
+                "gain_validated": gain_validated,
+                "gain_metric": round(gain_metric, 4),
+                "plateau_streak": plateau_streak,
+                "reason": f"Round {len(rounds)} executed new methods ({', '.join(methods_ran)}); "
+                          f"plateau_streak={plateau_streak}/{patience}. Continuing.",
+                "rounds_completed": len(rounds),
+            }
 
-    previous = rounds[-2]
-    gain_validated = current["validated_count"] - previous["validated_count"]
-    prev_metric = previous.get("ml_metric_value")
-    curr_metric = current.get("ml_metric_value")
-    same_metric = previous.get("ml_metric_name") == current.get("ml_metric_name")
-    gain_metric = (
-        float(curr_metric) - float(prev_metric)
-        if same_metric and curr_metric is not None and prev_metric is not None
-        else 0.0
-    )
-    converged = gain_validated <= 0 and gain_metric < _MIN_METRIC_GAIN
-    if converged and tool_context.state.get("method_pool_active") and current.get("methods_run"):
-        return {"converged": False, "gain_validated": gain_validated, "gain_metric": round(gain_metric, 4),
-                "reason": f"No new validated candidate (Δ={gain_validated}), but this round ran new methods "
-                          f"({', '.join(current['methods_run'])}); continue until the pools are exhausted or the "
-                          "candidate set stops changing.", "rounds_completed": len(rounds)}
-    if converged:
+    if plateau_streak >= patience:
         tool_context.actions.escalate = True
         reason = (
-            f"Deeper search saturated: no new validated candidate (Δ={gain_validated}) and the model "
-            f"metric gain ({gain_metric:+.3f}) is below {_MIN_METRIC_GAIN}. Stopping the loop."
+            f"Adaptive search saturated after {plateau_streak} consecutive plateau rounds "
+            f"(Δvalidated={gain_validated}, Δmetric={gain_metric:+.3f}, Δincumbent={gain_inc:+.4f})."
         )
     else:
         reason = (
-            f"Deeper search still paying off (validated Δ={gain_validated}, metric Δ={gain_metric:+.3f}); "
-            f"continue iterating."
+            f"Continuing adaptive search (round {len(rounds)}, marginal_gain={marginal_gain}, "
+            f"plateau_streak={plateau_streak}/{patience}, Δvalidated={gain_validated}, Δmetric={gain_metric:+.3f}, "
+            f"Δincumbent={gain_inc:+.4f}, gen>=1={gen_ge1})."
         )
     return {
-        "converged": converged,
+        "converged": plateau_streak >= patience,
         "reason": reason,
         "gain_validated": gain_validated,
         "gain_metric": round(gain_metric, 4),
+        "plateau_streak": plateau_streak,
+        "marginal_gain": marginal_gain,
         "rounds_completed": len(rounds),
     }

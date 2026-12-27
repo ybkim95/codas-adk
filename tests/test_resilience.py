@@ -405,8 +405,11 @@ def test_agents_run_on_the_current_model_tiers_with_a_thinking_level():
     from codas.agents import agent
     from codas.core import model_tiers
 
-    frontier = {"literature_scholar_agent", "hypotheses_agent", "hypothesis_reviewer", "hypothesis_post_reviewer",
-                "critic_agent", "candidate_critic", "candidate_judge", "report_reviewer", "methodological_specialist"}
+    frontier = {
+        "lit_physiology_scholar", "lit_sleep_circadian_scholar", "lit_clinical_omics_scholar",
+        "literature_synthesizer", "hypotheses_agent", "hypothesis_reviewer", "hypothesis_post_reviewer",
+        "critic_agent", "candidate_critic", "candidate_judge", "report_reviewer", "methodological_specialist",
+    }
     lite = {"scout_agent", "lessons_agent"}
     fast = {"ml_interpreter"}
     medium_override = {"critic_agent", "report_reviewer", "ml_interpreter", "methodological_specialist"}

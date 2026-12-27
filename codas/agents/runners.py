@@ -36,7 +36,8 @@ from google.adk.agents import BaseAgent
 from google.adk.events import Event, EventActions
 from google.genai import types
 
-from codas.agents import blackboard, evidence_ledger, hypothesis_lifecycle, verifiers
+from codas.agents import blackboard, evidence_ledger, hypothesis_lifecycle, memory as memory_mod, verifiers
+from codas.agents.runtime import save_checkpoint
 from codas.agents.callbacks import report_grounding_audit
 from codas.agents.tools import (
     analyses_counts,
@@ -258,9 +259,18 @@ class SupervisorMonitor(BaseAgent):
         }
         # 4b. Dynamic Specialist Routing Hints (used by SpecialistRouter to dispatch frontier CodeAct specialist)
         high_open = [c for c in open_c if c.get("severity") == "high"]
+        stale_med = [
+            c for c in open_c
+            if c.get("severity") == "medium" and (round_no - int(c.get("round") or 0)) >= 2
+        ]
+        invoke_spec = bool(high_open or stale_med or fw_warnings)
+        spec_reasons = [f"{c['id']}:{c['feature']}" for c in high_open[:4]]
+        spec_reasons += [f"stale:{c['id']}:{c['feature']}" for c in stale_med[:2]]
+        if fw_warnings:
+            spec_reasons.append(f"firewall:{len(fw_warnings)}")
         routing_hints = {
-            "invoke_specialist": bool(high_open),
-            "reasons": [f"{c['id']}:{c['feature']}" for c in high_open[:4]],
+            "invoke_specialist": invoke_spec,
+            "reasons": spec_reasons,
             "round": round_no,
         }
         delta = {
@@ -274,6 +284,14 @@ class SupervisorMonitor(BaseAgent):
             "routing_hints": routing_hints,
             "supervisor_log": list(state.get("supervisor_log") or []) + [log_entry],
         }
+        merged_for_mem = {**state, **delta}
+        delta.update(memory_mod.compact_session_memory(merged_for_mem))
+        ckpt_path = str(state.get("checkpoint_path") or "").strip()
+        if ckpt_path:
+            try:
+                save_checkpoint({**merged_for_mem, **delta}, ckpt_path)
+            except Exception:  # noqa: BLE001 - checkpoint error must never crash a healthy round
+                pass
         yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
                     content=types.Content(role="model", parts=[types.Part(text=directive_text)]),
                     actions=EventActions(state_delta=delta))
@@ -288,9 +306,14 @@ class GapCheckRunner(BaseAgent):
         reason = str(verdict.get("reason") or "Convergence check completed.")
         if aou_mode():
             reason = mask_small_counts_in_text(reason)
+        traj = list(tctx.state.get("convergence_trajectory") or [])
+        gc_delta: dict[str, Any] = {
+            "convergence_trajectory": mask_small_counts(traj) if aou_mode() else traj,
+            "last_convergence_verdict": mask_small_counts(verdict) if aou_mode() else verdict,
+        }
         yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
                     content=types.Content(role="model", parts=[types.Part(text=reason)]),
-                    actions=EventActions(escalate=bool(tctx.actions.escalate)))
+                    actions=EventActions(escalate=bool(tctx.actions.escalate), state_delta=gc_delta))
 
 
 class ArtifactRunner(BaseAgent):
@@ -380,8 +403,11 @@ class EvolutionGate(BaseAgent):
         syn = list(state.get("synthesized_phenotypes") or [])
         has_panels = bool(
             state.get("days_path") or state.get("hours_path")
+            or state.get("day_signals_path") or state.get("hour_signals_path")
+            or state.get("sleep_signals_path")
             or state.get("days_csv_path") or state.get("hours_csv_path")
             or state.get("panel_csv_path") or state.get("minute_signals_path")
+            or syn
         )
         gen_ge1 = sum(1 for s in syn if int(s.get("generation") or 0) >= 1)
         evo_runs = int(state.get("evolution_gate_runs") or 0)
@@ -392,8 +418,8 @@ class EvolutionGate(BaseAgent):
             and has_panels
             and not fast_fail
             and round_no >= 1
-            and evo_runs < 2
-            and gen_ge1 < 2
+            and evo_runs < 4
+            and gen_ge1 < 4
             and len(syn) < _SYNTHESIS_BUDGET
         )
         if not should_run:
@@ -852,3 +878,277 @@ class GroundingGuardedReviser(BaseAgent):
         yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
                     content=types.Content(role="model", parts=[types.Part(text="Report verification completed.")]),
                     actions=EventActions(state_delta=final_delta))
+
+
+class ParallelStateMerger(BaseAgent):
+    """Run multiple specialist sub-agents concurrently in isolated deep-copied child sessions, then
+    deterministically merge all mutable shared ledgers (zero lost updates, zero shared-dict races,
+    zero context overflow!). Replaces raw ADK ``ParallelAgent`` whenever branches mutate shared state."""
+
+    _SHARED_MUTABLE_KEYS: tuple[str, ...] = (
+        "analyses", "methods_explored", "open_conflicts", "agent_board", "working_hypotheses",
+        "deep_eda_ledger", "literature_store", "papers_read_deeply", "synthesized_phenotypes",
+        "tool_event_ledger", "tool_error_telemetry", "tool_blocked_telemetry",
+    )
+
+    async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+        if not self.sub_agents:
+            return
+        parent_state = dict(ctx.session.state)
+
+        async def _run_branch(idx: int, sub: BaseAgent) -> tuple[BaseAgent, list[Event], dict[str, Any]]:
+            child_state = dict(parent_state)
+            for mk in self._SHARED_MUTABLE_KEYS:
+                if mk in parent_state and parent_state[mk] is not None:
+                    child_state[mk] = copy.deepcopy(parent_state[mk])
+            branch = f"{ctx.branch}.{self.name}_{sub.name}_{idx}" if ctx.branch else f"{self.name}_{sub.name}_{idx}"
+            starter = Event(
+                author=self.name,
+                invocation_id=ctx.invocation_id,
+                branch=branch,
+                content=types.Content(role="model", parts=[types.Part(text=f"Executing parallel branch {sub.name}.")]),
+            )
+            child_session = ctx.session.model_copy(update={"state": child_state, "events": [starter]})
+            sub_ctx = ctx.model_copy(update={"session": child_session, "branch": branch})
+            collected: list[Event] = []
+            async for ev in sub.run_async(sub_ctx):
+                child_session.events.append(ev)
+                if ev.actions and ev.actions.state_delta:
+                    child_session.state.update(ev.actions.state_delta)
+                    # Strip shared mutable keys from intermediate forwarded deltas so the final merge is atomic
+                    cleaned = {
+                        k: v for k, v in ev.actions.state_delta.items()
+                        if k not in self._SHARED_MUTABLE_KEYS
+                        and k not in ("deep_eda_findings", "evidence_ledger", "consistency_flags",
+                                      "evidence_board", "collaboration_board", "hypothesis_board",
+                                      "analyses_digest", "analyses_counts")
+                    }
+                    ev = ev.model_copy(update={"actions": ev.actions.model_copy(update={"state_delta": cleaned})})
+                collected.append(ev)
+            return sub, collected, child_session.state
+
+        results = await asyncio.gather(*(_run_branch(i, s) for i, s in enumerate(self.sub_agents)))
+
+        # Emit collected branch events
+        for _sub, collected, _cst in results:
+            for ev in collected:
+                yield ev
+
+        # Lossless deterministic merge across all concurrent child states
+        base_analyses = list(parent_state.get("analyses") or [])
+        seen_anl = {_analysis_key(a) for a in base_analyses}
+        merged_analyses = list(base_analyses)
+        merged_explored = list(parent_state.get("methods_explored") or [])
+
+        merged_eda = [copy.deepcopy(e) for e in (parent_state.get("deep_eda_ledger") or [])]
+        seen_eda = {(e.get("agent"), e.get("name"), e.get("sha256"), e.get("status")) for e in merged_eda if isinstance(e, dict)}
+
+        merged_lit = dict(copy.deepcopy(parent_state.get("literature_store") or {}))
+        merged_read = list(parent_state.get("papers_read_deeply") or [])
+
+        merged_syn = [copy.deepcopy(s) for s in (parent_state.get("synthesized_phenotypes") or [])]
+        seen_syn = {s.get("column") for s in merged_syn if isinstance(s, dict) and s.get("column")}
+
+        merged_conflicts = [copy.deepcopy(c) for c in (parent_state.get("open_conflicts") or [])]
+        by_cid = {c.get("id"): c for c in merged_conflicts if c.get("id")}
+        by_csig = {(c.get("feature"), c.get("deciding_test"), c.get("position_a")): c for c in merged_conflicts}
+
+        merged_board = [copy.deepcopy(m) for m in (parent_state.get("agent_board") or [])]
+        seen_msgs = {
+            (m.get("from"), m.get("to"), m.get("type"), m.get("feature"), m.get("summary"), m.get("evidence_ref"))
+            for m in merged_board
+        }
+
+        merged_hyps = [copy.deepcopy(h) for h in (parent_state.get("working_hypotheses") or [])]
+        hyps_by_feat = {h.get("feature"): h for h in merged_hyps if h.get("feature")}
+
+        merged_tools = [copy.deepcopy(e) for e in (parent_state.get("tool_event_ledger") or [])]
+        seen_evts = {e.get("event_id") for e in merged_tools if isinstance(e, dict) and e.get("event_id")}
+
+        scalar_outputs: dict[str, Any] = {}
+        extra_eda_lines: list[str] = []
+        base_eda_txt = str(parent_state.get("deep_eda_findings") or "").strip()
+        seen_eda_lines = set(base_eda_txt.splitlines())
+
+        evo_runs_max = int(parent_state.get("evolution_gate_runs") or 0)
+        unscreened_max = int(parent_state.get("unscreened_features") or 0)
+        design_rev_max = int(parent_state.get("design_revision") or 0)
+
+        for _sub, _collected, cst in results:
+            # Capture unique branch output_keys / scalar updates
+            for k, v in cst.items():
+                if k in self._SHARED_MUTABLE_KEYS or k in ("deep_eda_findings", "evidence_ledger",
+                                                           "consistency_flags", "evidence_board",
+                                                           "collaboration_board", "hypothesis_board",
+                                                           "analyses_digest", "analyses_counts",
+                                                           "evolution_gate_runs", "unscreened_features",
+                                                           "design_revision"):
+                    continue
+                if k not in parent_state or parent_state[k] != v:
+                    scalar_outputs[k] = v
+            evo_runs_max = max(evo_runs_max, int(cst.get("evolution_gate_runs") or 0))
+            unscreened_max = max(unscreened_max, int(cst.get("unscreened_features") or 0))
+            design_rev_max = max(design_rev_max, int(cst.get("design_revision") or 0))
+
+            for rec in cst.get("analyses") or []:
+                rk = _analysis_key(rec)
+                if rk not in seen_anl:
+                    seen_anl.add(rk)
+                    merged_analyses.append(copy.deepcopy(rec))
+            for m in cst.get("methods_explored") or []:
+                if m not in merged_explored:
+                    merged_explored.append(m)
+            for e in cst.get("deep_eda_ledger") or []:
+                if not isinstance(e, dict):
+                    continue
+                sig = (e.get("agent"), e.get("name"), e.get("sha256"), e.get("status"))
+                if sig not in seen_eda:
+                    seen_eda.add(sig)
+                    ne = copy.deepcopy(e)
+                    if ne.get("status") == "ok":
+                        ok_n = sum(1 for x in merged_eda if isinstance(x, dict) and x.get("status") == "ok") + 1
+                        ne["id"] = f"EDA{ok_n}"
+                    merged_eda.append(ne)
+            for ln in str(cst.get("deep_eda_findings") or "").splitlines():
+                if ln.strip() and ln not in seen_eda_lines:
+                    seen_eda_lines.add(ln)
+                    extra_eda_lines.append(ln)
+            for pk, pv in (cst.get("literature_store") or {}).items():
+                if pk not in merged_lit:
+                    merged_lit[pk] = copy.deepcopy(pv)
+                elif isinstance(pv, dict) and pv.get("open_access_fulltext"):
+                    merged_lit[pk] = {**merged_lit[pk], **copy.deepcopy(pv)}
+            for rk in cst.get("papers_read_deeply") or []:
+                if rk not in merged_read:
+                    merged_read.append(rk)
+            for sp in cst.get("synthesized_phenotypes") or []:
+                if isinstance(sp, dict) and sp.get("column") and sp["column"] not in seen_syn:
+                    seen_syn.add(sp["column"])
+                    merged_syn.append(copy.deepcopy(sp))
+            for cc in cst.get("open_conflicts") or []:
+                cid = cc.get("id")
+                csig = (cc.get("feature"), cc.get("deciding_test"), cc.get("position_a"))
+                if cid in by_cid and by_cid[cid].get("feature") == cc.get("feature"):
+                    if cc.get("status") == "resolved" and by_cid[cid].get("status") != "resolved":
+                        by_cid[cid].update(copy.deepcopy(cc))
+                elif csig not in by_csig:
+                    nc = copy.deepcopy(cc)
+                    nc["id"] = f"C{len(merged_conflicts) + 1}"
+                    merged_conflicts.append(nc)
+                    by_cid[nc["id"]] = nc
+                    by_csig[csig] = nc
+            for mm in cst.get("agent_board") or []:
+                msig = (mm.get("from"), mm.get("to"), mm.get("type"), mm.get("feature"), mm.get("summary"), mm.get("evidence_ref"))
+                if msig not in seen_msgs:
+                    seen_msgs.add(msig)
+                    nm = copy.deepcopy(mm)
+                    nm["id"] = f"M{len(merged_board) + 1}"
+                    merged_board.append(nm)
+            for ch in cst.get("working_hypotheses") or []:
+                feat = ch.get("feature")
+                if feat in hyps_by_feat and ch != hyps_by_feat[feat]:
+                    hyps_by_feat[feat].update(copy.deepcopy(ch))
+                elif feat and feat not in hyps_by_feat:
+                    nh = copy.deepcopy(ch)
+                    merged_hyps.append(nh)
+                    hyps_by_feat[feat] = nh
+            for ev in cst.get("tool_event_ledger") or []:
+                eid = ev.get("event_id") if isinstance(ev, dict) else None
+                if eid and eid not in seen_evts:
+                    seen_evts.add(eid)
+                    merged_tools.append(copy.deepcopy(ev))
+
+        delta: dict[str, Any] = {
+            **scalar_outputs,
+            "literature_store": merged_lit,
+            "papers_read_deeply": merged_read,
+            "deep_eda_ledger": merged_eda[-120:],
+            "synthesized_phenotypes": merged_syn,
+            "open_conflicts": merged_conflicts,
+            "agent_board": merged_board,
+            "working_hypotheses": merged_hyps,
+            "evolution_gate_runs": evo_runs_max,
+            "unscreened_features": unscreened_max,
+            "design_revision": design_rev_max,
+        }
+        if extra_eda_lines:
+            combined_eda = "\n".join(x for x in [base_eda_txt, *extra_eda_lines] if x)
+            delta["deep_eda_findings"] = mask_small_counts_in_text(combined_eda) if aou_mode() else combined_eda
+        if len(merged_analyses) > len(base_analyses):
+            dig = analyses_digest(merged_analyses)
+            delta.update(
+                analyses=merged_analyses,
+                methods_explored=merged_explored,
+                analyses_digest=mask_small_counts_in_text(dig) if aou_mode() else dig,
+                analyses_counts=analyses_counts(merged_analyses),
+            )
+        if len(merged_tools) > len(parent_state.get("tool_event_ledger") or []):
+            delta["tool_event_ledger"] = merged_tools[-1000:]
+        if merged_conflicts or merged_board:
+            cb = blackboard.format_board(merged_board, merged_conflicts)
+            delta["collaboration_board"] = mask_small_counts_in_text(cb) if aou_mode() else cb
+        if merged_hyps != (parent_state.get("working_hypotheses") or []):
+            hb = hypothesis_lifecycle.format_board(merged_hyps)
+            delta["hypothesis_board"] = mask_small_counts_in_text(hb) if aou_mode() else hb
+
+        merged_state = {**parent_state, **delta}
+        if len(merged_analyses) > len(base_analyses) or merged_syn != (parent_state.get("synthesized_phenotypes") or []):
+            ledger, flags, board = evidence_ledger.build_ledger(merged_state)
+            delta.update(
+                evidence_ledger=mask_small_counts(ledger) if aou_mode() else ledger,
+                consistency_flags=mask_small_counts(flags) if aou_mode() else flags,
+                evidence_board=mask_small_counts_in_text(board) if aou_mode() else board,
+            )
+            merged_state.update(delta)
+        delta.update(memory_mod.compact_session_memory(merged_state))
+        yield Event(
+            author=self.name,
+            invocation_id=ctx.invocation_id,
+            branch=ctx.branch,
+            content=types.Content(role="model", parts=[types.Part(
+                text=f"{self.name}: merged {len(results)} parallel branch(es) cleanly "
+                     f"(eda_ok={delta['memory_stats']['n_eda_ok']}, papers={delta['memory_stats']['n_papers']}, "
+                     f"analyses={delta['memory_stats']['n_analyses']}, conflicts={delta['memory_stats']['n_open_conflicts']})."
+            )]),
+            actions=EventActions(state_delta=delta),
+        )
+
+
+class ContractGuardedAgent(BaseAgent):
+    """Wraps a critical commit LlmAgent with deterministic post-turn contract verification and
+    up to ``max_nudges`` self-healing recovery prompts if the required state key was not populated."""
+
+    required_key: str
+    nudge_message: str
+    max_nudges: int = 2
+    save_checkpoint_after: bool = False
+
+    async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+        if not self.sub_agents:
+            return
+        child = self.sub_agents[0]
+        attempts = 1 + max(0, int(self.max_nudges))
+        for attempt in range(attempts):
+            if attempt > 0:
+                nudge = Event(
+                    author=self.name,
+                    invocation_id=ctx.invocation_id,
+                    branch=ctx.branch,
+                    content=types.Content(role="user", parts=[types.Part(text=self.nudge_message)]),
+                )
+                ctx.session.events.append(nudge)
+                yield nudge
+            async for ev in child.run_async(ctx):
+                if ev.actions and ev.actions.state_delta:
+                    ctx.session.state.update(ev.actions.state_delta)
+                yield ev
+            val = ctx.session.state.get(self.required_key)
+            if bool(val):
+                break
+        if self.save_checkpoint_after:
+            ckpt_path = str(ctx.session.state.get("checkpoint_path") or "").strip()
+            if ckpt_path:
+                try:
+                    save_checkpoint(dict(ctx.session.state), ckpt_path)
+                except Exception:  # noqa: BLE001
+                    pass

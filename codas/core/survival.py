@@ -46,10 +46,22 @@ class CoxResult:
         """Vector of hazard ratios ``exp(coef)`` for all columns."""
         return np.exp(self.coef)
 
+    @property
+    def beta(self) -> np.ndarray:
+        """Alias for ``coef`` (log hazard ratios) used in survival literature."""
+        return self.coef
+
+    def __contains__(self, key: Any) -> bool:
+        return key in ("coef", "beta", "se", "p", "p_value", "n", "events", "converged", "dropped", "hr", "hazard_ratio")
+
     def __getitem__(self, key: str) -> Any:
-        """Allow dict-like access (e.g. ``fit['coef']``, ``fit['p']``, ``fit['hr']``) in CodeAct scripts."""
-        if key in ("coef", "se", "p", "n", "events", "converged", "dropped", "hr"):
+        """Allow dict-like access (e.g. ``fit['coef']``, ``fit['beta']``, ``fit['p']``, ``fit['hr']``) in CodeAct."""
+        if key in ("coef", "beta", "se", "p", "n", "events", "converged", "dropped", "hr"):
             return getattr(self, key)
+        if key == "p_value":
+            return self.p
+        if key == "hazard_ratio":
+            return self.hr
         raise KeyError(key)
 
 

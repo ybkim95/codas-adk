@@ -254,7 +254,9 @@ async def _run_phase_a_live(
     session_service = InMemorySessionService()
     initial_state: dict[str, Any] = {
         "csv_path": csv_path,
+        "survival_time_column": survival_time_column,
         "output_dir": str(out_dir),
+        "checkpoint_path": str(out_dir / "phase_a_checkpoint.json"),
         "literature_cache": str(out_dir / "literature_cache.jsonl"),
         "literature_store": {},
         "a_priori_hypotheses": [],
@@ -341,18 +343,36 @@ async def _run_phase_a_live(
 
     # Assemble strictly masked aggregate audit report (zero participant data!)
     plots = sorted(str(p.name) for p in (out_dir / "eda_plots").glob("*.png")) if (out_dir / "eda_plots").exists() else []
+    eda_ledger = list(st.get("deep_eda_ledger") or [])
+    eda_ok = sum(1 for e in eda_ledger if isinstance(e, dict) and e.get("status") == "ok")
+    eda_err = sum(1 for e in eda_ledger if isinstance(e, dict) and e.get("status") == "error")
+    tool_ledger = list(st.get("tool_event_ledger") or [])
+    t_gen_fail = sum(1 for e in tool_ledger if isinstance(e, dict) and e.get("disposition") == "GENUINE_FAILURE")
+    t_blocked = sum(1 for e in tool_ledger if isinstance(e, dict) and e.get("disposition") == "BLOCKED")
+    t_ok = sum(1 for e in tool_ledger if isinstance(e, dict) and e.get("disposition") == "OK")
+    t_total = len(tool_ledger)
     report = {
         "elapsed_s": elapsed_total,
         "agent_timings": agent_timings,
         "usage_totals": usage_totals,
         "target_column": st.get("target_column"),
         "confounder_columns": st.get("confounder_columns") or [],
-        "deep_eda_calls": len(st.get("deep_eda_ledger") or []),
+        "deep_eda_calls": len(eda_ledger),
+        "deep_eda_ok": eda_ok,
+        "deep_eda_err": eda_err,
         "deep_eda_plots": plots,
         "deep_eda_ledger": [
             {k: e.get(k) for k in ("id", "name", "agent", "status", "question", "tables_available", "metrics", "detail")}
-            for e in (st.get("deep_eda_ledger") or [])
+            for e in eda_ledger
         ],
+        "memory_stats": st.get("memory_stats") or {},
+        "tool_event_summary": {
+            "total": t_total,
+            "ok": t_ok,
+            "genuine_failures": t_gen_fail,
+            "blocked": t_blocked,
+            "error_rate": round(t_gen_fail / max(t_total, 1), 4),
+        },
         "data_memo": mask_small_counts_in_text(str(st.get("data_memo") or "")),
         "literature_papers_retrieved": len(st.get("literature_store") or {}),
         "papers_read_deeply": st.get("papers_read_deeply") or [],

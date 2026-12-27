@@ -181,22 +181,27 @@ def audit_handoff_text(state: dict[str, Any], keys: tuple[str, ...] = (
 
 
 def format_board(messages: list[dict[str, Any]], conflicts: list[dict[str, Any]]) -> str:
-    """Compact Markdown collaboration & conflict board for downstream agents."""
+    """Lossless Markdown collaboration & conflict board: NEVER drops any open conflict."""
     parts: list[str] = []
     open_c = [c for c in conflicts if c.get("status") == "open"]
     closed_c = [c for c in conflicts if c.get("status") == "resolved"]
     if open_c:
-        parts.append("OPEN INTER-AGENT CONFLICTS (must be settled empirically, not by rhetoric):")
-        for c in open_c[-8:]:
+        parts.append(f"OPEN INTER-AGENT CONFLICTS ({len(open_c)} active — must be settled empirically, not by rhetoric):")
+        for c in open_c:
             parts.append(f"- [{c['id']}|{c['severity']}] {c['feature']}: A=({c['position_a']}) vs "
                          f"B=({c['position_b']}) | deciding test: {c['deciding_test']} (ref: {c['evidence_ref']})")
     if closed_c:
-        parts.append("Resolved conflicts:")
-        for c in closed_c[-5:]:
+        older = len(closed_c) - 8
+        head = f"Resolved conflicts ({len(closed_c)} total" + (f", {older} earlier archived):" if older > 0 else "):")
+        parts.append(head)
+        for c in closed_c[-8:]:
             parts.append(f"- [{c['id']}] {c['feature']}: {c.get('resolution')} (ref: {c.get('resolution_evidence')})")
     if messages:
-        parts.append("Recent inter-agent blackboard messages:")
-        for m in messages[-10:]:
+        older_m = len(messages) - 12
+        head_m = (f"Recent inter-agent blackboard messages ({len(messages)} total"
+                  + (f", {older_m} earlier archived):" if older_m > 0 else "):"))
+        parts.append(head_m)
+        for m in messages[-12:]:
             parts.append(f"- [{m['id']}|R{m['round']}] {m['from']} -> {m['to']} ({m['type']}, {m['feature'] or 'general'}): "
                          f"{m['summary']} [ref: {m['evidence_ref']}]")
     return "\n".join(parts) if parts else "No inter-agent conflicts or blackboard messages yet."

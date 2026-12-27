@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""Single-Cohort Share-A Full E2E Pilot Runner (`root_agent`, $0 BigQuery cost, 100% Holdout-Sealed).
+
+Runs the entire hardened 6-phase CoDaS orchestrator on cached Share-A `option_b1_multimodal` data
+(`incident_cvd_hf`, `survival_time_days`, `n=5,982`, `448` events, plus `share_a_sleep_markov_aux.parquet`)
+with atomic checkpointing, full ADK JSONL event tracing (`trace.jsonl`), strict AoU small-cell masking,
+and forensic execution telemetry (`execution.json`).
+
+NEVER opens Share B (`bucket < 500`), `sealed/`, `*holdout*`, or `holdout_ledger.jsonl`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from google.adk.apps.app import App
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
+from google.genai import types
+
+
+_FORBIDDEN_PATH_TOKENS = ("share_b", "shareb", "holdout", "sealed")
+
+
+def _assert_share_a_safe(path: Path) -> None:
+    low = str(path.resolve()).lower()
+    for tok in _FORBIDDEN_PATH_TOKENS:
+        if tok in low:
+            raise RuntimeError(f"SEALED HOLDOUT GUARD: refusing forbidden path {path}")
+
+
+async def _run_pilot(
+    *,
+    csv_path: Path,
+    sleep_signals_path: Path | None,
+    day_signals_path: Path | None,
+    out_dir: Path,
+    target_column: str,
+    survival_time_column: str,
+    confounders: list[str],
+    max_rounds: int,
+) -> dict[str, Any]:
+    _assert_share_a_safe(csv_path)
+    if sleep_signals_path is not None:
+        _assert_share_a_safe(sleep_signals_path)
+    if day_signals_path is not None:
+        _assert_share_a_safe(day_signals_path)
+
+    from codas.agents import agent as agent_mod
+    from codas.aou.privacy import mask_small_counts, mask_small_counts_in_text
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    trace_path = out_dir / "trace.jsonl"
+    ckpt_path = out_dir / "e2e_checkpoint.json"
+
+    initial_state: dict[str, Any] = {
+        "csv_path": str(csv_path),
+        "survival_time_column": survival_time_column,
+        "output_dir": str(out_dir),
+        "checkpoint_path": str(ckpt_path),
+        "literature_cache": str(out_dir / "literature_cache.jsonl"),
+        "literature_store": {},
+        "a_priori_hypotheses": [],
+        "rounds": [],
+        "round_limit": int(max_rounds),
+        "allow_literature": True,
+        "testable_predictions": [
+            "negative_controls_null",
+            "survives_lag",
+            "adherence_robust",
+            "attenuation_below_half_after_incumbent",
+        ],
+        "optional_tables_note": (
+            "Attached Share-A cached multimodal stores (ZERO holdout / Share-B access, $0 BQ cost):\n"
+            f"- Primary baseline cohort: `{csv_path.name}` (incident `{target_column}`, survival time `{survival_time_column}`, baseline confounders `{', '.join(confounders)}`).\n"
+            + (f"- Auxiliary `tables['sleep']` (`sleep_signals_path`): `{sleep_signals_path.name}` (30s sleep-stage Markov transition nights).\n" if sleep_signals_path else "")
+            + (f"- Auxiliary `days_path`: `{day_signals_path.name}` (daily baseline signals).\n" if day_signals_path else "")
+        ),
+    }
+    if sleep_signals_path is not None and sleep_signals_path.exists():
+        initial_state["sleep_signals_path"] = str(sleep_signals_path)
+    if day_signals_path is not None and day_signals_path.exists():
+        initial_state["days_path"] = str(day_signals_path)
+
+    svc = InMemorySessionService()
+    app = App(name="codas_e2e_share_a_pilot", root_agent=agent_mod.root_agent)
+    runner = Runner(app=app, session_service=svc)
+    session = await svc.create_session(
+        app_name="codas_e2e_share_a_pilot",
+        user_id="researcher",
+        state=initial_state,
+    )
+
+    prompt = (
+        f"Run a full, rigorous, falsification-first CoDaS scientific discovery on Share-A for "
+        f"incident `{target_column}` (survival time: `{survival_time_column}`; baseline confounders: "
+        f"{', '.join(confounders)}). "
+        "Follow all 6 phases strictly: outcome-blind parallel EDA & diagnostic plots, parallel 3-scholar "
+        "unabridged literature review, paradox synthesis, combinatorial hypothesis invention & referee "
+        "tournament gate, adaptive multi-round discovery with interaction/synergy & sensitivity checks "
+        "plus Gen-1 phenotype evolution and conflict resolution, parallel candidate debate, mechanism/novelty "
+        "triangulation, grounded strategy/artifacts, verified report, and cross-outcome lessons. "
+        "Preserve all nulls, caveats, and negative findings honestly."
+    )
+
+    t0 = time.monotonic()
+    last_author = None
+    last_t = t0
+    agent_timings: list[dict[str, Any]] = []
+    agent_event_counts: Counter[str] = Counter()
+    usage_totals = {"prompt_tokens": 0, "output_tokens": 0, "thought_tokens": 0, "calls": 0}
+    n_events = 0
+
+    with trace_path.open("w", encoding="utf-8") as tf:
+        async for ev in runner.run_async(
+            user_id="researcher",
+            session_id=session.id,
+            new_message=types.Content(role="user", parts=[types.Part(text=prompt)]),
+        ):
+            n_events += 1
+            now = time.monotonic()
+            author = str(getattr(ev, "author", None) or "unknown")
+            agent_event_counts[author] += 1
+            branch = str(getattr(ev, "branch", None) or "")
+
+            if author != last_author:
+                if last_author is not None:
+                    agent_timings.append({"agent": last_author, "elapsed_s": round(now - last_t, 2)})
+                last_author = author
+                last_t = now
+                print(f"[t={now - t0:7.1f}s] >>> AGENT: {author}" + (f" [{branch}]" if branch else ""), flush=True)
+
+            content = getattr(ev, "content", None)
+            parts = getattr(content, "parts", None) or []
+            fcalls = []
+            fresps = []
+            text_chunks = []
+            for p in parts:
+                fc = getattr(p, "function_call", None)
+                if fc is not None:
+                    fcalls.append(str(getattr(fc, "name", "") or ""))
+                fr = getattr(p, "function_response", None)
+                if fr is not None:
+                    resp = getattr(fr, "response", None)
+                    status = "ok"
+                    err_snip = ""
+                    if isinstance(resp, dict):
+                        if resp.get("status") == "BLOCKED":
+                            status = "blocked"
+                            err_snip = str(resp.get("reason") or resp.get("error") or "")[:180]
+                        elif resp.get("error"):
+                            status = "error"
+                            err_snip = str(resp.get("error") or "")[:180]
+                    fresps.append({"name": str(getattr(fr, "name", "") or ""), "status": status, "error": err_snip})
+                tx = getattr(p, "text", None)
+                if tx:
+                    text_chunks.append(str(tx))
+
+            if fcalls:
+                print(f"[t={now - t0:7.1f}s]     {author} -> CALL {fcalls}", flush=True)
+            if fresps:
+                print(f"[t={now - t0:7.1f}s]     {author} <- RESP {[(x['name'], x['status']) for x in fresps]}", flush=True)
+
+            um = getattr(ev, "usage_metadata", None)
+            u_rec = None
+            if um is not None:
+                pt = int(getattr(um, "prompt_token_count", 0) or 0)
+                ot = int(getattr(um, "candidates_token_count", 0) or 0)
+                tt = int(getattr(um, "thoughts_token_count", 0) or 0)
+                usage_totals["calls"] += 1
+                usage_totals["prompt_tokens"] += pt
+                usage_totals["output_tokens"] += ot
+                usage_totals["thought_tokens"] += tt
+                u_rec = {"prompt": pt, "output": ot, "thought": tt}
+
+            rec = {
+                "idx": n_events,
+                "elapsed_s": round(now - t0, 2),
+                "author": author,
+                "branch": branch,
+                "function_calls": fcalls,
+                "function_responses": fresps,
+                "usage": u_rec,
+                "text_preview": mask_small_counts_in_text(" ".join(text_chunks).strip()[:600]),
+            }
+            tf.write(json.dumps(mask_small_counts(rec), ensure_ascii=False) + "\n")
+            tf.flush()
+
+    if last_author is not None:
+        agent_timings.append({"agent": last_author, "elapsed_s": round(time.monotonic() - last_t, 2)})
+    elapsed_total = round(time.monotonic() - t0, 2)
+
+    final_sess = await svc.get_session(
+        app_name="codas_e2e_share_a_pilot",
+        user_id="researcher",
+        session_id=session.id,
+    )
+    st = dict(final_sess.state)
+
+    tool_ledger = list(st.get("tool_event_ledger") or [])
+    err_by_tool: Counter[str] = Counter()
+    err_by_cause: Counter[str] = Counter()
+    gen_failures = []
+    n_ok = 0
+    n_blocked = 0
+    for e in tool_ledger:
+        if not isinstance(e, dict):
+            continue
+        disp = str(e.get("disposition") or "")
+        if disp == "OK":
+            n_ok += 1
+        elif disp == "BLOCKED":
+            n_blocked += 1
+        elif disp == "GENUINE_FAILURE":
+            err_by_tool[str(e.get("tool") or "unknown")] += 1
+            err_by_cause[str(e.get("primary_cause") or "unknown")] += 1
+            gen_failures.append({
+                k: e.get(k) for k in ("event_id", "agent", "round", "tool", "primary_cause", "is_retry", "attempt_number")
+            })
+    t_total = len(tool_ledger)
+    eda_ledger = list(st.get("deep_eda_ledger") or [])
+    plots = sorted(str(p.name) for p in (out_dir / "eda_plots").glob("*.png")) if (out_dir / "eda_plots").exists() else []
+    syn = list(st.get("synthesized_phenotypes") or [])
+
+    agents_set = set(agent_event_counts.keys())
+    execution = {
+        "elapsed_s": elapsed_total,
+        "n_events": n_events,
+        "usage_totals": usage_totals,
+        "agent_event_counts": dict(agent_event_counts),
+        "agent_timings": agent_timings,
+        "target_column": st.get("target_column"),
+        "confounder_columns": st.get("confounder_columns") or [],
+        "rounds_completed": len(st.get("rounds") or []),
+        "convergence_trajectory": st.get("convergence_trajectory") or [],
+        "last_convergence_verdict": st.get("last_convergence_verdict") or {},
+        "memory_stats": st.get("memory_stats") or {},
+        "tool_event_summary": {
+            "total": t_total,
+            "ok": n_ok,
+            "blocked": n_blocked,
+            "genuine_failures": len(gen_failures),
+            "error_rate": round(len(gen_failures) / max(t_total, 1), 4),
+            "errors_by_tool": dict(err_by_tool),
+            "errors_by_cause": dict(err_by_cause),
+            "failures": gen_failures[:50],
+        },
+        "deep_eda": {
+            "total": len(eda_ledger),
+            "ok": sum(1 for e in eda_ledger if isinstance(e, dict) and e.get("status") == "ok"),
+            "err": sum(1 for e in eda_ledger if isinstance(e, dict) and e.get("status") == "error"),
+            "plots": plots,
+        },
+        "literature": {
+            "papers_retrieved": len(st.get("literature_store") or {}),
+            "papers_read_deeply": len(st.get("papers_read_deeply") or []),
+        },
+        "synthesized_phenotypes": [
+            {k: s.get(k) for k in ("name", "column", "panel", "generation", "parent_column", "reliability_icc", "max_wear_rho", "max_incumbent_rho")}
+            for s in syn
+        ],
+        "a_priori_hypotheses_count": len(st.get("a_priori_hypotheses") or []),
+        "hypothesis_review_count": len(st.get("hypothesis_review") or []),
+        "debates_count": len(st.get("debates") or []),
+        "squads_and_gates_fired": {
+            "eda_squad": bool({"eda_geometry_analyst", "eda_validity_analyst"} & agents_set),
+            "literature_squad": len({"lit_physiology_scholar", "lit_sleep_circadian_scholar", "lit_clinical_omics_scholar"} & agents_set),
+            "dual_track": bool({"statistical_interpreter", "ml_interpreter"} & agents_set),
+            "methodological_specialist": "methodological_specialist" in agents_set,
+            "phenotype_evolver": "phenotype_evolver" in agents_set,
+            "candidate_debate": "candidate_judge" in agents_set,
+            "deep_research_gate": bool({"mechanism_agent", "novelty_agent"} & agents_set),
+            "strategy_and_artifacts": bool({"strategy_agent", "artifact_agent"} & agents_set),
+            "report_reviser": "report_reviser_pass" in agents_set or "report_reviser" in agents_set,
+            "lessons_agent": "lessons_agent" in agents_set,
+        },
+        "grounding_audit": st.get("report_grounding_audit") or st.get("grounding_audit") or {},
+        "checkpoint_exists": ckpt_path.exists(),
+    }
+
+    masked_exec = mask_small_counts(execution)
+    (out_dir / "execution.json").write_text(json.dumps(masked_exec, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    report_md = mask_small_counts_in_text(str(st.get("report") or ""))
+    (out_dir / "report.md").write_text(report_md, encoding="utf-8")
+
+    print(
+        f"[DONE] elapsed={elapsed_total}s events={n_events} rounds={masked_exec['rounds_completed']} "
+        f"tool_err={masked_exec['tool_event_summary']['genuine_failures']}/{t_total} "
+        f"({masked_exec['tool_event_summary']['error_rate']*100:.1f}%) "
+        f"eda_ok={masked_exec['deep_eda']['ok']} eda_err={masked_exec['deep_eda']['err']} "
+        f"papers={masked_exec['literature']['papers_retrieved']}",
+        flush=True,
+    )
+    return masked_exec
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--csv",
+        default=str(Path.home() / "codas_v10_fresh_20261225" / "phase_a_pi_benchmark" / "option_b1_multimodal" / "share_a_multimodal_cvd_hf.csv"),
+    )
+    parser.add_argument(
+        "--sleep-parquet",
+        default=str(Path.home() / "codas_v10_fresh_20261225" / "phase_a_pi_benchmark" / "option_b1_multimodal" / "share_a_sleep_markov_aux.parquet"),
+    )
+    parser.add_argument("--days-path", default="")
+    parser.add_argument(
+        "--out-dir",
+        default=str(Path.home() / "codas_v10_fresh_20261225" / "e2e_share_a_pilot"),
+    )
+    parser.add_argument("--target", default="incident_cvd_hf")
+    parser.add_argument("--time-col", default="survival_time_days")
+    parser.add_argument("--confounders", default="age,sex_male,bmi,htn_base,t2d_base,ckd_base,copd_base,ehr_visits_pre")
+    parser.add_argument("--max-rounds", type=int, default=4)
+    args = parser.parse_args()
+
+    os.environ["CODAS_VERTEX_FLEX"] = "0"
+    os.environ["CODAS_ALLOW_LITERATURE"] = "1"
+    os.environ["CODAS_AOU_MODE"] = "1"
+
+    csv_path = Path(args.csv)
+    if not csv_path.exists():
+        print(f"ERROR: Share-A CSV not found at {csv_path}", file=sys.stderr)
+        sys.exit(2)
+    sleep_path = Path(args.sleep_parquet) if args.sleep_parquet and Path(args.sleep_parquet).exists() else None
+    days_path = Path(args.days_path) if args.days_path and Path(args.days_path).exists() else None
+    confs = [c.strip() for c in args.confounders.split(",") if c.strip()]
+
+    asyncio.run(_run_pilot(
+        csv_path=csv_path,
+        sleep_signals_path=sleep_path,
+        day_signals_path=days_path,
+        out_dir=Path(args.out_dir),
+        target_column=args.target,
+        survival_time_column=args.time_col,
+        confounders=confs,
+        max_rounds=args.max_rounds,
+    ))
+
+
+if __name__ == "__main__":
+    main()

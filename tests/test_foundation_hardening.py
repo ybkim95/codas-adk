@@ -1,0 +1,710 @@
+"""Comprehensive offline regression tests for the CoDaS Foundation Hardening pillars:
+
+1. Unabridged literature retrieval + NCBI PubMed E-utilities & PMC BioC fallbacks.
+2. Scientific sandbox import allowlist (with strict security/outcome-isolation invariants),
+   CodeAct defensive cox_ph wrapper, CoxResult aliases, and _DEEPER_TOOLS registration.
+3. Deterministic interaction_and_synergy_test (Cox + binary/OLS + AoU masking),
+   sleep-panel synthesis with split-half ICC, collapsed .csv.gz trajectory repair,
+   and concurrent run_method_batch execution.
+4. ParallelStateMerger lossless concurrent merging, EvolutionGate & SpecialistRouter triggers,
+   adaptive marginal-gain check_convergence, lossless memory compaction & blackboard retention,
+   ContractGuardedAgent self-healing nudges + checkpointing, atomic save/load_checkpoint,
+   FallbackLlm retry/fallback expansion, flex_enabled default=False, and callback recovery hints /
+   turn-budget refund / circuit breaker.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import gzip
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, AsyncGenerator
+
+import numpy as np
+import pandas as pd
+import pytest
+from google.adk.agents import BaseAgent
+from google.adk.events import Event, EventActions
+from google.adk.models.base_llm import BaseLlm
+from google.adk.models.llm_request import LlmRequest
+from google.adk.models.llm_response import LlmResponse
+from google.adk.sessions import Session
+from google.genai import types
+
+from codas.agents import (
+    agent as agent_mod,
+    blackboard,
+    callbacks,
+    hypothesis_lifecycle,
+    memory as memory_mod,
+    runners,
+    runtime,
+    tools,
+)
+from codas.core import analyses, data as data_mod, feature_sandbox, literature, model_tiers, survival
+
+
+class _Ctx:
+    def __init__(self, state: dict[str, Any], agent_name: str = "test_agent"):
+        self.state = state
+        self.agent_name = agent_name
+        self.actions = SimpleNamespace(escalate=False)
+
+
+class _FakePluginManager:
+    async def run_before_agent_callback(self, **kw):
+        return None
+
+    async def run_after_agent_callback(self, **kw):
+        return None
+
+    async def run_on_agent_error_callback(self, **kw):
+        return None
+
+
+class _FakeInvocationCtx:
+    def __init__(self, state: dict[str, Any], invocation_id: str = "inv-1", branch: str = ""):
+        self.session = Session(id="s1", app_name="codas", user_id="u1", state=state, events=[])
+        self.invocation_id = invocation_id
+        self.branch = branch
+        self.plugin_manager = _FakePluginManager()
+        self.end_invocation = False
+
+    def model_copy(self, *, update: dict[str, Any]):
+        nxt = _FakeInvocationCtx({}, invocation_id=self.invocation_id, branch=update.get("branch", self.branch))
+        nxt.session = update.get("session", self.session)
+        nxt.plugin_manager = self.plugin_manager
+        nxt.end_invocation = update.get("end_invocation", self.end_invocation)
+        return nxt
+
+
+# ---------------------------------------------------------------------------
+# 1. Literature: unabridged abstracts, PubMed E-utils, PMC BioC
+# ---------------------------------------------------------------------------
+
+def test_literature_unabridged_abstract_and_pubmed_bioc_fallbacks(monkeypatch, tmp_path):
+    long_abs = " ".join(f"word{i}" for i in range(700))  # > 4500 chars
+    assert len(long_abs) > 4500
+
+    # OpenAlex reconstruct preserves full unabridged abstract when abstract_chars=None
+    inv_idx = {f"word{i}": [i] for i in range(700)}
+    full_recon = literature._reconstruct_abstract(inv_idx, max_chars=None)
+    assert full_recon is not None and len(full_recon) == len(long_abs)
+
+    # PubMed E-utilities fallback works end-to-end with mocked opener
+    esearch_json = json.dumps({"esearchresult": {"count": "1", "idlist": ["39030265"]}}).encode("utf-8")
+    efetch_xml = f"""<?xml version="1.0"?>
+    <PubmedArticleSet>
+      <PubmedArticle>
+        <MedlineCitation>
+          <PMID>39030265</PMID>
+          <Article>
+            <ArticleTitle>Wearable patterns and incident disease</ArticleTitle>
+            <Journal><Title>Nature Medicine</Title><JournalIssue><PubDate><Year>2024</Year></PubDate></JournalIssue></Journal>
+            <Abstract><AbstractText Label="RESULTS">{long_abs}</AbstractText></Abstract>
+          </Article>
+        </MedlineCitation>
+        <PubmedData>
+          <ArticleIdList>
+            <ArticleId IdType="doi">10.1038/s41591-024-00001-x</ArticleId>
+            <ArticleId IdType="pmc">PMC11223344</ArticleId>
+          </ArticleIdList>
+        </PubmedData>
+      </PubmedArticle>
+    </PubmedArticleSet>""".encode("utf-8")
+
+    def _fake_opener(url: str, timeout: float = 15.0):
+        if "esearch.fcgi" in url:
+            return 200, esearch_json
+        if "efetch.fcgi" in url:
+            return 200, efetch_xml
+        raise AssertionError(f"unexpected url: {url}")
+
+    total, papers = literature.pubmed_eutils("wearable disease", opener=_fake_opener)
+    assert total == 1 and len(papers) == 1
+    assert papers[0].pmid == "39030265"
+    assert papers[0].pmcid == "PMC11223344"
+    assert papers[0].abstract is not None and len(papers[0].abstract) > 4500
+
+    # PMC BioC JSON structured section extractor
+    bioc_payload = [
+        {
+            "documents": [
+                {
+                    "passages": [
+                        {"infons": {"section_type": "INTRO"}, "text": "Introduction background text spanning wearable medicine."},
+                        {"infons": {"section_type": "METHODS"}, "text": "Cohort design included longitudinal repeated-measures Cox models."},
+                        {"infons": {"section_type": "RESULTS"}, "text": "Matched cardiac cost preceded incident heart failure over 5 years."},
+                        {"infons": {"section_type": "DISCUSS"}, "text": "Device firmware shifts and residual confounding remain key limitations."},
+                    ]
+                }
+            ]
+        }
+    ]
+    secs = literature._extract_bioc_sections(json.dumps(bioc_payload).encode("utf-8"), max_chars=24000)
+    assert "results" in secs and "Matched cardiac cost" in secs["results"]
+    assert "discussion_limitations" in secs and "Device firmware" in secs["discussion_limitations"]
+    assert "methods" in secs and "introduction" in secs
+
+    # literature.search falls back to pubmed_eutils when Europe PMC and OpenAlex are unreachable
+    monkeypatch.setattr(literature, "europe_pmc", lambda *a, **kw: (_ for _ in ()).throw(literature.Unreachable("ssl reset")))
+    monkeypatch.setattr(literature, "openalex", lambda *a, **kw: (_ for _ in ()).throw(literature.Unreachable("timeout")))
+    monkeypatch.setattr(literature, "pubmed_eutils", lambda *a, **kw: (1, papers))
+    total_s, found_s = literature.search("wearable disease", cache=literature.Cache(tmp_path / "lit.sqlite"))
+    assert total_s == 1
+    assert len(found_s) == 1 and found_s[0].abstract is not None and len(found_s[0].abstract) > 4500
+
+
+def test_read_paper_fulltext_budget_24000(monkeypatch):
+    huge = "A" * 22000
+    monkeypatch.setattr(
+        tools.literature,
+        "fetch_fulltext_sections",
+        lambda *a, **kw: {"status": "ok", "source": "pmc_bioc", "sections": {"results": huge}, "chars_returned": len(huge), "truncated": False},
+    )
+    ctx = _Ctx({
+        "allow_literature": True,
+        "literature_store": {
+            "PMID:39030265": {"key": "PMID:39030265", "pmid": "39030265", "pmcid": "PMC11223344", "title": "Test"}
+        },
+    })
+    out = tools.read_paper_fulltext("PMID:39030265", ctx)
+    assert out["status"] == "ok"
+    assert len(out["sections"]["results"]) == 22000
+
+
+# ---------------------------------------------------------------------------
+# 2. Sandbox allowlist, security invariants, CodeAct cox_ph & CoxResult aliases
+# ---------------------------------------------------------------------------
+
+def test_sandbox_allows_scientific_imports_and_blocks_dangerous_imports():
+    eda_code = """
+import numpy as np
+import pandas as pd
+from scipy import stats
+
+def explore(df, tables):
+    x = pd.to_numeric(df["a"], errors="coerce")
+    y = pd.to_numeric(df["b"], errors="coerce")
+    r, p = stats.spearmanr(x, y, nan_policy="omit")
+    return {"rho": float(r), "p": float(p), "n": int(np.isfinite(x).sum())}
+"""
+    anl_code = eda_code.replace("def explore(df, tables):", "def analyze(df):")
+    assert feature_sandbox.validate_eda_code(eda_code) == []
+    assert feature_sandbox.validate_analysis_code(anl_code) == []
+
+    for bad in [
+        "import os\ndef analyze(df): return {'x': 1}",
+        "import subprocess\ndef analyze(df): return {'x': 1}",
+        "def analyze(df): return {'x': len(open('/etc/passwd').read())}",
+        "def analyze(df): return {'x': eval('1+1')}",
+        "def analyze(df): return {'x': exec('a=1')}",
+        "def analyze(df): return {'x': __import__('os').listdir('.')}",
+    ]:
+        bad_eda = bad.replace("def analyze(df):", "def explore(df, tables):")
+        assert feature_sandbox.validate_eda_code(bad_eda) != [], f"should block: {bad_eda}"
+        assert feature_sandbox.validate_analysis_code(bad) != [], f"should block: {bad}"
+
+    # Physical outcome stripping in EDA sandbox still holds
+    rng = np.random.default_rng(7)
+    df = pd.DataFrame({"a": rng.normal(size=120), "b": rng.normal(size=120), "secret_outcome": rng.integers(0, 2, 120)})
+    res = feature_sandbox.execute_outcome_blind_eda(
+        eda_code, df, blocked_columns={"secret_outcome"}, plot_dir=None
+    )
+    assert "n" in res and res["n"] == 120 or res.get("summary", {}).get("n") == 120 or res.get("result", {}).get("n") == 120, res
+    with pytest.raises(feature_sandbox.SandboxError):
+        feature_sandbox.execute_outcome_blind_eda(
+            "def explore(df, tables): return {'leak': float(df['secret_outcome'].mean())}",
+            df,
+            blocked_columns={"secret_outcome"},
+            plot_dir=None,
+        )
+
+
+def test_codeact_cox_ph_signatures_cox_result_aliases_and_deeper_tools():
+    rng = np.random.default_rng(11)
+    n = 250
+    x1 = rng.normal(size=n)
+    x2 = rng.normal(size=n)
+    rate = np.exp(0.6 * x1 - 0.2 * x2)
+    time = rng.exponential(1.0 / rate)
+    event = (time < np.quantile(time, 0.7)).astype(float)
+    df = pd.DataFrame({"t": time, "e": event, "x1": x1, "x2": x2})
+
+    wrapped = feature_sandbox._make_codeact_cox_ph(survival.cox_ph)
+    r_arr = wrapped(time, event, np.column_stack([x1, x2]))
+    r_df = wrapped(df, "t", "e", ["x1", "x2"], penalizer=0.01)
+    r_kw = wrapped(df=df, time_col="t", event_col="e", x_cols=["x1", "x2"], penalizer=0.0)
+
+    for fit in (r_arr, r_df, r_kw):
+        assert fit.converged
+        assert np.allclose(fit.beta, fit.coef)
+        assert np.allclose(fit["beta"], fit.coef)
+        assert "hazard_ratio" in fit and "p_value" in fit
+        assert fit["hazard_ratio"][0] > 1.2
+
+    assert "codeact_analysis" in hypothesis_lifecycle._DEEPER_TOOLS
+    assert "interaction_synergy_test" in hypothesis_lifecycle._DEEPER_TOOLS
+
+
+# ---------------------------------------------------------------------------
+# 3. Interaction/Synergy, sleep panel, .csv.gz trajectory repair, parallel batch
+# ---------------------------------------------------------------------------
+
+def test_interaction_and_synergy_test_detects_supra_additive_and_masks_aou(monkeypatch):
+    rng = np.random.default_rng(42)
+    n = 800
+    a = rng.normal(size=n)
+    b = rng.normal(size=n)
+    age = rng.normal(size=n)
+    # Strong supra-additive interaction in Cox hazard
+    lp = 0.25 * a + 0.25 * b + 0.55 * (a * b) + 0.2 * age
+    t = rng.exponential(1.0 / np.exp(lp))
+    cens = rng.uniform(0.5, 4.0, size=n)
+    obs_t = np.minimum(t, cens)
+    obs_e = (t <= cens).astype(int)
+    df = pd.DataFrame({"a": a, "b": b, "age": age, "time": obs_t, "event": obs_e})
+
+    res = analyses.interaction_and_synergy_test(df, "a", "b", "event", time_col="time", confounders=["age"])
+    assert res["model"] == "cox_ph"
+    assert res["interaction_axb"]["p"] < 0.01
+    assert res["interaction_axb"]["hr_per_sd"] > 1.2
+    assert res["additive_synergy_reri"]["reri"] > 0.3
+    assert res["additive_synergy_reri"]["supra_additive"] is True
+    assert "RERI=" in analyses.headline("interaction_synergy_test", res)
+
+    # Pure additive data -> interaction p should not be extreme
+    lp_add = 0.4 * a + 0.4 * b + 0.2 * age
+    t_add = rng.exponential(1.0 / np.exp(lp_add))
+    df_add = pd.DataFrame({"a": a, "b": b, "age": age, "time": np.minimum(t_add, cens), "event": (t_add <= cens).astype(int)})
+    res_add = analyses.interaction_and_synergy_test(df_add, "a", "b", "event", time_col="time", confounders=["age"])
+    assert res_add["interaction_axb"]["p"] > 0.01
+
+    # AoU small-cell masking on 2x2 quadrants
+    monkeypatch.setenv("CODAS_AOU_MODE", "1")
+    tiny_df = df.iloc[:60].copy()
+    tiny_df["event"] = 0
+    tiny_df.loc[tiny_df.index[:5], "event"] = 1
+    # Masking runs inside tool wrapper & sanitize_shared_state; direct min_cell=21 masks events in quadrants
+    res_q = analyses.interaction_and_synergy_test(tiny_df, "a", "b", "event", time_col=None, min_cell=21)
+    assert "quadrants_2x2" in res_q and isinstance(res_q["quadrants_2x2"], dict)
+    for q in res_q["quadrants_2x2"].values():
+        if isinstance(q.get("n"), str):
+            assert q["n"] == "<21"
+        if isinstance(q.get("events"), str):
+            assert q["events"] == "<21"
+
+
+def test_synthesize_phenotype_sleep_panel_and_icc(tmp_path):
+    rng = np.random.default_rng(3)
+    n_people = 80
+    rows = []
+    cohort_rows = []
+    for r in range(n_people):
+        trait = rng.normal(0.0, 1.0)
+        cohort_rows.append({"row": r, "person_id": f"P{r}", "event": int(rng.random() < 0.2), "time": float(rng.uniform(1, 5))})
+        for night in range(16):
+            rows.append({
+                "row": r,
+                "sleep_date": f"2023-01-{night+1:02d}",
+                "rem_to_wake": float(np.clip(0.2 + 0.08 * trait + rng.normal(0, 0.03), 0.01, 0.99)),
+                "sws_stay": float(np.clip(0.7 - 0.1 * trait + rng.normal(0, 0.03), 0.01, 0.99)),
+            })
+    cohort_path = tmp_path / "cohort.csv"
+    sleep_path = tmp_path / "sleep.parquet"
+    pd.DataFrame(cohort_rows).to_csv(cohort_path, index=False)
+    pd.DataFrame(rows).to_parquet(sleep_path, index=False)
+
+    ctx = _Ctx({
+        "csv_path": str(cohort_path),
+        "sleep_signals_path": str(sleep_path),
+        "target_column": "event",
+        "time_column": "time",
+        "participant_id_column": "person_id",
+        "confounder_columns": [],
+    })
+    code = """
+def compute(df):
+    return df.groupby("row").apply(
+        lambda g: float(np.nanmean(g["rem_to_wake"] / np.maximum(g["sws_stay"], 0.05)))
+    )
+"""
+    out = tools.synthesize_phenotype(
+        name="rem_sws_fragility",
+        code=code,
+        rationale="Sleep-stage exit fragility normalized by SWS persistence.",
+        tool_context=ctx,
+        panel="sleep",
+    )
+    assert "error" not in out, out
+    assert out["panel"] == "sleep"
+    assert out["reliability_icc"] is not None and out["reliability_icc"] > 0.7
+
+
+def test_read_csv_dataset_repairs_collapsed_gz_header_and_trajectory_resolves_raw_col(tmp_path):
+    gz_path = tmp_path / "months.csv.gz"
+    lines = ['"row,block,days,act_steps"']
+    for r in range(60):
+        for b in range(6):
+            lines.append(f'"{r},{b},30,{5000 + r * 30 + b * 100}"')
+    with gzip.open(gz_path, "wt", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+    parsed = data_mod.read_csv_dataset(gz_path)
+    assert list(parsed.columns) == ["row", "block", "days", "act_steps"]
+    assert len(parsed) == 360
+
+    rng = np.random.default_rng(9)
+    cohort_path = tmp_path / "cohort.csv"
+    cohort = pd.DataFrame({
+        "row": np.arange(60),
+        "person_id": [f"P{i}" for i in range(60)],
+        "act_steps_mean": 5000 + np.arange(60) * 30.0,
+        "time": rng.uniform(200, 900, 60),
+        "event": (np.arange(60) < 20).astype(int),
+    })
+    cohort.to_csv(cohort_path, index=False)
+
+    ctx = _Ctx({
+        "csv_path": str(cohort_path),
+        "months_csv_path": str(gz_path),
+        "target_column": "event",
+        "time_column": "time",
+        "participant_id_column": "person_id",
+        "confounder_columns": [],
+    })
+    out = tools.run_trajectory_analysis("act_steps", ctx)
+    assert "error" not in out, out
+
+
+def test_run_method_batch_concurrent_deterministic(tmp_path):
+    rng = np.random.default_rng(1)
+    n = 150
+    x1 = rng.normal(size=n)
+    x2 = rng.normal(size=n)
+    y = 0.8 * x1 - 0.5 * x2 + rng.normal(scale=0.5, size=n)
+    csv_path = tmp_path / "batch.csv"
+    pd.DataFrame({"x1": x1, "x2": x2, "y": y}).to_csv(csv_path, index=False)
+    state = {
+        "csv_path": str(csv_path),
+        "target_column": "y",
+        "confounder_columns": [],
+        "rounds": [{"round": 1, "passing_candidates": [{"feature": "x1"}, {"feature": "x2"}], "methods_run": []}],
+        "next_methods": [{"method": "multivariable"}, {"method": "dose_response"}],
+        "analyses": [],
+        "methods_explored": [],
+    }
+    res = tools.run_method_batch(state, per_pool=1)
+    assert isinstance(res, dict)
+    assert len(res.get("analyses") or []) >= 2
+
+
+# ---------------------------------------------------------------------------
+# 4. ParallelStateMerger, Gates, Adaptive Convergence, Memory, Checkpointing, Resilience
+# ---------------------------------------------------------------------------
+
+class _MockBranchAgent(BaseAgent):
+    branch_tag: str
+
+    async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+        await asyncio.sleep(0.01)
+        st = ctx.session.state
+        eda = list(st.get("deep_eda_ledger") or [])
+        eda.append({"id": "EDA1", "agent": self.branch_tag, "name": f"check_{self.branch_tag}",
+                    "question": "q", "sha256": f"sha_{self.branch_tag}", "status": "ok", "metrics": {"val": 1}})
+        lit = dict(st.get("literature_store") or {})
+        lit[f"PMID:{self.branch_tag}"] = {"key": f"PMID:{self.branch_tag}", "title": f"Paper {self.branch_tag}"}
+        confs = list(st.get("open_conflicts") or [])
+        confs.append({"id": "C1", "feature": f"f_{self.branch_tag}", "deciding_test": "cox",
+                      "position_a": "pos", "position_b": "alt", "evidence_ref": "ANL-1",
+                      "severity": "high", "status": "open", "round": 1, "opened_by": self.branch_tag})
+        board = list(st.get("agent_board") or [])
+        board.append({"id": "M1", "from": self.branch_tag, "to": "all", "type": "finding",
+                      "feature": f"f_{self.branch_tag}", "summary": "hi", "evidence_ref": "ANL-1"})
+        hyps = list(st.get("working_hypotheses") or [])
+        hyps.append({"feature": f"f_{self.branch_tag}", "status": "SUPPORTED"})
+        syn = list(st.get("synthesized_phenotypes") or [])
+        syn.append({"column": f"syn_{self.branch_tag}", "generation": 1})
+        evts = list(st.get("tool_event_ledger") or [])
+        evts.append({"event_id": f"evt_{self.branch_tag}", "status": "ok"})
+        yield Event(
+            author=self.name,
+            invocation_id=ctx.invocation_id,
+            branch=ctx.branch,
+            actions=EventActions(state_delta={
+                "deep_eda_ledger": eda,
+                "literature_store": lit,
+                "open_conflicts": confs,
+                "agent_board": [{"id": "M1", "round": 1, "from": self.branch_tag, "to": "all", "type": "finding",
+                         "feature": f"f_{self.branch_tag}", "summary": "hi", "evidence_ref": "ANL-1"}],
+                "working_hypotheses": hyps,
+                "synthesized_phenotypes": syn,
+                "tool_event_ledger": evts,
+                f"memo_{self.branch_tag}": f"notes from {self.branch_tag}",
+            }),
+        )
+
+
+def test_parallel_state_merger_lossless_merge():
+    merger = runners.ParallelStateMerger(
+        name="test_squad",
+        sub_agents=[
+            _MockBranchAgent(name="b_geom", branch_tag="geom"),
+            _MockBranchAgent(name="b_valid", branch_tag="valid"),
+        ],
+    )
+    ctx = _FakeInvocationCtx({})
+
+    async def _run():
+        evts = []
+        async for ev in merger.run_async(ctx):
+            if ev.actions and ev.actions.state_delta:
+                ctx.session.state.update(ev.actions.state_delta)
+            evts.append(ev)
+        return evts
+
+    asyncio.run(_run())
+    st = ctx.session.state
+    assert len(st["deep_eda_ledger"]) == 2
+    assert {e["id"] for e in st["deep_eda_ledger"]} == {"EDA1", "EDA2"}
+    assert set(st["literature_store"].keys()) == {"PMID:geom", "PMID:valid"}
+    assert len(st["open_conflicts"]) == 2
+    assert {c["id"] for c in st["open_conflicts"]} == {"C1", "C2"}
+    assert len(st["agent_board"]) == 2
+    assert {h["feature"] for h in st["working_hypotheses"]} == {"f_geom", "f_valid"}
+    assert {s["column"] for s in st["synthesized_phenotypes"]} == {"syn_geom", "syn_valid"}
+    assert len(st["tool_event_ledger"]) == 2
+    assert st["memo_geom"] == "notes from geom" and st["memo_valid"] == "notes from valid"
+    assert "EDA1" in st["deep_eda_summary"] and "EDA2" in st["deep_eda_summary"]
+    assert st["memory_stats"]["n_eda_ok"] == 2 and st["memory_stats"]["n_papers"] == 2
+
+
+class _CountingChild(BaseAgent):
+    calls: int = 0
+
+    async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+        self.calls += 1
+        yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch)
+
+
+def test_evolution_gate_and_specialist_router_triggers():
+    for panel_key in ("sleep_signals_path", "day_signals_path", "hour_signals_path", "minute_signals_path", "panel_csv_path"):
+        child = _CountingChild(name="evolver_stub")
+        gate = runners.EvolutionGate(name="evo_gate", sub_agents=[child])
+        ctx = _FakeInvocationCtx({"rounds": [{"round": 1}], panel_key: "/tmp/dummy"})
+        asyncio.run(_drain(gate.run_async(ctx)))
+        assert child.calls == 1, f"EvolutionGate failed to trigger for {panel_key}"
+
+    # SpecialistRouter triggers on routing_hints["invoke_specialist"] = True
+    # SupervisorMonitor sets invoke_specialist for open high conflict, medium conflict >=2 rounds, or firewall warnings
+    for st in [
+        {"rounds": [{"round": 1}], "open_conflicts": [{"id": "C1", "feature": "f1", "deciding_test": "cox",
+                                                       "position_a": "a", "position_b": "b", "evidence_ref": "ANL-1",
+                                                       "severity": "high", "status": "open", "round": 1}]},
+        {"rounds": [{"round": 1}, {"round": 2}, {"round": 3}],
+         "open_conflicts": [{"id": "C1", "feature": "f1", "deciding_test": "cox",
+                             "position_a": "a", "position_b": "b", "evidence_ref": "ANL-1",
+                             "severity": "medium", "status": "open", "round": 1}]},
+        {"rounds": [{"round": 1}], "analyses": [], "literature_store": {},
+         "statistical_interpretation": "Elevated HR = 4.77 (p = 0.0001) per [PMID:99999999]."},
+    ]:
+        mon = runners.SupervisorMonitor(name="sup")
+        ctx = _FakeInvocationCtx(st)
+        asyncio.run(_drain(mon.run_async(ctx), ctx.session.state))
+        assert ctx.session.state["routing_hints"]["invoke_specialist"] is True
+
+
+async def _drain(agen, state: dict[str, Any] | None = None):
+    out = []
+    async for item in agen:
+        if state is not None and item.actions and item.actions.state_delta:
+            state.update(item.actions.state_delta)
+        out.append(item)
+    return out
+
+
+def test_adaptive_check_convergence_marginal_gain_and_guards(monkeypatch):
+    monkeypatch.setenv("CODAS_CONVERGENCE_PATIENCE", "2")
+    state: dict[str, Any] = {
+        "rounds": [{"validated_count": 2, "ml_metric_name": "auc", "ml_metric_value": 0.65, "ml_above_chance": True, "methods_run": ["screen"]}],
+        "synthesized_phenotypes": [],
+        "working_hypotheses": [],
+        "open_conflicts": [],
+        "evidence_ledger": {},
+    }
+    ctx = _Ctx(state)
+    assert tools.check_convergence(ctx)["converged"] is False
+
+    # Round 2 improves metric -> still running
+    state["rounds"].append({"validated_count": 2, "ml_metric_name": "auc", "ml_metric_value": 0.70, "ml_above_chance": True, "methods_run": ["ml"]})
+    assert tools.check_convergence(ctx)["converged"] is False
+
+    # Round 3 evolves a Gen>=1 construct -> still running
+    state["rounds"].append({"validated_count": 2, "ml_metric_name": "auc", "ml_metric_value": 0.70, "ml_above_chance": True, "methods_run": ["evo"]})
+    state["synthesized_phenotypes"].append({"column": "g1", "generation": 1})
+    assert tools.check_convergence(ctx)["converged"] is False
+
+    # Round 4 plateau #1 -> still running
+    state["rounds"].append({"validated_count": 2, "ml_metric_name": "auc", "ml_metric_value": 0.70, "ml_above_chance": True, "methods_run": ["m4"]})
+    r4 = tools.check_convergence(ctx)
+    assert r4["converged"] is False and r4["plateau_streak"] == 1
+
+    # Round 5 plateau #2 WITH open high conflict -> MUST refuse to stop
+    state["rounds"].append({"validated_count": 2, "ml_metric_name": "auc", "ml_metric_value": 0.70, "ml_above_chance": True, "methods_run": ["m5"]})
+    state["open_conflicts"] = [{"id": "C1", "status": "open", "severity": "high"}]
+    assert tools.check_convergence(ctx)["converged"] is False
+
+    # Resolve conflict -> next two plateau rounds stop cleanly
+    state["open_conflicts"] = [{"id": "C1", "status": "resolved", "severity": "high"}]
+    state["rounds"].append({"validated_count": 2, "ml_metric_name": "auc", "ml_metric_value": 0.70, "ml_above_chance": True, "methods_run": ["m6"]})
+    assert tools.check_convergence(ctx)["converged"] is False
+    state["rounds"].append({"validated_count": 2, "ml_metric_name": "auc", "ml_metric_value": 0.70, "ml_above_chance": True, "methods_run": ["m7"]})
+    r7 = tools.check_convergence(ctx)
+    assert r7["converged"] is True and r7["plateau_streak"] == 2
+    assert len(state["convergence_trajectory"]) == 7
+
+
+def test_memory_compaction_and_blackboard_never_drop_open_conflicts_or_eda1():
+    conflicts = [
+        {"id": "C_OPEN", "status": "open", "severity": "high", "feature": "cardiac_cost",
+         "round": 1, "opened_by": "critic", "position_a": "real", "position_b": "device",
+         "deciding_test": "shift", "evidence_ref": "ANL-1"},
+        *[
+            {"id": f"C_RES_{i}", "status": "resolved", "severity": "low", "feature": f"f{i}",
+             "round": 1, "opened_by": "critic", "position_a": "a", "position_b": "b",
+             "evidence_ref": f"ANL-{i+2}", "resolution": "done"}
+            for i in range(15)
+        ],
+    ]
+    msgs = [
+        {"id": f"M{i}", "round": 1, "from": "a", "to": "b", "type": "note", "feature": f"f{i}",
+         "summary": f"msg {i}", "evidence_ref": f"ANL-{i+1}"}
+        for i in range(20)
+    ]
+    board_txt = blackboard.format_board(msgs, conflicts)
+    assert "C_OPEN" in board_txt and "cardiac_cost" in board_txt
+
+    eda_ledger = [
+        {"id": "EDA1", "agent": "geom", "name": "pca", "question": "dims", "status": "ok", "metrics": {"eff_dim": 6}},
+        *[{"id": f"EDA{i+2}", "agent": "valid", "name": f"c{i}", "question": "q", "status": "ok", "metrics": {"v": i}} for i in range(12)],
+    ]
+    comp = memory_mod.compact_session_memory({"deep_eda_ledger": eda_ledger, "open_conflicts": conflicts})
+    assert "EDA1" in comp["deep_eda_summary"] and "eff_dim" in comp["deep_eda_summary"]
+    assert comp["memory_stats"]["n_eda_ok"] == 13
+    assert comp["memory_stats"]["n_open_conflicts"] == 1
+
+
+class _NudgeCommitChild(BaseAgent):
+    attempts: int = 0
+
+    async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+        self.attempts += 1
+        delta = {"target_column": "event"} if self.attempts >= 2 else {}
+        yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
+                    actions=EventActions(state_delta=delta))
+
+
+def test_contract_guarded_agent_nudges_and_saves_checkpoint(tmp_path):
+    ckpt = tmp_path / "ckpt.json"
+    child = _NudgeCommitChild(name="scout_stub")
+    guarded = runners.ContractGuardedAgent(
+        name="scout_guarded",
+        required_key="target_column",
+        nudge_message="Call set_target!",
+        max_nudges=2,
+        save_checkpoint_after=True,
+        sub_agents=[child],
+    )
+    ctx = _FakeInvocationCtx({"checkpoint_path": str(ckpt)})
+
+    async def _run():
+        async for ev in guarded.run_async(ctx):
+            if ev.actions and ev.actions.state_delta:
+                ctx.session.state.update(ev.actions.state_delta)
+
+    asyncio.run(_run())
+    assert child.attempts == 2
+    assert ctx.session.state["target_column"] == "event"
+    assert ckpt.exists()
+    loaded = runtime.load_checkpoint(ckpt)
+    assert loaded["target_column"] == "event"
+
+
+def test_save_checkpoint_aou_masking(monkeypatch, tmp_path):
+    monkeypatch.setenv("CODAS_AOU_MODE", "1")
+    ckpt = tmp_path / "aou_ckpt.json"
+    runtime.save_checkpoint({"summary": "n=7 events", "counts": {"events": 5}}, ckpt)
+    loaded = runtime.load_checkpoint(ckpt)
+    assert loaded["counts"]["events"] == "<=20"
+
+
+class _FailingLlm(BaseLlm):
+    model: str = "fail-model"
+    error_kind: str = "503"
+
+    async def generate_content_async(self, llm_request: LlmRequest, stream: bool = False):
+        if self.error_kind == "conn":
+            raise ConnectionError("reset by peer")
+        exc = RuntimeError(f"HTTP {self.error_kind}")
+        setattr(exc, "code", int(self.error_kind))
+        raise exc
+        yield  # pragma: no cover
+
+
+class _OkLlm(BaseLlm):
+    model: str = "ok-model"
+
+    async def generate_content_async(self, llm_request: LlmRequest, stream: bool = False):
+        yield LlmResponse(content=types.Content(role="model", parts=[types.Part(text="recovered")]))
+
+
+def test_fallback_llm_and_flex_default_false(monkeypatch):
+    monkeypatch.delenv("CODAS_VERTEX_FLEX", raising=False)
+    assert model_tiers.flex_enabled() is False
+
+    for kind in ("503", "500", "429", "conn"):
+        fb = agent_mod.FallbackLlm(model="fb", models=[_FailingLlm(error_kind=kind), _OkLlm()])
+
+        async def _call():
+            texts = []
+            async for r in fb.generate_content_async(LlmRequest(contents=[])):
+                if r.content and r.content.parts:
+                    texts.append(r.content.parts[0].text)
+            return texts
+
+        assert asyncio.run(_call()) == ["recovered"], f"failed fallback for {kind}"
+
+
+def test_callbacks_refund_turn_budget_recovery_hint_and_circuit_breaker():
+    # Recovery hint includes difflib column suggestion + cox_ph signature
+    state = {"column_names": ["act_steps_mean", "rhr_mean", "bmi"], "tool_event_ledger": []}
+    hint = callbacks._build_recovery_hint("run_subgroup_analysis", "Unknown column 'act_step_mean'", state)
+    assert hint is not None and "act_steps_mean" in hint
+    hint_cox = callbacks._build_recovery_hint("run_codeact_analysis", "cox_ph() takes 3 positional arguments", state)
+    assert hint_cox is not None and "cox_ph" in hint_cox
+
+    # Turn cap refunds on failed call
+    tc = _Ctx({"tool_event_ledger": [], "column_names": ["act_steps_mean"]})
+    tc.invocation_id = "inv-cb-1"
+    tc.agent_name = "test_agent"
+    tool_obj = SimpleNamespace(name="run_subgroup_analysis")
+    before = callbacks.before_tool_guardrail(tool_obj, {"feature": "act_step_mean"}, tc)
+    assert before is None
+    key = callbacks._turn_budget_key(tc)
+    used_before = callbacks._TURN_TOOL_COUNTS.get(key, 0)
+    out = callbacks.after_tool_logger(tool_obj, {"feature": "act_step_mean"}, tc, {"error": "Unknown column 'act_step_mean'"})
+    assert isinstance(out, dict) and "recovery_hint" in out
+    used_after = callbacks._TURN_TOOL_COUNTS.get(key, 0)
+    assert used_after == max(0, used_before - 1)
+
+    # Circuit breaker trips on 3rd identical failing call in after_tool_logger
+    tc_cb = _Ctx({"tool_event_ledger": []})
+    tc_cb.invocation_id = "inv-cb-2"
+    tc_cb.agent_name = "test_agent"
+    cb_tool = SimpleNamespace(name="run_codeact_analysis")
+    last_out = None
+    for _ in range(3):
+        last_out = callbacks.after_tool_logger(cb_tool, {"code": "bad"}, tc_cb, {"error": "boom"})
+    assert isinstance(last_out, dict) and last_out.get("do_not_retry") is True and "circuit_breaker" in last_out

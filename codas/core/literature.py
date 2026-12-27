@@ -160,6 +160,8 @@ _MAX_QUERY = 300
 _EUROPE_PMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 _OPENALEX = "https://api.openalex.org/works"
 _CROSSREF = "https://api.crossref.org/works"
+_NCBI_ESEARCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
+_NCBI_BIOC = "https://www.ncbi.nlm.nih.gov/research/bionlp/RESTful/pmcoa.cgi/BioC_json"
 _EUROPE_PMC_UNREACHABLE = False  # set per-process when ebi.ac.uk resets/blocks connections so OpenAlex is used directly
 _REVIEW_TYPES = ('"review"', '"systematic review"', '"meta-analysis"')
 _RETRY_STATUS = {429, 500, 502, 503, 504}
@@ -311,7 +313,7 @@ def _year(value: Any) -> int | None:
         return None
 
 
-def _europe_pmc_paper(r: dict[str, Any], abstract_chars: int | None = 2400) -> Paper:
+def _europe_pmc_paper(r: dict[str, Any], abstract_chars: int | None = None) -> Paper:
     types = (r.get("pubTypeList") or {}).get("pubType") if isinstance(r.get("pubTypeList"), dict) else None
     if isinstance(types, str):
         types = [types]
@@ -331,8 +333,8 @@ def _europe_pmc_paper(r: dict[str, Any], abstract_chars: int | None = 2400) -> P
                  abstract=clean_abs, pmcid=pmcid)
 
 
-def europe_pmc(query: str, *, page_size: int = 10, sort: str | None = None, abstracts: bool = False,
-               cache: Cache | None = None, opener: Any = None, abstract_chars: int | None = 2400
+def europe_pmc(query: str, *, page_size: int = 15, sort: str | None = None, abstracts: bool = False,
+               cache: Cache | None = None, opener: Any = None, abstract_chars: int | None = None
                ) -> tuple[int, list[Paper]]:
     """(hit count, papers) for a Europe PMC query in its own syntax (TITLE:, ABSTRACT:, PUB_TYPE:, DOI:);
     abstracts cut at ``abstract_chars`` (None keeps them whole)."""
@@ -361,7 +363,7 @@ def crossref(query: str, *, rows: int = 5, cache: Cache | None = None, opener: A
     return int(message.get("total-results") or 0), [_crossref_paper(i) for i in message.get("items") or []]
 
 
-def _reconstruct_abstract(inv: Any, max_chars: int | None = 600) -> str | None:
+def _reconstruct_abstract(inv: Any, max_chars: int | None = None) -> str | None:
     """Reconstruct plain-text abstract from OpenAlex's ``abstract_inverted_index``."""
     if not isinstance(inv, dict) or not inv:
         return None
@@ -378,7 +380,7 @@ def _reconstruct_abstract(inv: Any, max_chars: int | None = 600) -> str | None:
     return text[:max_chars] if (max_chars is not None and text) else (text or None)
 
 
-def _openalex_paper(work: dict[str, Any], abstract_chars: int | None = 600) -> Paper:
+def _openalex_paper(work: dict[str, Any], abstract_chars: int | None = None) -> Paper:
     ids = work.get("ids") or {}
     raw_pmid = str(ids.get("pmid") or "").strip()
     m_pmid = re.search(r"(\d+)$", raw_pmid)
@@ -405,9 +407,9 @@ def _openalex_paper(work: dict[str, Any], abstract_chars: int | None = 600) -> P
     )
 
 
-def openalex(query: str, *, page_size: int = 10, sort: str | None = None, review_only: bool = False,
+def openalex(query: str, *, page_size: int = 15, sort: str | None = None, review_only: bool = False,
              abstracts: bool = False, cache: Cache | None = None, opener: Any = None,
-             abstract_chars: int | None = 600, top_journals_only: bool = False) -> tuple[int, list[Paper]]:
+             abstract_chars: int | None = None, top_journals_only: bool = False) -> tuple[int, list[Paper]]:
     """(hit count, papers) for a bibliographic search in OpenAlex (fallback when Europe PMC is unreachable)."""
     params: dict[str, str] = {"search": sanitize(query), "per-page": str(page_size)}
     if sort:
@@ -437,11 +439,87 @@ def _top_journal_clause() -> str:
     return "(" + " OR ".join(f'JOURNAL:"{j}"' for j in TOP_JOURNALS) + ")"
 
 
-def search(query: str, *, page_size: int = 12, sort: str | None = None, abstracts: bool = True,
-           cache: Cache | None = None, opener: Any = None, abstract_chars: int | None = 2400,
+def pubmed_eutils(query: str, *, page_size: int = 15, sort: str | None = None,
+                  abstracts: bool = True, cache: Cache | None = None, opener: Any = None,
+                  abstract_chars: int | None = None) -> tuple[int, list[Paper]]:
+    """NCBI PubMed E-utilities search + XML abstract fetch fallback when Europe PMC & OpenAlex fail."""
+    import xml.etree.ElementTree as ET
+
+    params: dict[str, str] = {
+        "db": "pubmed",
+        "term": sanitize(query),
+        "retmax": str(max(1, min(int(page_size or 15), 50))),
+        "retmode": "json",
+    }
+    if sort == "P_PDATE_D desc":
+        params["sort"] = "pub_date"
+    es = _get_json(f"{_NCBI_ESEARCH}?{urllib.parse.urlencode(params)}", cache, opener)
+    es_res = es.get("esearchresult") or {}
+    total = int(es_res.get("count") or 0)
+    id_list = [str(i).strip() for i in (es_res.get("idlist") or []) if str(i).strip()]
+    if not id_list:
+        return total, []
+    ef_params = urllib.parse.urlencode({"db": "pubmed", "id": ",".join(id_list), "retmode": "xml"})
+    url = f"{_NCBI_EFETCH}?{ef_params}"
+    status, body = get(url, opener=opener, timeout=TIMEOUT_S)
+    if not (200 <= status < 300 and body):
+        raise Unreachable(f"HTTP {status} from PubMed efetch")
+    try:
+        root = ET.fromstring(body)
+    except ET.ParseError as exc:
+        raise Unreachable("PubMed efetch XML parse error") from exc
+    papers: list[Paper] = []
+    for art in root.findall(".//PubmedArticle"):
+        pmid_el = art.find(".//MedlineCitation/PMID")
+        pmid = pmid_el.text.strip() if pmid_el is not None and pmid_el.text else None
+        title_el = art.find(".//Article/ArticleTitle")
+        title = " ".join("".join(title_el.itertext()).split()) if title_el is not None else ""
+        journal_el = art.find(".//Article/Journal/Title")
+        journal = journal_el.text.strip() if journal_el is not None and journal_el.text else None
+        year_el = art.find(".//Article/Journal/JournalIssue/PubDate/Year")
+        year = _year(year_el.text) if year_el is not None and year_el.text else None
+        doi = None
+        pmcid = None
+        for aid in art.findall(".//PubmedData/ArticleIdList/ArticleId"):
+            kind = str(aid.attrib.get("IdType") or "").lower()
+            if kind == "doi" and aid.text:
+                doi = aid.text.strip()
+            elif kind == "pmc" and aid.text:
+                pmcid = aid.text.strip().upper()
+        abs_text = None
+        if abstracts:
+            parts = []
+            for ab in art.findall(".//Article/Abstract/AbstractText"):
+                lbl = str(ab.attrib.get("Label") or "").strip()
+                txt = " ".join("".join(ab.itertext()).split())
+                if txt:
+                    parts.append(f"{lbl}: {txt}" if lbl else txt)
+            joined = " ".join(parts).strip()
+            if joined:
+                abs_text = joined[:abstract_chars] if abstract_chars is not None else joined
+        ptypes = tuple(
+            pt.text.strip() for pt in art.findall(".//Article/PublicationTypeList/PublicationType") if pt.text
+        )
+        papers.append(Paper(
+            source="PubMed",
+            title=title,
+            pmid=pmid,
+            doi=doi,
+            journal=journal,
+            year=year,
+            pub_types=ptypes,
+            cited_by=None,
+            abstract=abs_text,
+            pmcid=pmcid,
+        ))
+    return total, papers
+
+
+def search(query: str, *, page_size: int = 15, sort: str | None = None, abstracts: bool = True,
+           cache: Cache | None = None, opener: Any = None, abstract_chars: int | None = None,
            top_journals_only: bool = False) -> tuple[int, list[Paper]]:
-    """Search Europe PMC first, falling back seamlessly to OpenAlex (and Crossref on HTTP 429/5xx)
-    without permanently disabling Europe PMC on transient rate limits. Set ``top_journals_only=True``
+    """Search Europe PMC first, falling back seamlessly to OpenAlex -> PubMed E-utilities -> Crossref.
+    Abstracts are kept unabridged by default (``abstract_chars=None``). Set ``top_journals_only=True``
     to focus on flagship clinical, biological, and digital-medicine journals."""
     global _EUROPE_PMC_UNREACHABLE
     epmc_query = f"({query}) AND {_top_journal_clause()}" if top_journals_only else query
@@ -460,15 +538,17 @@ def search(query: str, *, page_size: int = 12, sort: str | None = None, abstract
                                 cache=cache, opener=opener, abstract_chars=abstract_chars,
                                 top_journals_only=top_journals_only)
         if top_journals_only and not papers:
-            # Graceful fallback if the query is ultra-niche and yields zero hits in flagship ISSNs
             hits, papers = openalex(query, page_size=page_size, sort=oa_sort, abstracts=abstracts,
                                     cache=cache, opener=opener, abstract_chars=abstract_chars,
                                     top_journals_only=False)
         return hits, papers
-    except Unreachable as oa_exc:
-        if _is_transient_http(oa_exc):
-            return crossref(sanitize(query), rows=min(page_size, 10), cache=cache, opener=opener)
-        raise
+    except Unreachable:
+        pass
+    try:
+        return pubmed_eutils(query, page_size=page_size, sort=sort, abstracts=abstracts,
+                             cache=cache, opener=opener, abstract_chars=abstract_chars)
+    except Unreachable:
+        return crossref(sanitize(query), rows=min(page_size, 15), cache=cache, opener=opener)
 
 
 def _extract_jats_sections(xml_bytes: bytes, *, max_chars: int = 5500) -> dict[str, str]:
@@ -562,8 +642,53 @@ def _resolve_pmcid_ncbi(kind_u: str, val: str, *, cache: Cache | None = None,
     return None
 
 
+def _extract_bioc_sections(bioc_bytes: bytes, *, max_chars: int = 24000) -> dict[str, str]:
+    """Parse NCBI PMC BioC JSON into structured Results, Discussion/Limitations, Methods, and Intro."""
+    try:
+        payload = json.loads(bioc_bytes.decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+    buckets: dict[str, list[str]] = {
+        "results": [], "discussion_limitations": [], "methods": [], "introduction": [],
+    }
+    docs = []
+    if isinstance(payload, list):
+        for col in payload:
+            if isinstance(col, dict):
+                docs.extend(col.get("documents") or [])
+    elif isinstance(payload, dict):
+        docs.extend(payload.get("documents") or [])
+    for doc in docs:
+        for p in (doc.get("passages") or []):
+            inf = p.get("infons") or {}
+            stype = str(inf.get("section_type") or inf.get("type") or "").lower()
+            text = str(p.get("text") or "").strip()
+            if not text or len(text) < 20:
+                continue
+            if any(k in stype for k in ("discuss", "limit", "conclu")):
+                buckets["discussion_limitations"].append(text)
+            elif "result" in stype:
+                buckets["results"].append(text)
+            elif "method" in stype:
+                buckets["methods"].append(text)
+            elif "intro" in stype:
+                buckets["introduction"].append(text)
+    budgets = {
+        "results": int(max_chars * 0.40),
+        "discussion_limitations": int(max_chars * 0.35),
+        "methods": int(max_chars * 0.17),
+        "introduction": int(max_chars * 0.08),
+    }
+    out: dict[str, str] = {}
+    for name, cap in budgets.items():
+        joined = "\n".join(buckets[name]).strip()
+        if joined:
+            out[name] = joined[:cap]
+    return out
+
+
 def fetch_fulltext_sections(key: str, *, cache: Cache | None = None, opener: Any = None,
-                            max_chars: int = 5500) -> dict[str, Any]:
+                            max_chars: int = 24000) -> dict[str, Any]:
     """Retrieve unabridged abstract and (when Open Access on Europe PMC or NCBI PMC) structured Results,
     Discussion/Limitations, and Methods sections for a paper identified by ``PMID:<id>``, ``DOI:<doi>``,
     or ``PMCID:<id>``."""
@@ -636,8 +761,20 @@ def fetch_fulltext_sections(key: str, *, cache: Cache | None = None, opener: Any
                         break
             except Exception as exc:  # noqa: BLE001 - graceful fallback across XML hosts / abstract
                 last_err = f"{type(exc).__name__}"
+        if not result["open_access_fulltext"]:
+            bioc_url = f"{_NCBI_BIOC}/{urllib.parse.quote(pmcid, safe='')}/unicode"
+            try:
+                status, body = get(bioc_url, opener=opener, timeout=TIMEOUT_S)
+                if 200 <= status < 300 and body:
+                    sections = _extract_bioc_sections(body, max_chars=max_chars)
+                    if sections:
+                        result["open_access_fulltext"] = True
+                        result["sections"] = sections
+                        result["fulltext_source"] = "ncbi_bioc"
+            except Exception as exc:  # noqa: BLE001
+                last_err = f"{type(exc).__name__}"
         if not result["open_access_fulltext"] and last_err:
-            result["fulltext_note"] = f"Open-access XML unavailable ({last_err}); using full abstract."
+            result["fulltext_note"] = f"Open-access XML/BioC unavailable ({last_err}); using full abstract."
     if not result["open_access_fulltext"] and "fulltext_note" not in result:
         result["fulltext_note"] = (
             "Paywalled or non-PMC article; full unabridged abstract returned instead of XML full text."

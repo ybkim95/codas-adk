@@ -311,7 +311,13 @@ def test_event_id_tool_telemetry_reconciles_multi_label_retries_turn_caps_and_bl
     assert callbacks.before_tool_guardrail(t_surv, {"feature": "steps"}, c3) is None
     callbacks.after_tool_logger(t_surv, {"feature": "steps"}, c3, {"status": "BLOCKED", "reason": "continuous target"})
 
-    # Event 4 (4th non-exempt call in turn > cap=3!): rejected in before_tool_guardrail -> STILL recorded with event_id!
+    # Event 4-5: failed retries refund exploration budget; 2 more non-error calls exhaust cap=3, then 6th is blocked!
+    c4_ok = _ctx("evt_04a")
+    assert callbacks.before_tool_guardrail(t_surv, {"feature": "hr_ok1"}, c4_ok) is None
+    callbacks.after_tool_logger(t_surv, {"feature": "hr_ok1"}, c4_ok, {"status": "ok"})
+    c4_ok2 = _ctx("evt_04b")
+    assert callbacks.before_tool_guardrail(t_surv, {"feature": "hr_ok2"}, c4_ok2) is None
+    callbacks.after_tool_logger(t_surv, {"feature": "hr_ok2"}, c4_ok2, {"status": "ok"})
     c4 = _ctx("evt_04")
     g4 = callbacks.before_tool_guardrail(t_surv, {"feature": "hr"}, c4)
     assert "Tool call budget" in g4["error"]
@@ -321,8 +327,8 @@ def test_event_id_tool_telemetry_reconciles_multi_label_retries_turn_caps_and_bl
     ledger = st.get("tool_event_ledger")
     monkeypatch.setenv("CODAS_MAX_TOOLS_PER_TURN", "40")
 
-    # 3 error events (evt_01, evt_02, evt_04) + 1 BLOCKED event (evt_03) = 4 ledger events
-    assert len(ledger) == 4
+    # 3 error events (evt_01, evt_02, evt_04) + 1 BLOCKED event (evt_03) + 2 OK events = 6 ledger events
+    assert len(ledger) == 6
     assert blk["total"] == 1
     assert tel["total"] == 3
     assert tel["retries"] == 1
