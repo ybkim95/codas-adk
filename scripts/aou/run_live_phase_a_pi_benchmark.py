@@ -371,8 +371,13 @@ def main() -> None:
         res["cohort_meta"] = meta
     else:
         v7_dir = Path.home() / "codas-adk" / ".codas_runs" / "c2025q4r6_v7"
+        # Strip any pre-existing legacy syn_* columns so upgraded Phase A starts from the exact raw baseline
+        v7_df = pd.read_csv(v7_dir / "v7_heart_failure.csv")
+        v7_raw_cols = [c for c in v7_df.columns if not str(c).startswith("syn_")]
+        v7_clean_csv = out_dir / "v7_heart_failure_clean_baseline.csv"
+        v7_df[v7_raw_cols].to_csv(v7_clean_csv, index=False)
         res = asyncio.run(_run_phase_a_live(
-            csv_path=str(v7_dir / "v7_heart_failure.csv"),
+            csv_path=str(v7_clean_csv),
             target_column="heart_failure",
             survival_time_column="followup_days",
             confounders=["age", "female", "bmi_cov", "sbp_cov", "dbp_cov", "hr_cov",
@@ -383,7 +388,8 @@ def main() -> None:
             hour_signals_path=str(v7_dir / "v7_heart_failure.hours.parquet"),
             optional_tables_note=(
                 "Attached high-resolution Share-A stores: `tables['day']` (daily wearable panel) and "
-                "`tables['hour']` (96-bin hourly diurnal HR & step profile store)."
+                "`tables['hour']` (96-bin hourly diurnal HR & step profile store). Note: `competing_death` "
+                "is a competing-risk outcome column and MUST be excluded from EDA and predictors."
             ),
         ))
 
