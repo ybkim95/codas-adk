@@ -1882,10 +1882,17 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             **({"cross_outcome_duplicate_warning": dup_info} if record["cross_outcome_duplicate"] else {}),
         }
         target = str(state.get("target_column") or "")
+        _gate_m_passed = gate_m_status in {"PASS", "PASS_STATIC_RELIABILITY"}
         if registration_open(state) or target not in table.columns:
             record["fitness_reason"] = "outcome_blind_phase_a_pending_backscore"
             out["note"] = ("Synthesized and verified. Outcome association is withheld until registration closes "
                            "(outcome-blind). Register an a-priori hypothesis on this column name or screen it in discovery.")
+        elif bool(state.get("enforce_gate_m_allowlist")) and not _gate_m_passed:
+            record["fitness_reason"] = f"blocked_gate_m_not_passed:{gate_m_status}"
+            out["note"] = (
+                f"Synthesized, but outcome fitness is BLOCKED under fail-closed Gate M "
+                f"(status={gate_m_status}). Only Gate-M PASS/PASS_STATIC_RELIABILITY constructs may enter clinical scoring."
+            )
         else:
             time_col = str(state.get("survival_time_column") or "").strip() or None
             if time_col and time_col not in table.columns:
@@ -1911,6 +1918,25 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             existing_now.append(record)
         state["synthesized_phenotypes"] = existing_now
         state["dataset_columns"] = list(frame.columns)
+        if bool(state.get("enforce_gate_m_allowlist")) and _gate_m_passed:
+            allowed_now = list(state.get("allowed_clinical_features") or [])
+            if col not in allowed_now:
+                allowed_now.append(col)
+                state["allowed_clinical_features"] = allowed_now
+            receipts_now = dict(state.get("measurement_receipts") or {})
+            receipts_now[col] = {
+                "status": gate_m_status,
+                "reliability_metric": "spearman_brown",
+                "split_half_sb_min": static_icc,
+                "static_reliability_icc": None,
+                "change_reliability_sb": change_sb,
+                "max_wear_rho": round(max_wear, 4),
+                "eligible_n": int(pd.to_numeric(table[col], errors="coerce").notna().sum()),
+                "formula": f"synthesized:{panel_kind}:{meta['sha256'][:12]}",
+                "input_sha256": meta["sha256"],
+                "origin": "codas_autonomous_synthesis",
+            }
+            state["measurement_receipts"] = receipts_now
         state["hypothesis_provenance_ledger"] = provenance.record_provenance_entry(
             state.get("hypothesis_provenance_ledger"),
             feature=col,
@@ -1973,6 +1999,11 @@ def backscore_synthesized_phenotypes(state: dict[str, Any]) -> list[dict[str, An
         col = str(rec.get("column") or "")
         if not col or col not in table.columns:
             rec["fitness_reason"] = "column_not_in_discovery_table"
+            updated = True
+            continue
+        if _check_gate_m_before_clinical_tool(state, col) is not None:
+            gm_st = str((rec.get("measurement_validity_gate") or {}).get("status") or "unverified")
+            rec["fitness_reason"] = f"blocked_gate_m_not_passed:{gm_st}"
             updated = True
             continue
         incumbents = _select_incumbents(table, state, exclude_feature=col)

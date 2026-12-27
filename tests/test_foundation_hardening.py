@@ -1366,6 +1366,219 @@ def test_p0_default_arg_clinical_tools_and_codeact_physically_exclude_disallowed
     assert "use split_half_sb_min instead" in pilot_src
 
 
+def test_syn_gate_m_autoreg_and_htn_cohort_builder(tmp_path: Path) -> None:
+    """Gate-M-passing synthesized sleep constructs auto-register into allowed_clinical_features;
+    unverified period constructs are blocked from outcome fitness; _build_share_a_htn_cohort_with_gate_m
+    builds a verified incident_htn cohort with fail-closed gate_m_receipts_v2."""
+    rng = np.random.default_rng(123)
+    n = 120
+    # Build synthetic night-by-night sleep parquet with high split-half reliability per person
+    rows_list = []
+    person_base = rng.normal(380.0, 50.0, n)
+    for r_idx in range(n):
+        for d in range(20):
+            rows_list.append({
+                "row": r_idx,
+                "day": d,
+                "sleep_asleep_min": float(person_base[r_idx] + rng.normal(0, 8.0)),
+                "sleep_efficiency": float(np.clip(0.85 + rng.normal(0, 0.03), 0.5, 0.99)),
+                "sleep_awakenings": float(rng.poisson(3)),
+            })
+    sleep_p = tmp_path / "syn_sleep.parquet"
+    pd.DataFrame(rows_list).to_parquet(sleep_p, index=False)
+
+    df = pd.DataFrame({
+        "sleep_asleep_mean": person_base,
+        "wear_valid_days": rng.integers(50, 112, n).astype(float),
+        "baseline_cvd": rng.binomial(1, 0.1, n),
+        "followup_days": rng.uniform(60, 1500, n),
+        "incident_htn": rng.binomial(1, 0.15, n),
+    })
+    csv_p = tmp_path / "syn_htn.csv"
+    df.to_csv(csv_p, index=False)
+
+    st: dict[str, Any] = {
+        "csv_path": str(csv_p),
+        "sleep_signals_path": str(sleep_p),
+        "target_column": "incident_htn",
+        "survival_time_column": "followup_days",
+        "time_column": "followup_days",
+        "confounder_columns": ["baseline_cvd", "wear_valid_days"],
+        "availability_columns": ["wear_valid_days"],
+        "rounds": [{"round": 0}],
+        "enforce_gate_m_allowlist": True,
+        "allowed_clinical_features": ["sleep_asleep_mean"],
+        "measurement_receipts": {
+            "sleep_asleep_mean": {"status": "PASS_STATIC_RELIABILITY", "split_half_sb_min": 0.90, "static_reliability_icc": None},
+        },
+    }
+    ctx = SimpleNamespace(agent_name="phenotype_evolver", state=st)
+
+    # 1. Reliable panel='sleep' construct -> PASS_STATIC_RELIABILITY -> auto-registered in allowed_clinical_features
+    res_sleep = tools.synthesize_phenotype(
+        name="stable_asleep_p50",
+        rationale="Median nightly asleep duration.",
+        code="def compute(df):\n    return df.groupby('row')['sleep_asleep_min'].median()\n",
+        panel="sleep",
+        tool_context=ctx,
+    )
+    assert "error" not in res_sleep, res_sleep
+    col_sleep = res_sleep["column"]
+    assert res_sleep["measurement_validity_gate"]["status"] in {"PASS", "PASS_STATIC_RELIABILITY"}
+    assert col_sleep in st["allowed_clinical_features"]
+    assert st["measurement_receipts"][col_sleep]["static_reliability_icc"] is None
+    assert st["measurement_receipts"][col_sleep]["split_half_sb_min"] >= 0.55
+
+    # 2. Unverified panel='period' construct -> WARN_CHECK_RELIABILITY_OR_AUDIT -> NOT allowed & outcome fitness BLOCKED
+    res_period = tools.synthesize_phenotype(
+        name="unverified_sq",
+        rationale="Nonlinear transform without longitudinal reliability.",
+        code="def compute(df):\n    return (df['sleep_asleep_mean'] - 380.0) ** 2\n",
+        panel="period",
+        tool_context=ctx,
+    )
+    assert "error" not in res_period, res_period
+    col_period = res_period["column"]
+    assert col_period not in st["allowed_clinical_features"]
+    assert "evolution" not in res_period
+    assert "BLOCKED" in str(res_period.get("note", ""))
+
+    # 2b. backscore_synthesized_phenotypes MUST ALSO block WARN syn_* when enforce_gate_m_allowlist=True
+    scored_back = tools.backscore_synthesized_phenotypes(st)
+    assert all(r.get("column") != col_period for r in scored_back)
+    rec_period = next(s for s in st["synthesized_phenotypes"] if s.get("column") == col_period)
+    assert "evolution" not in rec_period
+    assert str(rec_period.get("fitness_reason", "")).startswith("blocked_gate_m_not_passed:")
+
+    # 2c. runners.py scan_surprises MUST filter by allowed_clinical_features when enforce_gate_m_allowlist=True
+    runners_src = (Path(__file__).resolve().parents[1] / "codas" / "agents" / "runners.py").read_text(encoding="utf-8")
+    assert 'if bool(working.get("enforce_gate_m_allowlist")):' in runners_src
+    assert 'allowed_set = set(working.get("allowed_clinical_features") or [])' in runners_src
+
+    # 3. _build_share_a_htn_cohort_with_gate_m end-to-end synthetic verification (600 Share-A participants)
+    import importlib.util
+
+    bench_path = Path(__file__).resolve().parents[1] / "scripts" / "aou" / "run_live_phase_a_pi_benchmark.py"
+    spec = importlib.util.spec_from_file_location("run_live_phase_a_pi_benchmark", bench_path)
+    assert spec and spec.loader
+    bench_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bench_mod)
+
+    # Pick 600 person_ids that pass verify_share_a (bucket >= 500)
+    share_a_pids: list[int] = []
+    cand_pid = 100000
+    while len(share_a_pids) < 600:
+        try:
+            bench_mod.verify_share_a(np.array([cand_pid], dtype=np.int64))
+            share_a_pids.append(cand_pid)
+        except Exception:
+            pass
+        cand_pid += 1
+    pids = np.array(share_a_pids, dtype=np.int64)
+    n_tot = len(pids)
+
+    b1 = tmp_path / "option_b1"
+    b1.mkdir()
+    anchor_dates = pd.to_datetime("2020-01-01") + pd.to_timedelta(rng.integers(0, 60, n_tot), unit="D")
+    last_visits = [
+        (anchor_dates[i] + pd.Timedelta(days=2000)) if 20 <= i < 60
+        else ((anchor_dates[i] + pd.Timedelta(days=2800)) if 60 <= i < 65
+              else ((anchor_dates[i] + pd.Timedelta(days=int(rng.integers(200, 1600)))) if i < n_tot - 5 else pd.NaT))
+        for i in range(n_tot)
+    ]
+    pd.DataFrame({
+        "person_id": pids,
+        "idx": anchor_dates,
+        "last_visit": last_visits,
+        "death_dt": [pd.NaT] * n_tot,
+        "prior_n": rng.integers(1, 15, n_tot),
+    }).to_parquet(b1 / "anchor.parquet", index=False)
+    pd.DataFrame({"person_id": pids, "has_ehr_data": np.ones(n_tot, dtype=int)}).to_parquet(b1 / "flags.parquet", index=False)
+
+    # sensor_keys.npz: (n_tot, 112) daily steps with stable person-level mean & realistic varying wear_valid_days
+    step_base = rng.normal(7500.0, 2200.0, n_tot).clip(1200, 18000)
+    steps_mat = np.vstack([step_base[i] + rng.normal(0, 800.0, 112) for i in range(n_tot)]).clip(0, None).astype(np.float32)
+    mask_mat = rng.random((n_tot, 112)) > 0.08  # realistic ~92% daily wear rate
+    np.savez(b1 / "sensor_keys.npz", ids=pids, mask=mask_mat, totals=steps_mat)
+
+    # dx.parquet: baseline HTN (20), incident HTN <=2500d (40), incident HTN >2500d admin-censored (5)
+    dx_rows = []
+    for i, pid in enumerate(pids):
+        a_dt = anchor_dates[i]
+        dx_rows.append({"person_id": int(pid), "first_dx": a_dt - pd.Timedelta(days=60), "concept_code": "111111"})
+        if i < 20:
+            dx_rows.append({"person_id": int(pid), "first_dx": a_dt - pd.Timedelta(days=10), "concept_code": "59621000"})
+        elif i < 60:
+            dx_rows.append({"person_id": int(pid), "first_dx": a_dt + pd.Timedelta(days=int(rng.integers(100, 1800))), "concept_code": "59621000"})
+        elif i < 65:
+            dx_rows.append({"person_id": int(pid), "first_dx": a_dt + pd.Timedelta(days=2700), "concept_code": "59621000"})
+    pd.DataFrame(dx_rows).to_parquet(b1 / "dx.parquet", index=False)
+
+    # sleep.parquet with real option_b1 schema (30-sec epoch transition counts)
+    sl_rows = []
+    days_rel = np.concatenate([np.arange(-80, -60), np.arange(-25, -5)])  # 40 nights spanning both halves & multiple weeks
+    for i, pid in enumerate(pids):
+        a_dt = anchor_dates[i]
+        base_asleep_ep = int(np.clip(rng.normal(800, 90), 420, 1200))
+        for d_off in days_rel:
+            asleep_ep = int(np.clip(base_asleep_ep + rng.integers(-25, 26), 360, 1400))
+            awake_ep = 60
+            n_ep = asleep_ep + awake_ep
+            deep_ep = int(asleep_ep * 0.2)
+            rem_ep = int(asleep_ep * 0.25)
+            light_ep = asleep_ep - deep_ep - rem_ep
+            sl_rows.append({
+                "person_id": int(pid),
+                "sleep_date": a_dt + pd.Timedelta(days=int(d_off)),
+                "bad": 0,
+                "n_epoch": n_ep,
+                "asleep": asleep_ep,
+                "awake": awake_ep,
+                "awakenings": int(rng.poisson(3)),
+                "wake_wake": awake_ep, "wake_light": 0, "wake_deep": 0, "wake_rem": 0,
+                "light_wake": 0, "light_light": light_ep, "light_deep": 0, "light_rem": 0,
+                "deep_wake": 0, "deep_light": 0, "deep_deep": deep_ep, "deep_rem": 0,
+                "rem_wake": 0, "rem_light": 0, "rem_deep": 0, "rem_rem": rem_ep,
+            })
+    pd.DataFrame(sl_rows).to_parquet(b1 / "sleep.parquet", index=False)
+
+    out_dir = tmp_path / "out_htn"
+    built = bench_mod._build_share_a_htn_cohort_with_gate_m(b1, out_dir)
+    manifest = built["manifest"]
+    out_csv = out_dir / manifest["csv_name"]
+    out_sleep = out_dir / manifest["sleep_aux_name"]
+    assert out_csv.exists() and out_sleep.exists()
+    assert (out_dir / "cohort_manifest.json").exists()
+    assert (out_dir / "gate_m_baseline_receipts.json").exists()
+    assert manifest["n_admin_censored_events"] == 5
+    assert manifest["n_dropped_unobserved_followup"] == 5
+    htn_df = pd.read_csv(out_csv)
+    assert "incident_htn" in htn_df.columns
+    assert int(htn_df["incident_htn"].sum()) == 40
+    assert float(htn_df["followup_days"].max()) <= 2500.0
+    assert not any(c.startswith("min_") for c in htn_df.columns)
+
+    gm = json.loads((out_dir / "gate_m_baseline_receipts.json").read_text(encoding="utf-8"))
+    assert gm["schema_version"] == "gate_m_receipts_v2"
+    assert gm["csv_sha256"] == manifest["csv_sha256"]
+    assert len(gm["allowed_clinical_features"]) >= 4
+    for col in gm["allowed_clinical_features"]:
+        assert col in htn_df.columns
+        rec = gm["measurement_receipts"][col]
+        assert rec["static_reliability_icc"] is None
+        assert rec["reliability_metric"] == "spearman_brown"
+        assert rec["formula"] and rec["eligible_n"] >= 500 and rec["input_sha256"]
+    for pair_col in (
+        "act_steps_consec_absdiff_mean",
+        "act_steps_autocorr_lag1",
+        "sleep_consec_asleep_absdiff_mean",
+        "sleep_consec_eff_absdiff_mean",
+    ):
+        assert gm["measurement_receipts"][pair_col]["split_method"] == "non_overlapping_odd_even_weeks_within_block_dt1_and_early_late_halves"
+
+
+
+
 
 
 

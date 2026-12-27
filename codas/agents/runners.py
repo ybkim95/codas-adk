@@ -88,6 +88,9 @@ class SearchRunner(BaseAgent):
                 excl = set(working.get("excluded_columns") or []) | set(working.get("context_columns") or []) | set(working.get("availability_columns") or [])
                 excl |= {str(working.get("target_column") or ""), str(working.get("survival_time_column") or ""), str(working.get("competing_event_column") or "")}
                 feats = [c for c in df.columns if c not in excl]
+                if bool(working.get("enforce_gate_m_allowlist")):
+                    allowed_set = set(working.get("allowed_clinical_features") or [])
+                    feats = [c for c in feats if c in allowed_set]
                 strata = [c for c in (working.get("confounder_columns") or []) if c in df.columns]
                 return surprise_mod.scan_surprises(df, feats, str(working["target_column"]), strata)
 

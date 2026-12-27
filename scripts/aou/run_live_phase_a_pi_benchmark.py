@@ -282,6 +282,477 @@ def _build_option_b1_multimodal_cohort(b1_root: Path, out_dir: Path) -> dict[str
     }
 
 
+def _build_share_a_htn_cohort_with_gate_m(b1_root: Path, out_dir: Path) -> dict[str, Any]:
+    """Assemble a 100% Share-A incident Hypertension (SNOMED 59621000) discovery cohort with a rich,
+    100% outcome-blind, Gate-M-verified baseline sensor library (activity rhythm + sleep architecture/continuity),
+    cryptographic file-hash manifest, and fail-closed Gate M receipts ($0 BQ cost, zero closed B1 minute cols)."""
+    import hashlib
+    from scipy.stats import spearmanr
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    anchor = pd.read_parquet(b1_root / "anchor.parquet")
+    flags = pd.read_parquet(b1_root / "flags.parquet")
+    dx = pd.read_parquet(b1_root / "dx.parquet")
+    sleep = pd.read_parquet(b1_root / "sleep.parquet")
+    for _nm, _df in (("anchor", anchor), ("flags", flags), ("dx", dx), ("sleep", sleep)):
+        verify_share_a(_df["person_id"].to_numpy())
+    if anchor["person_id"].duplicated().any() or flags["person_id"].duplicated().any():
+        raise RuntimeError("PREFLIGHT FAILED: duplicate person_id in anchor.parquet or flags.parquet")
+
+    npz = np.load(b1_root / "sensor_keys.npz")
+    ids = npz["ids"].astype(np.int64)
+    verify_share_a(ids)
+    if len(np.unique(ids)) != len(ids):
+        raise RuntimeError("PREFLIGHT FAILED: duplicate person_id in sensor_keys.npz")
+    mask = npz["mask"].astype(bool)
+    totals = npz["totals"].astype(float)
+    usable = (mask[:, :56].sum(1) >= 14) & (mask[:, 56:].sum(1) >= 14)
+    usable_ids = ids[usable]
+    u_mask = mask[usable]
+    u_tot = np.where(u_mask, totals[usable], np.nan)
+
+    # --- Axis A: Daily habitual activity structure & rhythm (100% outcome-blind, 112d baseline) ---
+    def _act_metrics(mat: np.ndarray, m_bool: np.ndarray) -> dict[str, np.ndarray]:
+        n_p = mat.shape[0]
+        with np.errstate(all="ignore"):
+            mu = np.nanmean(mat, axis=1)
+            sd = np.nanstd(mat, axis=1, ddof=1)
+            cv = sd / np.where(mu > 100.0, mu, np.nan)
+            p25 = np.nanpercentile(mat, 25, axis=1)
+            p50 = np.nanpercentile(mat, 50, axis=1)
+            p75 = np.nanpercentile(mat, 75, axis=1)
+            p90 = np.nanpercentile(mat, 90, axis=1)
+            iqr_r = (p75 - p25) / np.where(p50 > 100.0, p50, np.nan)
+            burst = p90 / np.where(p50 > 100.0, p50, np.nan)
+            low_f = np.sum(m_bool & (mat < 3000.0), axis=1) / np.where(m_bool.sum(1) > 0, m_bool.sum(1), np.nan)
+            # Consecutive-day (dt==1) step lability & lag-1 autocorrelation
+            pair_ok = m_bool[:, 1:] & m_bool[:, :-1]
+            adiff = np.where(pair_ok, np.abs(mat[:, 1:] - mat[:, :-1]), np.nan)
+            consec_ad = np.nanmean(adiff, axis=1)
+            ac1 = np.full(n_p, np.nan)
+            for i in range(n_p):
+                ok_i = pair_ok[i]
+                if ok_i.sum() >= 10:
+                    a, b = mat[i, :-1][ok_i], mat[i, 1:][ok_i]
+                    if np.std(a) > 1e-6 and np.std(b) > 1e-6:
+                        ac1[i] = float(np.corrcoef(a, b)[0, 1])
+        return {
+            "act_steps_mean": mu,
+            "act_steps_sd": sd,
+            "act_steps_cv": cv,
+            "act_steps_iqr_ratio": iqr_r,
+            "act_steps_burst_p90_p50": burst,
+            "act_steps_low_day_frac": low_f,
+            "act_steps_consec_absdiff_mean": consec_ad,
+            "act_steps_autocorr_lag1": ac1,
+        }
+
+    def _act_consec_metrics(mat: np.ndarray, m_bool: np.ndarray, pair_sel: np.ndarray) -> dict[str, np.ndarray]:
+        """Compute true dt==1 consecutive-day activity metrics using ONLY pairs selected by boolean mask pair_sel (len T-1)."""
+        n_p = mat.shape[0]
+        with np.errstate(all="ignore"):
+            pair_ok = m_bool[:, 1:] & m_bool[:, :-1] & pair_sel[None, :]
+            adiff = np.where(pair_ok, np.abs(mat[:, 1:] - mat[:, :-1]), np.nan)
+            consec_ad = np.where(pair_ok.sum(axis=1) >= 5, np.nanmean(adiff, axis=1), np.nan)
+            ac1 = np.full(n_p, np.nan)
+            for i in range(n_p):
+                ok_i = pair_ok[i]
+                if ok_i.sum() >= 10:
+                    a, b = mat[i, :-1][ok_i], mat[i, 1:][ok_i]
+                    if np.std(a) > 1e-6 and np.std(b) > 1e-6:
+                        ac1[i] = float(np.corrcoef(a, b)[0, 1])
+        return {
+            "act_steps_consec_absdiff_mean": consec_ad,
+            "act_steps_autocorr_lag1": ac1,
+        }
+
+    act_full = _act_metrics(u_tot, u_mask)
+    act_oe0 = _act_metrics(u_tot[:, 0::2], u_mask[:, 0::2])
+    act_oe1 = _act_metrics(u_tot[:, 1::2], u_mask[:, 1::2])
+    act_el0 = _act_metrics(u_tot[:, :56], u_mask[:, :56])
+    act_el1 = _act_metrics(u_tot[:, 56:], u_mask[:, 56:])
+    # Override consecutive-pair odd/even splits with STRICT non-overlapping weekly blocks (both endpoints in same week, true dt==1)
+    day_idx = np.arange(u_tot.shape[1], dtype=int)
+    wk_idx = day_idx // 7
+    same_wk = wk_idx[1:] == wk_idx[:-1]
+    wk_even_pair = same_wk & ((wk_idx[1:] % 2) == 0)
+    wk_odd_pair = same_wk & ((wk_idx[1:] % 2) == 1)
+    act_oe0.update(_act_consec_metrics(u_tot, u_mask, wk_even_pair))
+    act_oe1.update(_act_consec_metrics(u_tot, u_mask, wk_odd_pair))
+    # Early/late halves (0..55 vs 56..111) already exclude the (55, 56) boundary pair and preserve true dt==1
+    act_el0.update(_act_consec_metrics(u_tot[:, :56], u_mask[:, :56], np.ones(55, dtype=bool)))
+    act_el1.update(_act_consec_metrics(u_tot[:, 56:], u_mask[:, 56:], np.ones(u_tot.shape[1] - 57, dtype=bool)))
+
+    min_df = pd.DataFrame({"person_id": usable_ids, "wear_valid_days": u_mask.sum(axis=1).astype(float), **act_full})
+
+    # --- Axis B: Sleep architecture, continuity, regularity & consecutive-night lability (outcome-blind) ---
+    states = ("wake", "light", "deep", "rem")
+    s_valid = sleep[
+        (sleep["bad"] == 0)
+        & sleep["n_epoch"].between(360, 1920)
+        & (sleep["asleep"] + sleep["awake"] == sleep["n_epoch"])
+    ].copy()
+    tot_ep = s_valid["n_epoch"].replace(0, np.nan)
+    for st_name in states:
+        s_valid[f"{st_name}_denom"] = s_valid[[f"{st_name}_{dst}" for dst in states]].sum(axis=1)
+    s_valid["sleep_asleep_min"] = s_valid["asleep"] * 0.5
+    s_valid["sleep_efficiency"] = s_valid["asleep"] / tot_ep
+    s_valid["sleep_awakenings_per_hr"] = s_valid["awakenings"] / (s_valid["sleep_asleep_min"] / 60.0).replace(0, np.nan)
+    # Include zero-deep/zero-REM nights as 0.0 (fixes zero-night exclusion bias of conditional denom means!)
+    s_valid["deep_frac"] = s_valid["deep_denom"] / tot_ep
+    s_valid["rem_frac"] = s_valid["rem_denom"] / tot_ep
+    s_valid["zero_deep_night"] = (s_valid["deep_denom"] == 0).astype(float)
+    s_valid["rem_deep_balance"] = (s_valid["rem_denom"] + 1.0) / (s_valid["deep_denom"] + 1.0)
+    probs = np.column_stack([(s_valid[f"{st_name}_denom"] / tot_ep).fillna(0).clip(0, 1) for st_name in states])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ent = -np.where(probs > 0, probs * np.log(probs), 0.0).sum(axis=1)
+    s_valid["stage_entropy"] = np.where(probs.sum(axis=1) > 0.9, ent, np.nan)
+
+    # Sort by (person_id, sleep_date) to compute exact consecutive-night (dt==1) lability
+    s_valid["_dt"] = pd.to_datetime(s_valid["sleep_date"])
+    s_valid = s_valid.sort_values(["person_id", "_dt"], kind="mergesort").reset_index(drop=True)
+    same_p = s_valid["person_id"].to_numpy()[1:] == s_valid["person_id"].to_numpy()[:-1]
+    dt1 = (s_valid["_dt"].diff().dt.days.to_numpy()[1:] == 1)
+    consec_asleep = np.full(len(s_valid), np.nan)
+    consec_eff = np.full(len(s_valid), np.nan)
+    consec_asleep[1:] = np.where(same_p & dt1, np.abs(np.diff(s_valid["sleep_asleep_min"].to_numpy(dtype=float))), np.nan)
+    consec_eff[1:] = np.where(same_p & dt1, np.abs(np.diff(s_valid["sleep_efficiency"].to_numpy(dtype=float))), np.nan)
+    s_valid["consec_asleep_absdiff"] = consec_asleep
+    s_valid["consec_eff_absdiff"] = consec_eff
+
+    grp = s_valid.groupby("person_id")
+    sleep_agg = pd.DataFrame({
+        "sleep_valid_nights": grp.size().astype(float),
+        "sleep_asleep_min_mean": grp["sleep_asleep_min"].mean(),
+        "sleep_asleep_min_std": grp["sleep_asleep_min"].std(ddof=1),
+        "sleep_efficiency_mean": grp["sleep_efficiency"].mean(),
+        "sleep_efficiency_std": grp["sleep_efficiency"].std(ddof=1),
+        "sleep_awakenings_per_hr_mean": grp["sleep_awakenings_per_hr"].mean(),
+        "sleep_awakenings_per_hr_std": grp["sleep_awakenings_per_hr"].std(ddof=1),
+        "sleep_deep_frac_mean": grp["deep_frac"].mean(),
+        "sleep_rem_frac_mean": grp["rem_frac"].mean(),
+        "sleep_zero_deep_night_frac": grp["zero_deep_night"].mean(),
+        "sleep_rem_deep_balance_mean": grp["rem_deep_balance"].mean(),
+        "sleep_stage_entropy_mean": grp["stage_entropy"].mean(),
+        "sleep_consec_asleep_absdiff_mean": grp["consec_asleep_absdiff"].mean(),
+        "sleep_consec_eff_absdiff_mean": grp["consec_eff_absdiff"].mean(),
+    }).reset_index()
+
+    base = (
+        min_df.merge(anchor, on="person_id", how="inner", validate="one_to_one")
+        .merge(flags, on="person_id", how="inner", validate="one_to_one")
+        .merge(sleep_agg, on="person_id", how="left", validate="one_to_one")
+    )
+
+    # --- Endpoint: Incident Hypertension (SNOMED 59621000), strictly >30d, admin censored <=2500d, ZERO 365d imputation ---
+    idx_map = base.set_index("person_id")["idx"]
+    dx_m = dx[dx["person_id"].isin(idx_map.index)].copy()
+    dx_m["lag_first"] = (pd.to_datetime(dx_m["first_dx"]) - pd.to_datetime(dx_m["person_id"].map(idx_map))).dt.days
+    htn_codes = {"59621000"}
+    cvd_codes = {"84114007", "22298006", "432504007", "49436004", "53741008"}
+    prevalent_htn = set(dx_m.loc[dx_m["concept_code"].isin(htn_codes) & (dx_m["lag_first"] <= 30), "person_id"])
+    prevalent_cvd = set(dx_m.loc[dx_m["concept_code"].isin(cvd_codes) & (dx_m["lag_first"] <= 0), "person_id"])
+    prevalent_t2d = set(dx_m.loc[(dx_m["concept_code"] == "44054006") & (dx_m["lag_first"] <= 0), "person_id"])
+    prevalent_ckd = set(dx_m.loc[(dx_m["concept_code"] == "709044004") & (dx_m["lag_first"] <= 0), "person_id"])
+    prevalent_copd = set(dx_m.loc[(dx_m["concept_code"] == "13645005") & (dx_m["lag_first"] <= 0), "person_id"])
+    inc_htn_first = dx_m[dx_m["concept_code"].isin(htn_codes) & (dx_m["lag_first"] > 30)].groupby("person_id")["lag_first"].min()
+
+    base["baseline_cvd"] = base["person_id"].isin(prevalent_cvd).astype(int)
+    base["baseline_t2d"] = base["person_id"].isin(prevalent_t2d).astype(int)
+    base["baseline_ckd"] = base["person_id"].isin(prevalent_ckd).astype(int)
+    base["baseline_copd"] = base["person_id"].isin(prevalent_copd).astype(int)
+    base["prior_ehr_visits_1y"] = pd.to_numeric(base["prior_n"], errors="coerce").fillna(0.0)
+
+    ADMIN_HORIZON_DAYS = 2500.0
+    cohort = base[(~base["person_id"].isin(prevalent_htn)) & (base["has_ehr_data"] == 1)].copy()
+    last_v_lag = (pd.to_datetime(cohort["last_visit"]) - pd.to_datetime(cohort["idx"])).dt.days
+    death_lag = (pd.to_datetime(cohort["death_dt"]) - pd.to_datetime(cohort["idx"])).dt.days
+    obs_censor = pd.concat([last_v_lag, death_lag], axis=1).min(axis=1, skipna=True)
+    event_lag = cohort["person_id"].map(inc_htn_first)
+    has_event_before_censor = event_lag.notna() & (obs_censor.isna() | (event_lag <= obs_censor))
+    raw_time = pd.Series(np.where(has_event_before_censor, event_lag, obs_censor), index=cohort.index, dtype=float)
+    n_dropped_unobserved = int(raw_time.isna().sum())
+    valid_fu = raw_time.notna() & (raw_time >= 31.0)
+    cohort = cohort[valid_fu].copy().reset_index(drop=True)
+    raw_time = raw_time[valid_fu].reset_index(drop=True)
+    has_ev = has_event_before_censor[valid_fu].reset_index(drop=True)
+    n_admin_censored_events = int((has_ev & (raw_time > ADMIN_HORIZON_DAYS)).sum())
+    cohort["incident_htn"] = (has_ev & (raw_time <= ADMIN_HORIZON_DAYS)).astype(int)
+    cohort["followup_days"] = raw_time.clip(upper=ADMIN_HORIZON_DAYS)
+
+    # Align sleep_aux to cohort rows with integer relative day <= -1
+    pid_to_row = dict(zip(cohort["person_id"].to_numpy(), cohort.index.to_numpy()))
+    pid_to_idx = dict(zip(cohort["person_id"].to_numpy(), pd.to_datetime(cohort["idx"]).to_numpy()))
+    sleep_aux = s_valid[s_valid["person_id"].isin(pid_to_row)].copy()
+    sleep_aux["row"] = sleep_aux["person_id"].map(pid_to_row).astype(int)
+    sleep_aux["day"] = (
+        pd.to_datetime(sleep_aux["sleep_date"]) - pd.to_datetime(sleep_aux["person_id"].map(pid_to_idx))
+    ).dt.days.astype(int)
+    sleep_aux = sleep_aux.drop(columns=["person_id", "sleep_date", "_dt"], errors="ignore")
+    sleep_aux = sleep_aux.sort_values(["row", "day"], kind="mergesort").reset_index(drop=True)
+    if len(sleep_aux) > 0:
+        if sleep_aux.duplicated(subset=["row", "day"]).any():
+            raise RuntimeError("PREFLIGHT FAILED: duplicate (row, day) in sleep_aux")
+        if int(sleep_aux["day"].max()) > -1:
+            raise RuntimeError(f"PREFLIGHT FAILED: post-index sleep day max={int(sleep_aux['day'].max())}")
+    sleep_aux_path = out_dir / "share_a_sleep_markov_aux.parquet"
+    sleep_aux.to_parquet(sleep_aux_path, index=False)
+
+    drop_leak = [
+        "idx", "follow_n", "last_visit", "first_visit", "death_dt", "same_day_active", "specimen_days",
+        "has_specimen_active_day", "has_ehr_data", "has_fitbit", "has_fitbit_heart_rate_intraday",
+        "has_fitbit_steps_intraday", "has_fitbit_sleep_level", "has_whole_genome_variant",
+        "has_lr_whole_genome_variant", "has_array_data", "early_n", "late_n", "prior_n", "zero_n", "low_n",
+    ]
+    cohort_clean = cohort.drop(columns=["person_id", *drop_leak], errors="ignore")
+    # Strict 0..N-1 row alignment check
+    svn = cohort_clean["sleep_valid_nights"].fillna(0).round().astype(int).to_numpy()
+    aux_cnt = sleep_aux["row"].value_counts().reindex(range(len(cohort_clean)), fill_value=0).astype(int).to_numpy()
+    if int((svn != aux_cnt).sum()) > 0:
+        raise RuntimeError("PREFLIGHT FAILED: full 0..N-1 sleep_valid_nights alignment mismatch")
+
+    csv_path = out_dir / "share_a_htn_multimodal.csv"
+    cohort_clean.to_csv(csv_path, index=False)
+
+    def _sha256_file(fp: Path) -> str:
+        h = hashlib.sha256()
+        with fp.open("rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+    csv_sha = _sha256_file(csv_path)
+    sleep_sha = _sha256_file(sleep_aux_path)
+    consec_pairs = int(np.sum((sleep_aux["row"].to_numpy()[1:] == sleep_aux["row"].to_numpy()[:-1]) & (np.diff(sleep_aux["day"].to_numpy()) == 1))) if len(sleep_aux) >= 2 else 0
+
+    manifest = {
+        "build_version": "v10.5-strict-share-a-no-b1-minute",
+        "endpoint": "incident_htn",
+        "endpoint_snomed": ["59621000"],
+        "csv_name": csv_path.name,
+        "csv_sha256": csv_sha,
+        "n_rows": int(len(cohort_clean)),
+        "n_cols": int(cohort_clean.shape[1]),
+        "n_events": int(cohort_clean["incident_htn"].sum()),
+        "n_admin_censored_events": n_admin_censored_events,
+        "n_dropped_unobserved_followup": n_dropped_unobserved,
+        "sleep_aux_name": sleep_aux_path.name,
+        "sleep_aux_sha256": sleep_sha,
+        "sleep_aux_rows": int(len(sleep_aux)),
+        "sleep_aux_participants": int(sleep_aux["row"].nunique()) if len(sleep_aux) else 0,
+        "sleep_aux_max_row": int(sleep_aux["row"].max()) if len(sleep_aux) else -1,
+        "sleep_aux_day_range": [int(sleep_aux["day"].min()), int(sleep_aux["day"].max())] if len(sleep_aux) else [],
+        "sleep_aux_consecutive_pairs": consec_pairs,
+        "row_alignment_verified": True,
+        "closed_families_excluded": [
+            "B1_minute_gain_minus15_plus15_spell_interior",
+            "B1_R3",
+            "B1_12_sleep_transition_change",
+            "REM_light_nightly_dispersion_failed_Gate_M",
+            "has_specimen_active_day",
+            "mixed_share_omics_manifest",
+        ],
+        "omitted_baseline_confounders": ["age", "sex", "bmi", "medications", "device_model", "baseline_bp"],
+    }
+    manifest["cohort_build_sha256"] = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    (out_dir / "cohort_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+    # --- 100% Outcome-Blind Pre-Outcome Gate M Measurement Receipts (bound to CSV & sleep_aux hashes) ---
+    def _sb(r: float) -> float:
+        return float(2.0 * r / (1.0 + r)) if np.isfinite(r) and (1.0 + r) > 1e-9 else float("nan")
+
+    def _sr(a: np.ndarray, b: np.ndarray) -> float:
+        m = np.isfinite(a) & np.isfinite(b)
+        return float(spearmanr(a[m], b[m]).statistic) if m.sum() >= 30 else float("nan")
+
+    CRITERIA = {
+        "min_n_both": 500,
+        "min_coverage_within_modality": 0.60,
+        "min_odd_even_sb": 0.55,
+        "min_early_late_sb": 0.55,
+        "max_abs_wear_rho": 0.35,
+    }
+    wear_v = cohort_clean["wear_valid_days"].to_numpy(dtype=float)
+    svn_v = cohort_clean["sleep_valid_nights"].to_numpy(dtype=float)
+    n_coh = len(cohort_clean)
+    n_sl_elig = int(sleep_aux["row"].nunique())
+
+    # Map cohort person_id index into usable_ids array for activity split-half Gate M
+    pid_to_uidx = {int(p): i for i, p in enumerate(usable_ids)}
+    coh_uidx = np.array([pid_to_uidx[int(p)] for p in cohort["person_id"].to_numpy()], dtype=int)
+
+    receipts: dict[str, dict[str, Any]] = {}
+    act_formulas = {
+        "act_steps_mean": "mean(valid daily step totals over 112d baseline)",
+        "act_steps_sd": "sd(valid daily step totals, ddof=1 over 112d baseline)",
+        "act_steps_cv": "sd/mean of valid daily step totals over 112d baseline",
+        "act_steps_iqr_ratio": "(p75-p25)/p50 of valid daily step totals over 112d baseline",
+        "act_steps_burst_p90_p50": "p90/p50 episodic burst ratio of daily step totals over 112d baseline",
+        "act_steps_low_day_frac": "fraction of valid baseline days with <3000 steps",
+        "act_steps_consec_absdiff_mean": "mean(|steps(d)-steps(d-1)|) on consecutive valid day pairs (dt==1)",
+        "act_steps_autocorr_lag1": "lag-1 Pearson autocorrelation of steps across consecutive valid days (dt==1)",
+    }
+    for feat, form in act_formulas.items():
+        v_full = cohort_clean[feat].to_numpy(dtype=float)
+        oe0, oe1 = act_oe0[feat][coh_uidx], act_oe1[feat][coh_uidx]
+        el0, el1 = act_el0[feat][coh_uidx], act_el1[feat][coh_uidx]
+        n_oe = int((np.isfinite(oe0) & np.isfinite(oe1)).sum())
+        n_el = int((np.isfinite(el0) & np.isfinite(el1)).sum())
+        oe_sb_raw = _sb(_sr(oe0, oe1))
+        el_sb_raw = _sb(_sr(el0, el1))
+        wr_raw = _sr(v_full, wear_v)
+        cov_raw = min(n_oe, n_el) / max(n_coh, 1)
+        # Strict unrounded boundary checks
+        ok = (
+            n_oe >= 500
+            and n_el >= 500
+            and cov_raw >= 0.60
+            and np.isfinite(oe_sb_raw)
+            and oe_sb_raw >= 0.55
+            and np.isfinite(el_sb_raw)
+            and el_sb_raw >= 0.55
+            and np.isfinite(wr_raw)
+            and abs(wr_raw) < 0.35
+        )
+        is_pair_feat = feat in {"act_steps_consec_absdiff_mean", "act_steps_autocorr_lag1"}
+        receipts[feat] = {
+            "feature": feat, "modality": "daily_steps", "formula": form, "eligible_n": min(n_oe, n_el),
+            "coverage": round(cov_raw, 4), "odd_even_n": n_oe, "early_late_n": n_el,
+            "odd_even_sb": round(oe_sb_raw, 4) if np.isfinite(oe_sb_raw) else None,
+            "early_late_sb": round(el_sb_raw, 4) if np.isfinite(el_sb_raw) else None,
+            "reliability_metric": "spearman_brown",
+            "split_method": (
+                "non_overlapping_odd_even_weeks_within_block_dt1_and_early_late_halves"
+                if is_pair_feat
+                else "odd_even_days_and_early_late_halves"
+            ),
+            "split_half_sb_min": round(min(oe_sb_raw, el_sb_raw), 4) if (np.isfinite(oe_sb_raw) and np.isfinite(el_sb_raw)) else None,
+            "static_reliability_icc": None,
+            "wear_rho": round(wr_raw, 4) if np.isfinite(wr_raw) else None,
+            "max_wear_rho": round(abs(wr_raw), 4) if np.isfinite(wr_raw) else None,
+            "materialized_in_csv": True, "input_sha256": csv_sha,
+            "status": "PASS_STATIC_RELIABILITY" if ok else "FAIL_MEASUREMENT_VALIDITY",
+        }
+
+    sl_eval = sleep_aux.copy()
+    sl_eval = sl_eval.sort_values(["row", "day"], kind="mergesort").reset_index(drop=True)
+    sl_day = sl_eval["day"].to_numpy(dtype=int)
+    sl_row = sl_eval["row"].to_numpy(dtype=int)
+    sl_eval["half_oe"] = ((sl_day % 2) == 0).astype(int)
+    sl_eval["half_el"] = (sl_day >= -56).astype(int)
+    # Non-overlapping weekly blocks for consecutive-night pairs (both endpoints in same week -> zero shared nights!)
+    sl_wk = np.floor_divide(sl_day, 7)
+    sl_eval["half_wk_oe"] = ((sl_wk % 2) == 0).astype(int)
+    same_r = np.zeros(len(sl_eval), dtype=bool)
+    dt1_sl = np.zeros(len(sl_eval), dtype=bool)
+    same_wk_sl = np.zeros(len(sl_eval), dtype=bool)
+    same_el_sl = np.zeros(len(sl_eval), dtype=bool)
+    if len(sl_eval) >= 2:
+        same_r[1:] = sl_row[1:] == sl_row[:-1]
+        dt1_sl[1:] = np.diff(sl_day) == 1
+        same_wk_sl[1:] = sl_wk[1:] == sl_wk[:-1]
+        same_el_sl[1:] = sl_eval["half_el"].to_numpy()[1:] == sl_eval["half_el"].to_numpy()[:-1]
+    sl_eval["_pair_ok_wk"] = same_r & dt1_sl & same_wk_sl
+    sl_eval["_pair_ok_el"] = same_r & dt1_sl & same_el_sl
+
+    sleep_specs = [
+        ("sleep_asleep_min_mean", "sleep_asleep_min", "mean", "mean(asleep*0.5 across valid pre-index nights)", False),
+        ("sleep_asleep_min_std", "sleep_asleep_min", "std", "sd(asleep*0.5, ddof=1 across valid pre-index nights)", False),
+        ("sleep_efficiency_mean", "sleep_efficiency", "mean", "mean(asleep/n_epoch across valid pre-index nights)", False),
+        ("sleep_efficiency_std", "sleep_efficiency", "std", "sd(asleep/n_epoch, ddof=1 across valid pre-index nights)", False),
+        ("sleep_awakenings_per_hr_mean", "sleep_awakenings_per_hr", "mean", "mean(awakenings/asleep_hr across valid nights)", False),
+        ("sleep_awakenings_per_hr_std", "sleep_awakenings_per_hr", "std", "sd(awakenings/asleep_hr, ddof=1 across valid nights)", False),
+        ("sleep_deep_frac_mean", "deep_frac", "mean", "mean(deep_denom/n_epoch across ALL valid nights incl. 0-deep nights)", False),
+        ("sleep_rem_frac_mean", "rem_frac", "mean", "mean(rem_denom/n_epoch across ALL valid nights incl. 0-rem nights)", False),
+        ("sleep_zero_deep_night_frac", "zero_deep_night", "mean", "fraction of valid nights with 0 deep-sleep epochs", False),
+        ("sleep_rem_deep_balance_mean", "rem_deep_balance", "mean", "mean((rem_denom+1)/(deep_denom+1) across valid nights)", False),
+        ("sleep_stage_entropy_mean", "stage_entropy", "mean", "mean(-sum_s p_s*log(p_s) across 4 stages on valid nights)", False),
+        ("sleep_consec_asleep_absdiff_mean", "consec_asleep_absdiff", "mean", "mean(|asleep_min(d)-asleep_min(d-1)| on dt==1 pairs)", True),
+        ("sleep_consec_eff_absdiff_mean", "consec_eff_absdiff", "mean", "mean(|eff(d)-eff(d-1)| on dt==1 pairs)", True),
+    ]
+    for feat, scol, agg_fn, form, is_pair in sleep_specs:
+        v_full = cohort_clean[feat].to_numpy(dtype=float)
+        wr_raw = _sr(v_full, wear_v)
+        snr_raw = _sr(v_full, svn_v)
+        mwr_raw = max(abs(wr_raw), abs(snr_raw)) if (np.isfinite(wr_raw) and np.isfinite(snr_raw)) else float("nan")
+        res_s: dict[str, Any] = {}
+        raw_sb: dict[str, float] = {}
+        split_defs = (
+            [("odd_even", "half_wk_oe", "_pair_ok_wk"), ("early_late", "half_el", "_pair_ok_el")]
+            if is_pair
+            else [("odd_even", "half_oe", None), ("early_late", "half_el", None)]
+        )
+        for tag, hcol, pmask_col in split_defs:
+            sub_df = sl_eval[sl_eval[pmask_col]] if pmask_col else sl_eval
+            h0 = sub_df[sub_df[hcol] == 0].groupby("row")
+            h1 = sub_df[sub_df[hcol] == 1].groupby("row")
+            v0 = h0[scol].agg(agg_fn)[h0[scol].count() >= 5]
+            v1 = h1[scol].agg(agg_fn)[h1[scol].count() >= 5]
+            both = pd.concat([v0.rename("a"), v1.rename("b")], axis=1).dropna()
+            r = _sr(both["a"].to_numpy(), both["b"].to_numpy())
+            sb_raw = _sb(r)
+            raw_sb[tag] = sb_raw
+            res_s[f"{tag}_n"] = int(len(both))
+            res_s[f"{tag}_sb"] = round(sb_raw, 4) if np.isfinite(sb_raw) else None
+        cov_raw = min(res_s["odd_even_n"], res_s["early_late_n"]) / max(n_sl_elig, 1)
+        oe_sb_raw, el_sb_raw = raw_sb["odd_even"], raw_sb["early_late"]
+        # Strict unrounded boundary checks
+        ok = (
+            res_s["odd_even_n"] >= 500
+            and res_s["early_late_n"] >= 500
+            and cov_raw >= 0.60
+            and np.isfinite(oe_sb_raw)
+            and oe_sb_raw >= 0.55
+            and np.isfinite(el_sb_raw)
+            and el_sb_raw >= 0.55
+            and np.isfinite(mwr_raw)
+            and mwr_raw < 0.35
+        )
+        receipts[feat] = {
+            "feature": feat, "modality": "sleep", "formula": form,
+            "eligible_n": min(res_s["odd_even_n"], res_s["early_late_n"]),
+            "coverage": round(cov_raw, 4), **res_s,
+            "reliability_metric": "spearman_brown",
+            "split_method": (
+                "non_overlapping_odd_even_weeks_within_block_dt1_and_early_late_halves"
+                if is_pair
+                else "odd_even_days_and_early_late_halves"
+            ),
+            "split_half_sb_min": round(min(oe_sb_raw, el_sb_raw), 4) if (np.isfinite(oe_sb_raw) and np.isfinite(el_sb_raw)) else None,
+            "static_reliability_icc": None,
+            "wear_rho": round(wr_raw, 4) if np.isfinite(wr_raw) else None,
+            "sleep_nights_rho": round(snr_raw, 4) if np.isfinite(snr_raw) else None,
+            "max_wear_rho": round(mwr_raw, 4) if np.isfinite(mwr_raw) else None,
+            "materialized_in_csv": True, "input_sha256": sleep_sha,
+            "status": "PASS_STATIC_RELIABILITY" if ok else "FAIL_MEASUREMENT_VALIDITY",
+        }
+
+    allowed_csv = sorted([k for k, v in receipts.items() if v["status"] == "PASS_STATIC_RELIABILITY"])
+    failed_csv = sorted([k for k in receipts if k not in allowed_csv])
+    gm_artifact = {
+        "schema_version": "gate_m_receipts_v2",
+        "outcome_blind": True,
+        "build_version": manifest["build_version"],
+        "csv_sha256": csv_sha,
+        "sleep_aux_sha256": sleep_sha,
+        "cohort_build_sha256": manifest["cohort_build_sha256"],
+        "criteria": CRITERIA,
+        "n_sleep_eligible": n_sl_elig,
+        "allowed_clinical_features": allowed_csv,
+        "failed_or_unverified_features": failed_csv,
+        "measurement_receipts": receipts,
+    }
+    gm_path = out_dir / "gate_m_baseline_receipts.json"
+    gm_path.write_text(json.dumps(gm_artifact, indent=2), encoding="utf-8")
+    return {
+        "manifest": manifest,
+        "gate_m_path": str(gm_path),
+        "allowed_count": len(allowed_csv),
+        "allowed_clinical_features": allowed_csv,
+        "failed_or_unverified_features": failed_csv,
+    }
+
+
 async def _run_phase_a_live(
     *,
     csv_path: str,

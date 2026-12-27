@@ -240,25 +240,24 @@ async def _run_pilot(
         state=initial_state,
     )
 
+    omitted_confs = ", ".join(man.get("omitted_baseline_confounders") or ["age", "sex", "bmi", "medications", "device_model"])
     prompt = (
         f"Run a full, rigorous, falsification-first CoDaS scientific discovery on reused Share-A for "
         f"incident `{target_column}` (administrative-censored survival time `{survival_time_column}` <= 2500d, "
         f"zero fabricated 365d follow-up; baseline confounders: {', '.join(confounders)}; "
-        f"NOTE omitted baseline confounders not available in this store: age, sex, BMI, medications, device_model — "
+        f"NOTE omitted baseline confounders not available in this store: {omitted_confs} — "
         f"explicitly report these omissions and NEVER claim reused Share-A as independent validation or clinical utility). "
         "STRICT SCIENTIFIC & FALSIFICATION RULES:\n"
-        "1. Closed families (B1 minute gain/minus15/plus15/spell/interior, B1.R3, and 12 sleep-transition CHANGE hypotheses) "
-        "remain CLOSED and excluded.\n"
-        "2. Treat `sleep_rate_rem_light_std` explicitly as a POST-HOC EXPLORATORY per-person night-to-night dispersion hypothesis "
-        "(strictly distinct from closed change hypotheses). Subject it to Gate M FIRST and strict falsification: "
-        "REM denominator (`sleep_rem_denom_mean`, `sleep_rem_inv_denom_mean`), contributing REM nights (`sleep_rem_denom_nights` vs `sleep_valid_nights`), "
-        "mean transition rate (`sleep_rate_rem_light_mean`), missingness, sleep duration/efficiency/regularity, denominator-conditioned noise & serial dependence "
-        "(do NOT assume `excess_var` is finite-sample unbiased), repeatability, and negative controls.\n"
-        "3. Autonomously invent and critique ADDITIONAL distinct mechanistic hypotheses grounded in unabridged literature "
-        "(do not rely solely on REM->Light SD). Freeze family, falsifiers, direction, horizon, and strong incumbents before outcome scoring.\n"
-        "4. Evaluate only Gate-M-passing allowed candidates on identical complete-case samples against strong incumbents with "
+        "1. Closed families (B1 minute gain/minus15/plus15/spell/interior, B1.R3, 12 sleep-transition CHANGE hypotheses, "
+        "and REM->Light nightly dispersion that failed Gate M) remain CLOSED and excluded.\n"
+        "2. Gate M fail-closed allowlist is ACTIVE: ONLY candidates with passing pre-outcome measurement receipts "
+        "(or newly synthesized phenotypes that pass Gate M split-half repeatability & wear checks) may enter clinical evaluation.\n"
+        "3. Autonomously invent and critique genuinely DISTINCT mechanistic hypotheses grounded in high-impact literature "
+        "(distinguishing investigator-materialized baseline features vs CoDaS-autonomous constructs, and distinct mechanisms vs simple transforms). "
+        "Freeze family, falsifiers, direction, horizon, and strong incumbents before outcome scoring.\n"
+        "4. Evaluate allowed candidates on identical complete-case samples against strong incumbents with "
         "participant-grouped CV & in-fold preprocessing, multiple testing, administrative censoring, and two lag controls (180d & 365d). "
-        "Preserve all rejections, nulls, inconclusives, and caveats honestly."
+        "Preserve all rejections, measurement failures, nulls, inconclusives, and caveats honestly."
     )
 
     t0 = time.monotonic()

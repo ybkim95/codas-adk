@@ -70,7 +70,10 @@ def audit_synthesized_code(code: str, rationale: str = "") -> dict[str, Any]:
 
     warnings: list[str] = []
     ast_quantiles: list[int] = []
-    uses_extreme = bool(re.search(r"_hr_min\b|_min\b|\.min\s*\(|\.max\s*\(|np\.min|np\.max|np\.nanmin|np\.nanmax", text))
+    uses_extreme = bool(re.search(
+        r"_hr_min\b|(?<!asleep)(?<!awake)(?<!bed)(?<!deep)(?<!rem)(?<!light)(?<!wake)_min\b|\.min\s*\(|\.max\s*\(|np\.min|np\.max|np\.nanmin|np\.nanmax",
+        text,
+    ))
     uses_obs_count = bool(re.search(r"_minutes\b|count\(|size", text))
     uses_weekday = bool(re.search(r"\b(?:weekday|is_weekend)\b", text))
 
