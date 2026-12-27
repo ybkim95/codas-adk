@@ -224,6 +224,8 @@ def _build_recovery_hint(tool_name: str, error_msg: str, state: Any) -> str | No
                 matches = difflib.get_close_matches(m.group(1), cols, n=5, cutoff=0.45)
                 if matches:
                     return f"Closest valid column(s): {', '.join(matches)}."
+    if "disallowed identifier: type" in low or "name 'hasattr' is not defined" in low:
+        return "Use isinstance(x, ...) instead of type(x)/hasattr(); type() and hasattr() are blocked for sandbox safety."
     if "disallowed import" in low or "disallowed syntax" in low:
         return "Only numpy, pandas, math, scipy (and matplotlib.pyplot in EDA) are allowed; OS/file/network imports are blocked."
     if "no monthly trajectory column" in low:

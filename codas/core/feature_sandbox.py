@@ -689,8 +689,8 @@ def _sanitize_aggregate_output(
     """Strictly enforce aggregate-only output: forbids DataFrames, Series, long arrays, or row dumps."""
     if _budget is None:
         _budget = [max_scalars]
-    if _depth > 5:
-        raise SandboxError("analyze(df) output nesting exceeds max depth 5")
+    if _depth > 8:
+        raise SandboxError("analyze(df) output nesting exceeds max depth 8")
     if isinstance(obj, (pd.DataFrame, pd.Series)):
         raise SandboxError("analyze(df) must return compact scalar aggregates in a dict, never a DataFrame or Series")
     if isinstance(obj, np.ndarray):
