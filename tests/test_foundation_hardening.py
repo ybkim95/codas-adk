@@ -1123,6 +1123,103 @@ def test_p0_parallel_evidence_id_uniqueness_and_ambiguous_ref_block():
     assert "error" in blocked and "ANL-0003" in blocked["error"]
 
 
+def test_p0_cohort_admin_censoring_no_365_imputation_and_rem_binomial_noise_controls(tmp_path):
+    """Verify cohort assembly jointly censors >2500d events (event=0, time=2500d), drops unobserved non-events
+    (zero 365d fabrication), and computes REM denominator/excess-SD binomial noise controls."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "run_live_phase_a_pi_benchmark",
+        Path(__file__).resolve().parents[1] / "scripts" / "aou" / "run_live_phase_a_pi_benchmark.py",
+    )
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+
+    opt_dir = tmp_path / "option_b1"
+    opt_dir.mkdir()
+    (opt_dir / "state_chunks").mkdir()
+    (opt_dir / "state_chunks" / "chunk_0.json").write_text(
+        json.dumps([[{"gain": {"e_val": 1.0, "l_val": 1.1, "e_se": 0.1, "l_se": 0.1}}, [0.0, 0.0]] for _ in range(4)]),
+        encoding="utf-8",
+    )
+    # Pick 4 synthetic IDs guaranteed to pass Share-A bucket check
+    valid_pids: list[int] = []
+    cand = 100001
+    while len(valid_pids) < 4:
+        try:
+            mod.verify_share_a(np.array([cand], dtype=np.int64))
+            valid_pids.append(cand)
+        except Exception:
+            pass
+        cand += 1
+    pids = np.array(valid_pids, dtype=np.int64)
+    p1, p2, p3, p4 = [int(x) for x in pids]
+    idx_dt = pd.Timestamp("2020-06-01")
+    # p1: event at 400d (kept as event=1, followup=400)
+    # p2: event at 2700d > 2500d (MUST be administratively censored: event=0, followup=2500)
+    # p3: non-event with missing last_visit & missing death_dt (MUST be dropped, NOT imputed 365d!)
+    # p4: non-event with observed last_visit at 600d (kept as event=0, followup=600)
+    np.savez(
+        opt_dir / "sensor_keys.npz",
+        ids=pids,
+        mask=np.ones((4, 112), dtype=bool),
+        totals=np.full((4, 112), 5000.0, dtype=float),
+    )
+    pd.DataFrame({
+        "person_id": pids,
+        "idx": [idx_dt] * 4,
+        "last_visit": [idx_dt + pd.Timedelta(days=1000), idx_dt + pd.Timedelta(days=2900), pd.NaT, idx_dt + pd.Timedelta(days=600)],
+        "death_dt": [pd.NaT] * 4,
+        "prior_n": [2, 2, 2, 2],
+    }).to_parquet(opt_dir / "anchor.parquet", index=False)
+    pd.DataFrame({
+        "person_id": pids,
+        "has_ehr_data": [1, 1, 1, 1],
+    }).to_parquet(opt_dir / "flags.parquet", index=False)
+    pd.DataFrame({
+        "person_id": [p1, p2],
+        "concept_code": ["84114007", "84114007"],
+        "first_dx": [idx_dt + pd.Timedelta(days=400), idx_dt + pd.Timedelta(days=2700)],
+        "second_dx": [pd.NaT, pd.NaT],
+    }).to_parquet(opt_dir / "dx.parquet", index=False)
+
+    # Sleep Markov nights: p1 has 2 nights with REM=100 epochs (small noise), p4 has 2 nights with REM=0 & REM=2 epochs
+    rows = []
+    for pid, rem_list in [(p1, [100, 100]), (p2, [50, 50]), (p3, [50, 50]), (p4, [0, 2])]:
+        for j, rem_ep in enumerate(rem_list):
+            rem_l = min(1, rem_ep)
+            rows.append({
+                "person_id": pid, "sleep_date": idx_dt - pd.Timedelta(days=10 - j), "bad": 0,
+                "n_epoch": 600, "asleep": 540, "awake": 60, "awakenings": 2,
+                "wake_wake": 50, "wake_light": 10, "wake_deep": 0, "wake_rem": 0,
+                "light_wake": 10, "light_light": 380, "light_deep": 10, "light_rem": 0,
+                "deep_wake": 0, "deep_light": 10, "deep_deep": 130 - rem_ep, "deep_rem": 0,
+                "rem_wake": 0, "rem_light": rem_l, "rem_deep": 0, "rem_rem": rem_ep - rem_l,
+            })
+    pd.DataFrame(rows).to_parquet(opt_dir / "sleep.parquet", index=False)
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    meta = mod._build_option_b1_multimodal_cohort(opt_dir, out_dir)
+    assert meta["n_rows"] == 3, f"Unobserved non-event p3 must be dropped (not imputed 365d), got {meta}"
+    assert meta["n_dropped_unobserved_followup"] == 1
+    assert meta["n_admin_censored_events"] == 1
+    assert meta["n_events"] == 1, "Event >2500d must be administratively censored (event=0, time=2500d)"
+
+    df_out = pd.read_csv(meta["csv_path"])
+    assert (df_out["followup_days"] <= 2500.0).all()
+    assert 2500.0 in df_out["followup_days"].values
+    assert int(df_out.loc[df_out["followup_days"] == 2500.0, "incident_cvd_hf"].iloc[0]) == 0
+    # Verify REM denominator & excess SD controls are present and distinguish valid nights from REM-denom nights
+    for col in ("sleep_rem_denom_nights", "sleep_rem_denom_mean", "sleep_rem_inv_denom_mean", "sleep_rate_rem_light_excess_sd"):
+        assert col in df_out.columns, f"Missing {col}"
+    # p4 (row with followup=600) had 2 valid nights but only 1 night with REM denom > 0
+    r_p4 = df_out.loc[df_out["followup_days"] == 600.0].iloc[0]
+    assert r_p4["sleep_valid_nights"] == 2.0 and r_p4["sleep_rem_denom_nights"] == 1.0
+
+
+
 
 
 

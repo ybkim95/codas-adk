@@ -134,9 +134,11 @@ def _build_option_b1_multimodal_cohort(b1_root: Path, out_dir: Path) -> dict[str
         & sleep["n_epoch"].between(360, 1920)
         & (sleep["asleep"] + sleep["awake"] == sleep["n_epoch"])
     ].copy()
-    # Compute per-night transition rates (transitions / source-state epochs)
+    # Compute per-night transition rates (transitions / source-state epochs) AND denominator/noise controls
     for src_st in states:
         denom = s_valid[[f"{src_st}_{dst}" for dst in states]].sum(axis=1).replace(0, np.nan)
+        s_valid[f"{src_st}_denom"] = denom
+        s_valid[f"inv_{src_st}_denom"] = 1.0 / denom
         for dst_st in states:
             if src_st != dst_st:
                 s_valid[f"rate_{src_st}_{dst_st}"] = s_valid[f"{src_st}_{dst_st}"] / denom
@@ -146,9 +148,24 @@ def _build_option_b1_multimodal_cohort(b1_root: Path, out_dir: Path) -> dict[str
 
     rate_cols = [f"rate_{a}_{b}" for a in states for b in states if a != b]
     agg_cols = rate_cols + ["sleep_asleep_min", "sleep_efficiency", "sleep_awakenings_per_hr"]
-    sleep_agg = s_valid.groupby("person_id")[agg_cols].agg(["mean", "std"])
+    grp = s_valid.groupby("person_id")
+    sleep_agg = grp[agg_cols].agg(["mean", "std"])
     sleep_agg.columns = [f"sleep_{c}_{fn}" for c, fn in sleep_agg.columns]
-    sleep_agg["sleep_valid_nights"] = s_valid.groupby("person_id").size().astype(float)
+    sleep_agg["sleep_valid_nights"] = grp.size().astype(float)
+    # Explicit per-state denominator controls (contributing nights, mean epochs, mean 1/denom)
+    # and binomial-sampling-noise-adjusted excess SD so small-denominator noise is never mistaken for instability.
+    for src_st in states:
+        sleep_agg[f"sleep_{src_st}_denom_nights"] = grp[f"{src_st}_denom"].count().astype(float)
+        sleep_agg[f"sleep_{src_st}_denom_mean"] = grp[f"{src_st}_denom"].mean()
+        sleep_agg[f"sleep_{src_st}_inv_denom_mean"] = grp[f"inv_{src_st}_denom"].mean()
+        pooled_denom = grp[f"{src_st}_denom"].sum().replace(0, np.nan)
+        for dst_st in states:
+            if src_st == dst_st:
+                continue
+            pooled_p = (grp[f"{src_st}_{dst_st}"].sum() / pooled_denom).clip(0.0, 1.0)
+            obs_var = sleep_agg[f"sleep_rate_{src_st}_{dst_st}_std"] ** 2
+            binom_noise_var = pooled_p * (1.0 - pooled_p) * sleep_agg[f"sleep_{src_st}_inv_denom_mean"]
+            sleep_agg[f"sleep_rate_{src_st}_{dst_st}_excess_sd"] = np.sqrt(np.maximum(0.0, obs_var - binom_noise_var))
     sleep_agg = sleep_agg.reset_index()
 
     # Merge anchor & flags (strictly pre-index covariates + incident major cardiometabolic endpoint AFTER idx+30d)
@@ -182,14 +199,25 @@ def _build_option_b1_multimodal_cohort(b1_root: Path, out_dir: Path) -> dict[str
     # NOTE: Do NOT include has_specimen_active_day — option_b_recovery.py same_day_active lacks baseline date cap (specimen_date <= idx).
 
     # Restrict to baseline-CVD-free participants with EHR linkage for prospective incident CVD/HF discovery
+    ADMIN_HORIZON_DAYS = 2500.0
     cohort = base[(~base["person_id"].isin(prevalent_cvd)) & (base["has_ehr_data"] == 1)].copy()
-    cohort["incident_cvd_hf"] = cohort["person_id"].isin(inc_cvd_first.index).astype(int)
     last_v_lag = (pd.to_datetime(cohort["last_visit"]) - pd.to_datetime(cohort["idx"])).dt.days
     death_lag = (pd.to_datetime(cohort["death_dt"]) - pd.to_datetime(cohort["idx"])).dt.days
+    # Verified censoring time from observed death_dt / last_visit ONLY (ZERO fabricated 365d imputation!)
+    obs_censor = pd.concat([last_v_lag, death_lag], axis=1).min(axis=1, skipna=True)
     event_lag = cohort["person_id"].map(inc_cvd_first)
-    followup = np.where(cohort["incident_cvd_hf"] == 1, event_lag, np.fmin(last_v_lag.fillna(365.0), death_lag.fillna(99999.0)))
-    cohort["followup_days"] = pd.Series(followup, index=cohort.index).clip(lower=1.0, upper=2500.0)
-    cohort = cohort[cohort["followup_days"] >= 31.0].copy()
+    # Joint event + time resolution: event counts only if observed on/before censoring AND <= ADMIN_HORIZON_DAYS
+    has_event_before_censor = event_lag.notna() & (obs_censor.isna() | (event_lag <= obs_censor))
+    raw_time = pd.Series(np.where(has_event_before_censor, event_lag, obs_censor), index=cohort.index, dtype=float)
+    n_dropped_unobserved = int(raw_time.isna().sum())
+    valid_fu = raw_time.notna() & (raw_time >= 31.0)
+    cohort = cohort[valid_fu].copy()
+    raw_time = raw_time[valid_fu]
+    has_ev = has_event_before_censor[valid_fu]
+    # Administrative censoring at ADMIN_HORIZON_DAYS: events > 2500d are administratively censored (event=0, time=2500d)
+    n_admin_censored_events = int((has_ev & (raw_time > ADMIN_HORIZON_DAYS)).sum())
+    cohort["incident_cvd_hf"] = (has_ev & (raw_time <= ADMIN_HORIZON_DAYS)).astype(int)
+    cohort["followup_days"] = raw_time.clip(upper=ADMIN_HORIZON_DAYS)
 
     # Strict Share-A isolation: NEVER read mixed-share (Share A + Share B) multi-omics manifest files.
     olink_overlap = None
@@ -228,6 +256,8 @@ def _build_option_b1_multimodal_cohort(b1_root: Path, out_dir: Path) -> dict[str
         "n_rows": int(len(cohort_clean)),
         "n_cols": int(cohort_clean.shape[1]),
         "n_events": int(cohort_clean["incident_cvd_hf"].sum()),
+        "n_admin_censored_events": n_admin_censored_events,
+        "n_dropped_unobserved_followup": n_dropped_unobserved,
         "olink_overlap_share_a": olink_overlap,
         "sleep_aux_nights": int(len(sleep_aux)),
     }
