@@ -224,11 +224,11 @@ def search_papers(
     query: str,
     tool_context: ToolContext,
     top_journals_only: bool = False,
-    page_size: int = 12,
+    page_size: int = 8,
     sort: str = "",
 ) -> dict[str, Any]:
     """Search the published literature (Europe PMC / OpenAlex) for papers you may cite, returning full
-    abstracts (up to 2,400 chars), journal, year, publication types, citation count, and PMCID when
+    abstracts (up to 1,200 chars), journal, year, publication types, citation count, and PMCID when
     open access. Set ``top_journals_only=True`` to focus on flagship venues (Nature, Nature Medicine,
     NEJM, Lancet, JAMA, Circulation, EHJ, Cell, Science, npj Digital Medicine, Diabetes Care, Sleep).
     ``sort`` may be ``""`` (relevance), ``"cited"`` (most cited), or ``"recent"`` (newest first).
@@ -240,7 +240,7 @@ def search_papers(
     if not literature_search_enabled():
         return {"papers": [], "note": "Literature search is turned off for this run; cite nothing."}
     text = literature.sanitize(query)
-    n_req = max(1, min(int(page_size or 12), 20))
+    n_req = max(1, min(int(page_size or 8), 15))
     sort_l = str(sort or "").strip().lower()
     epmc_sort = ("CITED desc" if sort_l in {"cited", "citations", "cited_desc"}
                  else "P_PDATE_D desc" if sort_l in {"recent", "newest", "date"} else None)
@@ -250,7 +250,7 @@ def search_papers(
             page_size=n_req,
             sort=epmc_sort,
             abstracts=True,
-            abstract_chars=2400,
+            abstract_chars=1200,
             top_journals_only=bool(top_journals_only),
             cache=_literature_cache(state),
         )
@@ -263,7 +263,7 @@ def search_papers(
         for paper in papers:
             if not paper.key:
                 continue
-            record = {**paper.as_dict(), "abstract": (paper.abstract or "")[:2400] or None}
+            record = {**paper.as_dict(), "abstract": (paper.abstract or "")[:1200] or None}
             store[paper.key] = record
             found.append({k: record.get(k) for k in ("key", "title", "journal", "year", "pub_types", "cited_by",
                                                       "pmcid", "abstract")})
@@ -271,20 +271,34 @@ def search_papers(
     return _json_safe({"query": text, "top_journals_only": bool(top_journals_only), "hits": hits, "papers": found})
 
 
-def read_paper_fulltext(paper_key: str, tool_context: ToolContext) -> dict[str, Any]:
-    """Read the full unabridged abstract AND (when Open Access on Europe PMC) the structured Results,
-    Discussion/Limitations, and Methods sections of a specific paper identified by ``PMID:<id>``,
-    ``DOI:<doi>``, or ``PMCID:<id>``. Use this on the 2-4 most pivotal papers in Phase A to extract
-    exact effect sizes, confounders, unresolved paradoxes, and author-acknowledged limitations rather
-    than relying on brief search snippets."""
+def read_paper_fulltext(paper_key: str, tool_context: ToolContext, force: bool = False) -> dict[str, Any]:
+    """Read the full unabridged abstract AND (when Open Access on Europe PMC or NCBI PMC) the structured
+    Results, Discussion/Limitations, and Methods sections of a specific paper identified by ``PMID:<id>``,
+    ``DOI:<doi>``, or ``PMCID:<id>``. Use this on the 3-5 most pivotal papers in Phase A to extract
+    exact effect sizes, confounders, unresolved paradoxes, and author-acknowledged limitations. If a paper
+    was already read deeply in this session, returns a compact pointer unless ``force=True``."""
     state = tool_context.state
     key = str(paper_key or "").strip()
     if not key:
         return {"error": "Provide paper_key such as PMID:36216933 or DOI:10.1038/s41591-022-02012-w"}
     if not literature_search_enabled():
         return {"error": "Literature search is turned off for this run."}
+    if not force:
+        read_log = list(state.get("papers_read_deeply") or [])
+        store = state.get("literature_store") or {}
+        if key in read_log and key in store:
+            rec = store[key]
+            return _json_safe({
+                "key": key,
+                "already_read_deeply": True,
+                "title": rec.get("title"),
+                "journal": rec.get("journal"),
+                "year": rec.get("year"),
+                "cited_by": rec.get("cited_by"),
+                "note": "Already read deeply earlier in this session; key findings are in `literature_synthesis`. Pass force=True only if you need the raw sections again.",
+            })
     try:
-        res = literature.fetch_fulltext_sections(key, cache=_literature_cache(state), max_chars=5500)
+        res = literature.fetch_fulltext_sections(key, cache=_literature_cache(state), max_chars=5000)
     except literature.Unreachable as exc:
         return {"error": f"Could not fetch paper full text ({exc})."}
     if "error" not in res and res.get("key"):

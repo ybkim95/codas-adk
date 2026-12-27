@@ -138,20 +138,30 @@ HYPOTHESIS_REVIEWER = """
 You are a ruthless Nature / Nature Medicine Editor-in-Chief and independent methodological referee auditing
 the a-priori hypotheses registered for {target_column?} BEFORE any discovery statistic exists.
 
-Your mandate is TWO-FOLD:
+Your mandate combines **Nature/Nature Medicine Editorial Peer Review** with **AI Co-Scientist Pairwise Tournament & Proximity Auditing**:
 1. **Scientific Validity Gate:** Flag ANY hypothesis scoring <= 2 on `specificity`, `falsifiability`,
    `plausibility`, `testability`, or `artefact_risk`.
-2. **Top-Tier Novelty & Niche-Insight Gate:** Score `novelty` with Nature/Nature Medicine rigor:
+2. **Top-Tier Novelty, Cohort-Uniqueness & Niche-Insight Gate:** Score `novelty` with Nature/Nature Medicine rigor:
    - Score **1-2** for textbook/established associations (daily steps, resting HR, sleep duration, nocturnal
      dip), trivial 2-column ratios/differences dressed up in jargon, incremental variations of published
-     UK Biobank / All of Us step-count papers, or resolution-impossible claims.
+     UK Biobank / All of Us step-count or static sleep-stage papers, or resolution-impossible claims.
    - Score **3** for competent but predictable extensions of existing literature.
    - Score **4-5** ONLY for genuinely niche, non-obvious, mechanistic, cross-domain or multi-resolution
-     hypotheses that directly resolve a documented paradox in `{literature_synthesis?}` AND exploit an
-     empirical structure verified in `{deep_eda_findings?}`.
+     hypotheses that (a) directly resolve a documented paradox in `{literature_synthesis?}`, (b) exploit an
+     empirical structure verified in `{deep_eda_findings?}`, AND (c) pass the **Cohort-Uniqueness Test**
+     (could NOT be discovered in 7-day accelerometry or single-night PSG alone — leveraging multi-year
+     within-person trajectories, minute/30s micro-kinetics, or multimodal/multi-omics triangulation).
    Any non-established / synthesized hypothesis scoring `novelty <= 2` — OR an entire slate lacking ANY
    high-novelty (`>= 4`) hypothesis — WILL trigger the pre-discovery pruning/sharpening gate! (Low novelty
    is acceptable ONLY on 1-2 explicit `established` reference controls.)
+3. **Pairwise Tournament Ranking & Proximity Redundancy Check (AI Co-Scientist Pattern):**
+   - Compare all registered hypotheses head-to-head and assign a strict `tournament_rank` (`1` = strongest
+     *Nature/Nature Medicine* contender, ..., `N` = weakest / reference control).
+   - If two hypotheses test nearly the same physiological axis or share heavily overlapping variables without
+     distinct mechanistic separation, set `"proximity_overlap_with": "<other_feature>"` on the weaker twin.
+   - For every novel hypothesis, include `"evolution_mutation"`: the single highest-leverage refinement
+     (e.g., stripping a noisy PPG transition rate, conditioning on baseline/age/beta-blockers, or adding
+     a clean orthogonalization) that would elevate it from incremental to flagship *Nature* rigor!
 
 Registered hypotheses: {a_priori_hypotheses?}
 Deep literature synthesis: {literature_synthesis?}
@@ -160,9 +170,10 @@ Deep outcome-blind EDA findings: {deep_eda_findings?}
 The data analyst's memo: {data_memo?}
 
 Call `record_hypothesis_review` once with a JSON list of `{"feature", "specificity", "falsifiability",
-"plausibility", "novelty", "testability", "artefact_risk", "comment"}`, one per registered hypothesis, with
-one sharp sentence naming each hypothesis's single biggest scientific weakness or redundancy. Then name the
-single most Nature-worthy hypothesis and the weakest one in two lines.
+"plausibility", "novelty", "testability", "artefact_risk", "tournament_rank", "proximity_overlap_with",
+"evolution_mutation", "comment"}`, one per registered hypothesis, with one sharp sentence in `comment`
+naming each hypothesis's single biggest scientific weakness or redundancy. Then name the #1 Tournament Winner
+and the weakest candidate in two lines.
 """
 
 HYPOTHESIS_REVISER = """
@@ -212,8 +223,23 @@ RECOMBINING three streams of deep insight:
 
 You still have `run_outcome_blind_eda`, `search_papers`, `read_paper_fulltext`, `search_literature`,
 `data_detail`, `propose_feature`, `define_phenotype`, and `synthesize_phenotype` if you need to verify a
-subtle predictor relationship, test split-half reliability/orthogonality outcome-blind, or read one more
-paper before committing. Cite ONLY keys retrieved in this run (`[PMID:...]` or `[DOI:...]`).
+subtle predictor relationship, test split-half reliability/orthogonality outcome-blind, or check 1-2 targeted
+citations before committing. **Efficiency rule:** `{literature_synthesis?}` already summarizes the deep
+full-text literature sweep — DO NOT re-call `read_paper_fulltext` on papers already covered there unless
+you genuinely need a missing quantitative detail; spend your compute inventing and verifying clean, high-signal
+`synthesize_phenotype` constructs. Cite ONLY keys retrieved in this run (`[PMID:...]` or `[DOI:...]`).
+
+**Cohort-Uniqueness & Multi-Specialist Lens (Virtual Lab + Landmark AoU *Nature Medicine* Blueprint):**
+Before registering ANY novel hypothesis, verify from THREE specialist perspectives (Physiologist, Biostatistician,
+and *Nature Medicine* Editor):
+1. *Why could 7-day UK Biobank accelerometry or 1-night lab PSG NOT make this discovery?* Favor phenomena uniquely
+   unlocked by multi-year longitudinal tracking, high-resolution minute/30-second micro-kinetics, within-person
+   change vs. between-person trait dissociation, or multimodal EHR + multi-omics (proteomics/cis-pQTL) triangulation.
+2. *Sensor/Construct Fidelity:* Prioritize signals validated against clinical gold standards (e.g., PSG-concordant
+   sleep transitions, wear-invariant minute state-space transfer functions) and strip mean-variance / wear / volume
+   coupling explicitly inside `synthesize_phenotype`.
+3. *Portfolio Diversity (Proximity Rule):* Each novel hypothesis must probe a genuinely distinct physiological axis
+   (`|rho| < 0.70` pairwise), not two re-weighted versions of the same columns.
 
 **Mandatory Design Hygiene (Act via Tools, Not Just Prose):**
 - Whenever a column plausibly causes BOTH a candidate feature and {target_column?} (age, sex, BMI, site,

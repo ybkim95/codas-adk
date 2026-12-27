@@ -266,7 +266,22 @@ def review_scores(items: Any, registered: list[str]) -> tuple[list[dict[str, Any
                 break
             scores[key] = int(value)
         else:
-            out.append({"feature": feature, "scores": scores, "comment": str(item.get("comment") or "")[:400]})
+            entry: dict[str, Any] = {
+                "feature": feature,
+                "scores": scores,
+                "comment": str(item.get("comment") or "")[:400],
+            }
+            # Optional Co-Scientist tournament, proximity-redundancy, and meta-evolution fields
+            trank = _number(item.get("tournament_rank"))
+            if trank is not None and trank == int(trank) and 1 <= int(trank) <= max(len(registered), 20):
+                entry["tournament_rank"] = int(trank)
+            prox = str(item.get("proximity_overlap_with") or "").strip()[:120]
+            if prox and prox.lower() not in {"none", "null", "n/a"}:
+                entry["proximity_overlap_with"] = prox
+            mut = str(item.get("evolution_mutation") or "").strip()[:300]
+            if mut:
+                entry["evolution_mutation"] = mut
+            out.append(entry)
     missing = [f for f in registered if f not in {r["feature"] for r in out}]
     if missing and not problems:
         problems.append("review every registered hypothesis: " + ", ".join(missing))

@@ -514,9 +514,12 @@ class HypothesisGate(BaseAgent):
             is_claimed_novel = decl_k in {"emerging", "unexplored"} or feat.startswith("syn_")
             nov = scores.get("novelty")
             has_novelty_flaw = bool(is_claimed_novel and isinstance(nov, (int, float)) and nov <= 2)
-            if has_validity_flaw or has_novelty_flaw:
+            has_proximity_dup = bool(r.get("proximity_overlap_with"))
+            if has_validity_flaw or has_novelty_flaw or has_proximity_dup:
                 entry = dict(r)
-                if has_novelty_flaw and not has_validity_flaw:
+                if has_proximity_dup and not has_validity_flaw and not has_novelty_flaw:
+                    entry["gate_reason"] = f"proximity_duplicate_with:{r.get('proximity_overlap_with')}"
+                elif has_novelty_flaw and not has_validity_flaw:
                     entry["gate_reason"] = "claimed_novel_or_synthesized_scored_low_novelty"
                 flagged.append(entry)
 

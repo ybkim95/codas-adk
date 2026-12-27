@@ -285,3 +285,85 @@ def test_phase_a_graph_contains_literature_scholar_and_deep_eda_tools():
     assert {"search_papers", "read_paper_fulltext", "record_literature_synthesis"} <= scholar_tools
     assert {"run_outcome_blind_eda", "read_paper_fulltext", "synthesize_phenotype"} <= hyp_tools
     assert {"run_outcome_blind_eda", "synthesize_phenotype", "withdraw_hypothesis"} <= rev_tools
+    assert [a.name for a in agent_mod.hypothesis_gate.sub_agents] == [
+        "hypothesis_reviser",
+        "hypothesis_post_reviewer",
+    ]
+
+
+def test_co_scientist_tournament_proximity_and_eda_headroom(monkeypatch, tmp_path):
+    from codas.core import feature_sandbox, hypotheses as hyp_mod
+
+    # 1. Tournament rank, proximity overlap, and evolution mutation fields preserve cleanly
+    reviews, problems = hyp_mod.review_scores([
+        {
+            "feature": "syn_sws_fragility",
+            "specificity": 4, "falsifiability": 5, "plausibility": 4, "novelty": 5, "testability": 4, "artefact_risk": 4,
+            "tournament_rank": 1, "proximity_overlap_with": "none",
+            "evolution_mutation": "Restrict to PSG-validated deep_wake + light_rem rates.",
+            "comment": "Strongest Nature candidate.",
+        },
+        {
+            "feature": "syn_sws_dup",
+            "specificity": 4, "falsifiability": 4, "plausibility": 4, "novelty": 4, "testability": 4, "artefact_risk": 4,
+            "tournament_rank": 2, "proximity_overlap_with": "syn_sws_fragility",
+            "evolution_mutation": "Withdraw duplicate and pivot to daytime autonomic axis.",
+            "comment": "Overlaps heavily with syn_sws_fragility.",
+        },
+    ], ["syn_sws_fragility", "syn_sws_dup"])
+    assert not problems
+    assert reviews[0]["tournament_rank"] == 1
+    assert "proximity_overlap_with" not in reviews[0]
+    assert reviews[1]["proximity_overlap_with"] == "syn_sws_fragility"
+    assert "deep_wake" in reviews[0]["evolution_mutation"]
+
+    # 2. HypothesisGate triggers revision on proximity duplicate even when individual scores >= 4
+    from google.adk.agents import BaseAgent
+    calls: list[str] = []
+
+    class _DummySub(BaseAgent):
+        async def run_async(self, ctx):
+            calls.append("revised")
+            if False:
+                yield None
+
+    gate = runners.HypothesisGate(name="hypothesis_gate", sub_agents=[_DummySub(name="dummy")])
+    ctx = SimpleNamespace(
+        invocation_id="inv", branch=None,
+        session=SimpleNamespace(id="sess", state={
+            "a_priori_hypotheses": [
+                {"feature": "syn_sws_fragility", "declared_knownness": "unexplored"},
+                {"feature": "syn_sws_dup", "declared_knownness": "unexplored"},
+            ],
+            "hypothesis_review": reviews,
+        }),
+    )
+    ctx.model_copy = lambda **kw: ctx
+    async def _collect():
+        return [e async for e in gate._run_async_impl(ctx)]
+    asyncio.run(_collect())
+    assert calls == ["revised"]
+
+    # 3. Expanded EDA sandbox handles > 120 aggregate scalars cleanly while staying strictly outcome-blind
+    df = pd.DataFrame({f"x{i}": np.linspace(0, 1, 40) for i in range(50)})
+    df["target"] = np.arange(40) % 2
+    code = """
+def explore(df, tables):
+    out = {}
+    for c in list(df.columns)[:45]:
+        out[c] = {"mean": float(df[c].mean()), "sd": float(df[c].std()), "q50": float(df[c].median()), "q90": float(df[c].quantile(0.9))}
+    return out
+"""
+    res = feature_sandbox.execute_outcome_blind_eda(
+        code, df, {}, blocked_columns=["target"], plot_dir=tmp_path, use_subprocess=False
+    )
+    assert len(res) == 45 and "target" not in res
+
+    # 4. read_paper_fulltext deduplicates already-read papers cleanly
+    monkeypatch.setenv("CODAS_ALLOW_LITERATURE", "1")
+    ctx_lit = SimpleNamespace(state={
+        "papers_read_deeply": ["PMID:36216933"],
+        "literature_store": {"PMID:36216933": {"key": "PMID:36216933", "title": "Master Nat Med", "journal": "Nature Medicine", "year": 2022}},
+    })
+    dedup = tools.read_paper_fulltext("PMID:36216933", ctx_lit)
+    assert dedup.get("already_read_deeply") is True

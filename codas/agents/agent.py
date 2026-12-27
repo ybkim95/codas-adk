@@ -470,10 +470,19 @@ hypothesis_reviser = _agent(
     tools=[withdraw_hypothesis, declare_confounders, _ASYNC_OUTCOME_BLIND_EDA, _ASYNC_SEARCH_PAPERS,
            _ASYNC_SYNTHESIZE_PHENOTYPE, _ASYNC_REGISTER_HYPOTHESES],
 )
+hypothesis_post_reviewer = _agent(
+    "hypothesis_post_reviewer",
+    "Post-revision tournament re-scorer ensuring every revised/evolved hypothesis has verified referee scores and tournament rank.",
+    prompts.HYPOTHESIS_REVIEWER,
+    tier="frontier",
+    thinking="MEDIUM",
+    temperature=0.1,
+    tools=[record_hypothesis_review],
+)
 hypothesis_gate = HypothesisGate(
     name="hypothesis_gate",
-    description="Outcome-blind quality & novelty gate: runs hypothesis_reviser when validity or novelty fails.",
-    sub_agents=[hypothesis_reviser],
+    description="Outcome-blind quality, proximity & novelty gate: runs hypothesis_reviser + post-revision tournament scoring when flagged.",
+    sub_agents=[hypothesis_reviser, hypothesis_post_reviewer],
 )
 data_understanding = SequentialAgent(
     name="data_understanding",

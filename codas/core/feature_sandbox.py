@@ -646,44 +646,57 @@ def validate_analysis_code(code: str) -> list[str]:
     return list(dict.fromkeys(problems))
 
 
-def _sanitize_aggregate_output(obj: Any, *, _depth: int = 0, _budget: list[int] | None = None) -> Any:
+def _sanitize_aggregate_output(
+    obj: Any,
+    *,
+    _depth: int = 0,
+    _budget: list[int] | None = None,
+    max_scalars: int = _MAX_ANALYSIS_SCALARS,
+    max_list: int = _MAX_ANALYSIS_LIST,
+    max_dict_keys: int = _MAX_ANALYSIS_DICT_KEYS,
+) -> Any:
     """Strictly enforce aggregate-only output: forbids DataFrames, Series, long arrays, or row dumps."""
     if _budget is None:
-        _budget = [_MAX_ANALYSIS_SCALARS]
-    if _depth > 4:
-        raise SandboxError("analyze(df) output nesting exceeds max depth 4")
+        _budget = [max_scalars]
+    if _depth > 5:
+        raise SandboxError("analyze(df) output nesting exceeds max depth 5")
     if isinstance(obj, (pd.DataFrame, pd.Series)):
         raise SandboxError("analyze(df) must return compact scalar aggregates in a dict, never a DataFrame or Series")
     if isinstance(obj, np.ndarray):
-        if obj.ndim != 1 or len(obj) > _MAX_ANALYSIS_LIST:
-            raise SandboxError(f"analyze(df) array output exceeds aggregate limit ({_MAX_ANALYSIS_LIST} elements)")
+        if obj.ndim != 1 or len(obj) > max_list:
+            raise SandboxError(f"analyze(df) array output exceeds aggregate limit ({max_list} elements)")
         obj = obj.tolist()
     if obj is None or isinstance(obj, bool):
         return obj
     if isinstance(obj, (int, np.integer)):
         _budget[0] -= 1
         if _budget[0] < 0:
-            raise SandboxError(f"analyze(df) returned too many scalar values (max {_MAX_ANALYSIS_SCALARS})")
+            raise SandboxError(f"analyze(df) returned too many scalar values (max {max_scalars})")
         return int(obj)
     if isinstance(obj, (float, np.floating)):
         _budget[0] -= 1
         if _budget[0] < 0:
-            raise SandboxError(f"analyze(df) returned too many scalar values (max {_MAX_ANALYSIS_SCALARS})")
+            raise SandboxError(f"analyze(df) returned too many scalar values (max {max_scalars})")
         v = float(obj)
         return round(v, 6) if math.isfinite(v) else None
     if isinstance(obj, str):
         _budget[0] -= 1
         if _budget[0] < 0:
-            raise SandboxError(f"analyze(df) returned too many scalar values (max {_MAX_ANALYSIS_SCALARS})")
+            raise SandboxError(f"analyze(df) returned too many scalar values (max {max_scalars})")
         return obj[:_MAX_ANALYSIS_STR]
     if isinstance(obj, (list, tuple)):
-        if len(obj) > _MAX_ANALYSIS_LIST:
-            raise SandboxError(f"analyze(df) list length {len(obj)} exceeds aggregate limit ({_MAX_ANALYSIS_LIST})")
-        return [_sanitize_aggregate_output(x, _depth=_depth + 1, _budget=_budget) for x in obj]
+        if len(obj) > max_list:
+            raise SandboxError(f"analyze(df) list length {len(obj)} exceeds aggregate limit ({max_list})")
+        return [_sanitize_aggregate_output(x, _depth=_depth + 1, _budget=_budget,
+                                           max_scalars=max_scalars, max_list=max_list, max_dict_keys=max_dict_keys)
+                for x in obj]
     if isinstance(obj, dict):
-        if len(obj) > _MAX_ANALYSIS_DICT_KEYS:
-            raise SandboxError(f"analyze(df) dict exceeds max {_MAX_ANALYSIS_DICT_KEYS} keys")
-        return {str(k)[:60]: _sanitize_aggregate_output(v, _depth=_depth + 1, _budget=_budget) for k, v in obj.items()}
+        if len(obj) > max_dict_keys:
+            raise SandboxError(f"analyze(df) dict exceeds max {max_dict_keys} keys")
+        return {str(k)[:60]: _sanitize_aggregate_output(v, _depth=_depth + 1, _budget=_budget,
+                                                        max_scalars=max_scalars, max_list=max_list,
+                                                        max_dict_keys=max_dict_keys)
+                for k, v in obj.items()}
     raise SandboxError(f"analyze(df) returned disallowed type {type(obj).__name__}; return compact dict of aggregates")
 
 
@@ -768,7 +781,10 @@ def execute_analysis_code(code: str, df: pd.DataFrame, *, timeout_s: float = DEF
 
 # --- Outcome-Blind Iterative EDA & Diagnostic Plotting Sandbox (Phase A Deep Data Understanding) ---
 
-MAX_EDA_AST_NODES = 650
+MAX_EDA_AST_NODES = 2200
+_MAX_EDA_SCALARS = 400
+_MAX_EDA_LIST = 80
+_MAX_EDA_DICT_KEYS = 140
 _MAX_EDA_PLOTS = 3
 
 
@@ -985,7 +1001,12 @@ def _exec_eda_in_namespace(
     raw = fn(df.copy(), clean_tables) if n_args >= 2 else fn(df.copy())
     if not isinstance(raw, dict):
         raise SandboxError(f"explore(...) must return a compact dict of aggregate findings, got {type(raw).__name__}")
-    sanitized = _sanitize_aggregate_output(raw)
+    sanitized = _sanitize_aggregate_output(
+        raw,
+        max_scalars=_MAX_EDA_SCALARS,
+        max_list=_MAX_EDA_LIST,
+        max_dict_keys=_MAX_EDA_DICT_KEYS,
+    )
     if saved_plots:
         sanitized["_plots_saved"] = saved_plots
     return sanitized
