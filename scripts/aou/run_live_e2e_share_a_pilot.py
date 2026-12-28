@@ -37,6 +37,59 @@ def _assert_share_a_safe(path: Path) -> None:
             raise RuntimeError(f"SEALED HOLDOUT GUARD: refusing forbidden path {path}")
 
 
+def load_prospective_wide_bridge(batch_dir: Path, materialized_cols: set[str]) -> dict[str, Any]:
+    """Cryptographically verify a Stage-1 Wide prospective outcome-blind batch (`prospective_locked_hypotheses.json`
+    + `prospective_falsification_results.json`) and return ONLY passing, materialized candidates + receipts."""
+    import hashlib
+
+    _assert_share_a_safe(batch_dir)
+    lock_p = batch_dir / "prospective_locked_hypotheses.json"
+    res_p = batch_dir / "prospective_falsification_results.json"
+    if not lock_p.exists() or not res_p.exists():
+        raise RuntimeError(f"WIDE->DEEP BRIDGE FAILED: missing locked hypotheses or falsification results in {batch_dir}")
+    lock_j = json.loads(lock_p.read_text(encoding="utf-8"))
+    res_j = json.loads(res_p.read_text(encoding="utf-8"))
+    lock_sha = str(lock_j.get("lock_sha256") or "")
+    # Recompute canonical SHA-256 over the pre-lock payload (excluding lock_sha256 itself)
+    lock_check_obj = {k: v for k, v in lock_j.items() if k != "lock_sha256"}
+    actual_sha = hashlib.sha256(json.dumps(lock_check_obj, indent=2, sort_keys=True).encode("utf-8")).hexdigest()
+    if not lock_sha or lock_sha != actual_sha or str(res_j.get("lock_sha256") or "") != lock_sha:
+        raise RuntimeError("WIDE->DEEP BRIDGE FAILED: prospective lock_sha256 mismatch or tampered batch artifact.")
+    if res_j.get("outcome_blind") is not True or res_j.get("dx_parquet_read") is not False:
+        raise RuntimeError("WIDE->DEEP BRIDGE FAILED: prospective batch must certify outcome_blind=True and dx_parquet_read=False.")
+
+    passing_mat: list[str] = []
+    passing_unmat: list[str] = []
+    receipts_out: dict[str, dict[str, Any]] = {}
+    for hid, row in (res_j.get("results") or {}).items():
+        if not isinstance(row, dict) or row.get("status") != "PASS_PROSPECTIVE_MEASUREMENT":
+            continue
+        if hid in materialized_cols:
+            passing_mat.append(hid)
+            receipts_out[hid] = {
+                "status": "PASS_STATIC_RELIABILITY",
+                "gate_m_mode": "STATE_CHANGE" if row.get("split_type") == "temporal_order" else "TRAIT",
+                "reliability_metric": "spearman_brown",
+                "split_half_sb_min": row.get("split_half_sb_min"),
+                "static_reliability_icc": None,
+                "null_tested": bool(row.get("null_tested")),
+                "null_test_status": row.get("null_test_status"),
+                "max_wear_rho": row.get("max_observation_bias_rho"),
+                "eligible_n": row.get("n_el"),
+                "formula": f"prospective_locked:{lock_sha[:12]}:{hid}",
+                "input_sha256": lock_sha,
+                "origin": "codas_prospective_wide_batch",
+            }
+        else:
+            passing_unmat.append(hid)
+    return {
+        "lock_sha256": lock_sha,
+        "passing_materialized": passing_mat,
+        "passing_unmaterialized": passing_unmat,
+        "receipts": receipts_out,
+    }
+
+
 async def _run_pilot(
     *,
     csv_path: Path,
@@ -47,6 +100,7 @@ async def _run_pilot(
     survival_time_column: str,
     confounders: list[str],
     max_rounds: int,
+    prospective_batch_dir: Path | None = None,
 ) -> dict[str, Any]:
     _assert_share_a_safe(csv_path)
     if sleep_signals_path is not None:
@@ -230,6 +284,17 @@ async def _run_pilot(
     initial_state["enforce_gate_m_allowlist"] = True
     initial_state["measurement_receipts"] = gm_receipts
     initial_state["allowed_clinical_features"] = gm_allowed
+    if prospective_batch_dir is not None:
+        bridge = load_prospective_wide_bridge(prospective_batch_dir, all_cols)
+        initial_state["prospective_wide_handoff"] = {
+            "lock_sha256": bridge["lock_sha256"],
+            "passing_materialized": bridge["passing_materialized"],
+            "passing_unmaterialized": bridge["passing_unmaterialized"],
+        }
+        for pf in bridge["passing_materialized"]:
+            if pf not in initial_state["allowed_clinical_features"]:
+                initial_state["allowed_clinical_features"].append(pf)
+            initial_state["measurement_receipts"][pf] = bridge["receipts"][pf]
 
     svc = InMemorySessionService()
     app = App(name="codas_e2e_share_a_pilot", root_agent=agent_mod.root_agent)
@@ -530,11 +595,15 @@ def main() -> None:
         default="baseline_htn,baseline_t2d,baseline_ckd,baseline_copd,prior_ehr_visits_1y,wear_valid_days",
     )
     parser.add_argument("--max-rounds", type=int, default=4)
+    parser.add_argument("--prospective-batch-dir", default="", help="Optional Stage-1 Wide prospective batch dir (cryptographically verified)")
+    parser.add_argument("--max-macro-pivots", type=int, default=0, help="Optional Phase B->A macro pivot cycles on 0 validated candidates")
     args = parser.parse_args()
 
     os.environ["CODAS_VERTEX_FLEX"] = "0"
     os.environ["CODAS_ALLOW_LITERATURE"] = "1"
     os.environ["CODAS_AOU_MODE"] = "1"
+    if args.max_macro_pivots > 0:
+        os.environ["CODAS_MAX_MACRO_PIVOTS"] = str(int(args.max_macro_pivots))
 
     csv_path = Path(args.csv)
     if not csv_path.exists():
@@ -542,6 +611,7 @@ def main() -> None:
         sys.exit(2)
     sleep_path = Path(args.sleep_parquet) if args.sleep_parquet and Path(args.sleep_parquet).exists() else None
     days_path = Path(args.days_path) if args.days_path and Path(args.days_path).exists() else None
+    prosp_dir = Path(args.prospective_batch_dir) if args.prospective_batch_dir else None
     confs = [c.strip() for c in args.confounders.split(",") if c.strip()]
 
     asyncio.run(_run_pilot(
@@ -553,6 +623,7 @@ def main() -> None:
         survival_time_column=args.time_col,
         confounders=confs,
         max_rounds=args.max_rounds,
+        prospective_batch_dir=prosp_dir,
     ))
 
 

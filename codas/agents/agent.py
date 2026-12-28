@@ -84,6 +84,7 @@ from codas.agents.tools import (
     resolve_conflict,
     run_codeact_analysis,
     run_competing_risk_analysis,
+    run_counterfactual_falsification,
     run_discovery,
     run_discovery_round,
     run_discovery_stability_audit,
@@ -95,6 +96,7 @@ from codas.agents.tools import (
     run_mixed_model,
     run_multiomics_triangulation,
     run_multivariable_model,
+    run_negative_control_audit,
     run_nonlinear_model,
     run_outcome_blind_eda,
     run_ph_diagnostics,
@@ -121,12 +123,14 @@ from codas.agents.runners import (
     CandidateDebate,
     ContractGuardedAgent,
     DeepResearchGate,
+    EDAQualityGate,
     EvolutionGate,
     GapCheckRunner,
     GroundingGuardedReviser,
     GuardedLoopAgent,
     GuardedSequentialAgent,
     HypothesisGate,
+    MacroPivotGate,
     MethodRunner,
     ParallelStateMerger,
     PhaseBEntryGate,
@@ -351,6 +355,8 @@ _ASYNC_PH_DIAGNOSTICS = _off_the_loop(run_ph_diagnostics)
 _ASYNC_MISSINGNESS_AUDIT = _off_the_loop(run_missingness_audit)
 _ASYNC_EQUITY_AUDIT = _off_the_loop(run_equity_audit)
 _ASYNC_COMPETING_RISK = _off_the_loop(run_competing_risk_analysis)
+_ASYNC_NEGATIVE_CONTROL_AUDIT = _off_the_loop(run_negative_control_audit)
+_ASYNC_COUNTERFACTUAL_FALSIFICATION = _off_the_loop(run_counterfactual_falsification)
 _ASYNC_MULTIOMICS_TRIANGULATION = _off_the_loop(run_multiomics_triangulation)
 _ASYNC_CODEACT_ANALYSIS = _off_the_loop(run_codeact_analysis)
 _ASYNC_STABILITY_AUDIT = _off_the_loop(run_discovery_stability_audit)
@@ -604,12 +610,17 @@ hypothesis_gate = HypothesisGate(
     description="Outcome-blind quality, proximity & novelty gate: runs hypothesis_reviser + post-revision tournament scoring when flagged.",
     sub_agents=[hypothesis_reviser, hypothesis_post_reviewer],
 )
+eda_quality_gate = EDAQualityGate(
+    name="eda_quality_gate",
+    description="Phase A EDA & visual-plot rubric gate compiling eda_visual_plot_digest for hypothesis synthesis.",
+)
 data_understanding = SequentialAgent(
     name="data_understanding",
-    description="Phase A: profile dataset, run parallel outcome-blind EDA squad, run parallel 3-scholar unabridged literature squad, synthesize paradoxes, invent combinatorial hypotheses, and enforce PI tournament/proximity referee gate.",
+    description="Phase A: profile dataset, run parallel outcome-blind EDA squad + visual rubric gate, run parallel 3-scholar unabridged literature squad, synthesize paradoxes, invent combinatorial hypotheses, and enforce PI tournament/proximity referee gate.",
     sub_agents=[
         scout_guarded,
         eda_squad,
+        eda_quality_gate,
         data_memo_curator_guarded,
         literature_squad,
         literature_synthesizer_guarded,
@@ -670,6 +681,7 @@ critic_agent = _agent(
     tools=[declare_confounders, exclude_features, _ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE,
            _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_INTERACTION_SYNERGY, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS,
            _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_COMPETING_RISK,
+           _ASYNC_NEGATIVE_CONTROL_AUDIT, _ASYNC_COUNTERFACTUAL_FALSIFICATION,
            _ASYNC_MULTIOMICS_TRIANGULATION, _ASYNC_CODEACT_ANALYSIS,
            _ASYNC_STABILITY_AUDIT, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, open_conflict, post_agent_message],
     output_key="critique",
@@ -785,7 +797,8 @@ candidate_critic = _agent(
     temperature=0.2,
     tools=[_ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_INTERACTION_SYNERGY,
            _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS, _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT,
-           _ASYNC_COMPETING_RISK, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, open_conflict],
+           _ASYNC_COMPETING_RISK, _ASYNC_NEGATIVE_CONTROL_AUDIT, _ASYNC_COUNTERFACTUAL_FALSIFICATION,
+           _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, open_conflict],
     output_key="candidate_critique",
     context_phase="DEF",
 )
@@ -926,12 +939,27 @@ reporting = GuardedSequentialAgent(
 
 # --- The Orchestrator ---------------------------------------------------------------------------
 
-root_agent = SequentialAgent(
-    name="codas_orchestrator",
-    description="CoDaS orchestrator: six-phase, memory-shared, leakage-guarded association discovery "
-    "with an iterative deepening search loop and optional human feedback.",
-    sub_agents=[data_understanding, discovery_loop, reporting],
-)
+_MAX_MACRO_PIVOTS = int(os.getenv("CODAS_MAX_MACRO_PIVOTS", "0"))
+if _MAX_MACRO_PIVOTS > 0:
+    discovery_with_pivot = MacroPivotGate(
+        name="discovery_with_pivot",
+        description="Phase B -> Phase A macro pivot controller (triggers new domain pivot when 0 validated candidates survive).",
+        max_pivots=_MAX_MACRO_PIVOTS,
+        sub_agents=[data_understanding, discovery_loop],
+    )
+    root_agent = SequentialAgent(
+        name="codas_orchestrator",
+        description="CoDaS orchestrator: six-phase, memory-shared, leakage-guarded association discovery "
+        "with an iterative deepening search loop, macro pivot, and human feedback.",
+        sub_agents=[discovery_with_pivot, reporting],
+    )
+else:
+    root_agent = SequentialAgent(
+        name="codas_orchestrator",
+        description="CoDaS orchestrator: six-phase, memory-shared, leakage-guarded association discovery "
+        "with an iterative deepening search loop and optional human feedback.",
+        sub_agents=[data_understanding, discovery_loop, reporting],
+    )
 
 __all__ = [
     "root_agent",

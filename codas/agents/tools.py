@@ -1352,6 +1352,7 @@ def _rank_with(frame: Any, feature: str, other: str, candidates: set[str]) -> fl
 
 _PHENOTYPE_BUDGET = int(os.getenv("CODAS_PHENOTYPE_BUDGET", "8"))  # phenotypes an outcome's agents may define
 _SYNTHESIS_BUDGET = int(os.getenv("CODAS_SYNTHESIS_BUDGET", "24"))  # custom Python temporal features per outcome
+_SYNTHESIZED_LEDGER_BY_CSV: dict[str, dict[str, dict[str, Any]]] = {}
 _DAYS: dict[str, pd.DataFrame] = {}  # the day table, read once per process (keyed by path and modification time)
 
 
@@ -1828,19 +1829,31 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
         parent_gen = next((int(s.get("generation", 0)) for s in existing if s.get("column") == parent), -1)
         static_icc = meta.get("reliability_icc")
         cf_ok = minute_gate_meta.get("counterfactual_passed")
+        gate_m_mode = "STATE_CHANGE" if change_sb is not None else "TRAIT"
+        null_tested = cf_ok is not None
+        null_test_status = (
+            "TESTED_COUNTERFACTUAL_PASSED" if cf_ok is True
+            else ("TESTED_COUNTERFACTUAL_FAILED" if cf_ok is False else "NOT_APPLICABLE_STATIC_POINT_SUMMARY")
+        )
         if (change_sb is not None and change_sb < 0.25) or (isinstance(static_icc, (int, float)) and static_icc < 0.25) or max_wear >= 0.50:
             gate_m_status = "FAIL_MEASUREMENT_VALIDITY"
         elif change_sb is not None and change_sb >= 0.55 and not code_audit["warnings"] and max_wear < 0.35:
             gate_m_status = "PASS"
+        elif change_sb is not None and change_sb >= 0.45 and cf_ok is True and not code_audit["warnings"] and max_wear < 0.35:
+            # Dual Gate M: State-change/trajectory biomarkers with verified counterfactual null pass at >=0.45
+            gate_m_status = "PASS_STATE_CHANGE"
         elif isinstance(static_icc, (int, float)) and static_icc >= 0.55 and not code_audit["warnings"] and max_wear < 0.35:
             gate_m_status = "PASS_STATIC_RELIABILITY" if change_sb is None else "WARN_MODERATE_CHANGE_RELIABILITY"
         else:
             gate_m_status = "WARN_CHECK_RELIABILITY_OR_AUDIT"
         measurement_gate = {
             "status": gate_m_status,
+            "gate_m_mode": gate_m_mode,
             "static_reliability_icc": static_icc,
             "change_reliability_sb": change_sb,
             "counterfactual_passed": cf_ok,
+            "null_tested": null_tested,
+            "null_test_status": null_test_status,
             "max_wear_rho": round(max_wear, 4),
             "ast_warning_count": len(code_audit["warnings"]),
             **(minute_gate_meta if minute_gate_meta else {}),
@@ -1882,7 +1895,7 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             **({"cross_outcome_duplicate_warning": dup_info} if record["cross_outcome_duplicate"] else {}),
         }
         target = str(state.get("target_column") or "")
-        _gate_m_passed = gate_m_status in {"PASS", "PASS_STATIC_RELIABILITY"}
+        _gate_m_passed = gate_m_status in {"PASS", "PASS_STATIC_RELIABILITY", "PASS_STATE_CHANGE"}
         if registration_open(state) or target not in table.columns:
             record["fitness_reason"] = "outcome_blind_phase_a_pending_backscore"
             out["note"] = ("Synthesized and verified. Outcome association is withheld until registration closes "
@@ -1913,9 +1926,16 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             out["note"] = ("Synthesized and scored against confounders and standard incumbents. It will be screened "
                            "in the next discovery round; evolve further via parent_column if fitness or ICC can improve.")
 
+        # Lossless per-CSV registry prevents parallel same-turn ToolContext state overwrites
+        csv_key = str(path.resolve())
+        csv_reg = _SYNTHESIZED_LEDGER_BY_CSV.setdefault(csv_key, {})
+        csv_reg[col] = dict(record)
         existing_now = list(state.get("synthesized_phenotypes") or [])
-        if not any(isinstance(s, dict) and s.get("column") == col for s in existing_now):
-            existing_now.append(record)
+        by_col = {str(s.get("column")): s for s in existing_now if isinstance(s, dict) and s.get("column")}
+        for k_col, k_rec in csv_reg.items():
+            if k_col not in by_col:
+                existing_now.append(dict(k_rec))
+                by_col[k_col] = k_rec
         state["synthesized_phenotypes"] = existing_now
         state["dataset_columns"] = list(frame.columns)
         if bool(state.get("enforce_gate_m_allowlist")) and _gate_m_passed:
@@ -1926,10 +1946,13 @@ def synthesize_phenotype(name: str, code: str, rationale: str, tool_context: Too
             receipts_now = dict(state.get("measurement_receipts") or {})
             receipts_now[col] = {
                 "status": gate_m_status,
+                "gate_m_mode": gate_m_mode,
                 "reliability_metric": "spearman_brown",
                 "split_half_sb_min": static_icc,
                 "static_reliability_icc": None,
                 "change_reliability_sb": change_sb,
+                "null_tested": null_tested,
+                "null_test_status": null_test_status,
                 "max_wear_rho": round(max_wear, 4),
                 "eligible_n": int(pd.to_numeric(table[col], errors="coerce").notna().sum()),
                 "formula": f"synthesized:{panel_kind}:{meta['sha256'][:12]}",
@@ -2278,7 +2301,7 @@ def _verified_allowed_features(state: dict[str, Any]) -> set[str]:
     out: set[str] = set()
     for f in allowed_raw:
         gm = _gate_m_receipt_for_feature(state, str(f))
-        if str(gm.get("status") or "") in {"PASS", "PASS_STATIC_RELIABILITY"}:
+        if str(gm.get("status") or "") in {"PASS", "PASS_STATIC_RELIABILITY", "PASS_STATE_CHANGE"}:
             out.add(str(f))
     return out
 
@@ -2313,7 +2336,7 @@ def _check_gate_m_before_clinical_tool(state: dict[str, Any], feature: str) -> s
     allowlist = state.get("allowed_clinical_features")
     if state.get("enforce_gate_m_allowlist") or (isinstance(allowlist, (list, set, tuple)) and len(allowlist) > 0):
         allowed_set = set(allowlist or [])
-        if feat not in allowed_set or gm_st not in {"PASS", "PASS_STATIC_RELIABILITY"}:
+        if feat not in allowed_set or gm_st not in {"PASS", "PASS_STATIC_RELIABILITY", "PASS_STATE_CHANGE"}:
             return (
                 f"Gate M BLOCKED before outcome computation: {feat!r} is not in allowed_clinical_features "
                 f"with a passing pre-outcome measurement receipt (gate_m_status={gm_st!r}). "
@@ -2330,7 +2353,7 @@ def _record(tool_context: ToolContext, tool: str, args: dict[str, Any], result: 
     if isinstance(result, dict) and feat_arg:
         gm = _gate_m_receipt_for_feature(tool_context.state, feat_arg)
         gm_st = str(gm.get("status") or "MISSING_RECEIPT")
-        passed_gm = gm_st in {"PASS", "PASS_STATIC_RELIABILITY"}
+        passed_gm = gm_st in {"PASS", "PASS_STATIC_RELIABILITY", "PASS_STATE_CHANGE"}
         result = {
             **result,
             "gate_m_status": gm_st,
@@ -2503,6 +2526,8 @@ def run_mixed_model(feature: str, tool_context: ToolContext) -> dict[str, Any]:
     socioeconomic position cannot produce it) and a between-person part. A feature that only tracks a
     stable trait shows a between-person effect and a within-person effect near zero."""
     def body(frame, design):
+        import numpy as np
+
         name = _resolve_feature_alias(feature.strip(), frame, tool_context.state, design["definitions"])
         path = str(tool_context.state.get("panel_csv_path") or "")
         if not path or not Path(path).exists():
@@ -2547,6 +2572,8 @@ def run_within_between_decomposition(feature: str, tool_context: ToolContext) ->
     ``PURE_WITHIN_PERSON_SENSOR``, ``STABLE_TRAIT_BETWEEN_ONLY``). Supports standard features, ``propose_feature``
     ratios, AND ``synthesize_phenotype(..., panel='period')`` longitudinal constructs."""
     def body(frame, design):
+        import numpy as np
+
         name = _resolve_feature_alias(feature.strip(), frame, tool_context.state, design["definitions"])
         path = str(tool_context.state.get("panel_csv_path") or "")
         if not path or not Path(path).exists():
@@ -2603,6 +2630,8 @@ def run_preclinical_transition_analysis(feature: str, tool_context: ToolContext)
     index lab + habitual step volume, intensity, sleep, resting HR, and prior lab trend), including within the
     habitually stable-activity subgroup."""
     def body(frame, design):
+        import numpy as np
+
         name = _resolve_feature_alias(feature.strip(), frame, tool_context.state, design["definitions"])
         path = str(tool_context.state.get("panel_csv_path") or "")
         if not path or not Path(path).exists():
@@ -2809,6 +2838,8 @@ def run_discovery_stability_audit(feature: str, tool_context: ToolContext) -> di
     from codas.core import stability as stability_mod
 
     def body(frame, design):
+        import numpy as np
+
         name = _resolve_feature_alias(feature.strip(), frame, tool_context.state, design["definitions"])
         data = _with_features(frame, design, [name], tool_context.state)
         res = stability_mod.assess_stability(
@@ -3108,6 +3139,22 @@ def run_multiomics_triangulation(feature: str, tool_context: ToolContext, top_k:
             return {"status": "BLOCKED", "reason": "Missing adjustment variable"}
         omics_path = Path(omics_raw)
         receipt = tool_context.state.get("omics_receipt")
+        # Strict Share-A isolation guard: block raw mixed-share omics manifests unless receipt certifies Share A
+        low_omics = str(omics_path).lower()
+        if (
+            "manifest.tsv" in low_omics
+            or "vwb-aou-datasets-controlled" in low_omics
+            or "holdout" in low_omics
+            or "sealed" in low_omics
+        ):
+            if not (isinstance(receipt, dict) and receipt.get("share") == "A" and receipt.get("share_a_verified") is True):
+                return {
+                    "feature": name,
+                    "status": "BLOCKED",
+                    "evidence_grade": "BLOCKED",
+                    "do_not_retry": True,
+                    "reason": "BLOCKED_MIXED_SHARE_OMICS: raw/unpartitioned omics manifest requires a Share-A-only verified extract receipt (share='A', share_a_verified=True).",
+                }
         try:
             assay_alignment.check(frame, omics_path, receipt)
             omics_df = pd.read_parquet(omics_path) if omics_path.suffix == ".parquet" else read_csv_dataset(omics_path)
@@ -3164,10 +3211,132 @@ def run_multiomics_triangulation(feature: str, tool_context: ToolContext, top_k:
     return _run_analysis(tool_context, "multiomics_triangulation", {"feature": feature.strip(), "top_k": int(top_k or 15)}, body)
 
 
+def run_negative_control_audit(
+    feature: str,
+    neg_control_col: str,
+    tool_context: ToolContext,
+) -> dict[str, Any]:
+    """Biomarker specificity audit: test whether ``feature`` spuriously predicts an unrelated negative-control
+    outcome column (e.g., accidental injury/fracture) adjusted for declared confounders. A genuine physiological
+    biomarker should NOT predict an unrelated negative control."""
+    def body(frame, design):
+        import numpy as np
+
+        name = _resolve_feature_alias(feature.strip(), frame, tool_context.state, design["definitions"])
+        nc = neg_control_col.strip()
+        if nc not in frame.columns:
+            return {
+                "feature": name,
+                "neg_control_col": nc,
+                "status": "BLOCKED",
+                "do_not_retry": True,
+                "reason": f"Negative control column {nc!r} is not materialized in this dataset.",
+            }
+        from codas.core import statistics as stats_mod
+
+        data = _with_features(frame, design, [name], tool_context.state)
+        covs = [c for c in design["confounders"] if c in data.columns and c not in (name, nc)]
+        x = pd.to_numeric(data[name], errors="coerce").to_numpy(dtype=float)
+        y = pd.to_numeric(data[nc], errors="coerce").to_numpy(dtype=float)
+        if covs:
+            cmat = data[covs].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+            rho, p_val, n_obs = stats_mod.partial_spearman(x, y, cmat)
+        else:
+            rho, p_val, n_obs = safe_spearman(pd.Series(x), pd.Series(y))
+        if not (math.isfinite(rho) and math.isfinite(p_val)) or n_obs <= SMALL_CELL_MAX:
+            return {"feature": name, "neg_control_col": nc, "status": "INSUFFICIENT_DATA", "n": int(n_obs)}
+        spurious = bool(abs(rho) >= 0.04 and p_val < 0.01)
+        return {
+            "feature": name,
+            "neg_control_col": nc,
+            "n": int(n_obs),
+            "adjusted_for": covs,
+            "neg_control_partial_rho": round(float(rho), 4),
+            "neg_control_p": float(p_val),
+            "specificity_verdict": "SPECIFICITY_FAIL_CONFOUNDED" if spurious else "SPECIFICITY_PASS",
+            "interpretation": (
+                "WARNING: candidate predicts an unrelated negative-control outcome (residual confounding / healthcare-utilization bias suspected)."
+                if spurious
+                else "No significant association with unrelated negative-control outcome."
+            ),
+        }
+    return _run_analysis(tool_context, "negative_control_audit", {"feature": feature.strip(), "neg_control_col": neg_control_col.strip()}, body)
+
+
+def run_counterfactual_falsification(
+    feature: str,
+    tool_context: ToolContext,
+) -> dict[str, Any]:
+    """In-E2E counterfactual measurement falsification battery (outcome-blind on feature + wear):
+    1. Synthetic device-shift injection (+0.5 SD shift on 15% of participants): measures rank distortion.
+    2. Wear-time confounding check across availability columns (flagging |rho| >= 0.35).
+    3. Extreme-tail outlier leverage check (top/bottom 1% winsorization correlation)."""
+    def body(frame, design):
+        import numpy as np
+
+        name = _resolve_feature_alias(feature.strip(), frame, tool_context.state, design["definitions"])
+        data = _with_features(frame, design, [name], tool_context.state)
+        vals = pd.to_numeric(data[name], errors="coerce").to_numpy(dtype=float)
+        fin = np.isfinite(vals)
+        n_obs = int(fin.sum())
+        if n_obs < 50:
+            return {"feature": name, "status": "INSUFFICIENT_DATA", "n": n_obs}
+        v = vals[fin]
+        sd_v = float(np.std(v, ddof=1))
+        if sd_v < 1e-12:
+            return {"feature": name, "status": "ZERO_VARIANCE", "n": n_obs}
+
+        # 1. Synthetic device-shift perturbation (+0.5 SD shift in deterministic 15% subset)
+        rng = np.random.default_rng(2026)
+        shifted = v.copy()
+        shift_mask = rng.random(n_obs) < 0.15
+        shifted[shift_mask] += 0.5 * sd_v
+        shift_rho, _, _ = safe_spearman(pd.Series(v), pd.Series(shifted))
+
+        # 2. Extreme-tail leverage (winsorize 1%/99%)
+        lo_q, hi_q = float(np.percentile(v, 1)), float(np.percentile(v, 99))
+        wins = np.clip(v, lo_q, hi_q)
+        wins_pearson = float(np.corrcoef(v, wins)[0, 1]) if np.std(wins) > 1e-12 else 1.0
+
+        # 3. Wear/availability confounding
+        avail_cols = [c for c in (tool_context.state.get("availability_columns") or ["wear_valid_days", "sleep_valid_nights"]) if c in data.columns and c != name]
+        wear_rhos: dict[str, float] = {}
+        for ac in avail_cols:
+            r_w, _, _ = safe_spearman(pd.Series(vals), pd.to_numeric(data[ac], errors="coerce"))
+            if math.isfinite(r_w):
+                wear_rhos[ac] = round(float(r_w), 4)
+        max_wear = max((abs(rv) for rv in wear_rhos.values()), default=0.0)
+
+        flags: list[str] = []
+        if max_wear >= 0.35:
+            flags.append(f"FAIL_WEAR_CONFOUNDED(max_wear_rho={max_wear:.4f})")
+        if wins_pearson < 0.90:
+            flags.append(f"WARN_OUTLIER_LEVERAGE(winsor_r={wins_pearson:.4f})")
+        if math.isfinite(shift_rho) and shift_rho < 0.92:
+            flags.append(f"WARN_DEVICE_SHIFT_SENSITIVE(shift_rho={shift_rho:.4f})")
+
+        verdict = (
+            "FAIL_COUNTERFACTUAL" if any(f.startswith("FAIL_") for f in flags)
+            else ("WARN_COUNTERFACTUAL" if flags else "PASS_COUNTERFACTUAL")
+        )
+        return {
+            "feature": name,
+            "n": n_obs,
+            "device_shift_rank_rho": round(float(shift_rho), 4) if math.isfinite(shift_rho) else None,
+            "winsor_1_99_pearson_r": round(float(wins_pearson), 4),
+            "wear_rhos": wear_rhos,
+            "max_wear_rho": round(float(max_wear), 4),
+            "counterfactual_flags": flags,
+            "counterfactual_verdict": verdict,
+        }
+    return _run_analysis(tool_context, "counterfactual_falsification", {"feature": feature.strip()}, body)
+
+
 ANALYSIS_TOOLS = [run_survival_screen, run_subgroup_analysis, run_multivariable_model, run_nonlinear_model,
                   run_dose_response, run_mixed_model, run_within_between_decomposition,
                   run_preclinical_transition_analysis, run_incumbent_benchmark,
                   run_sensitivity_battery, run_trajectory_analysis, run_ph_diagnostics, run_missingness_audit,
+                  run_negative_control_audit, run_counterfactual_falsification,
                   run_equity_audit, run_competing_risk_analysis, run_multiomics_triangulation, run_codeact_analysis]
 
 
@@ -3376,7 +3545,22 @@ def record_lessons(lessons_json: str, tool_context: ToolContext) -> dict[str, An
         lessons.append(entry)
         recorded.append(entry)
     tool_context.state["lessons"] = lessons
-    return _json_safe({"recorded": recorded, "rejected": rejected})
+    # Synthesize self-improving execution_repair_playbook from tool_error_telemetry + methodological lessons
+    tel = dict(tool_context.state.get("tool_error_telemetry") or {})
+    by_tool = dict(tel.get("by_tool") or {})
+    by_type = dict(tel.get("by_type") or {})
+    playbook: list[str] = []
+    if by_type.get("INVALID_ARGUMENT", 0) > 0:
+        playbook.append("Verify exact feature/column names against allowed_clinical_features before calling clinical tools; never retry BLOCKED_GATE_M features.")
+    if by_type.get("MISSING_COLUMN", 0) > 0:
+        playbook.append("Inspect state['dataset_columns'] before writing run_codeact_analysis scripts to prevent KeyError/MISSING_COLUMN.")
+    if by_type.get("IMPLEMENTATION_ERROR", 0) > 0:
+        playbook.append("In CodeAct, handle NaN/constant arrays explicitly and unpack safe_spearman as (rho, p, n).")
+    for les in lessons[-6:]:
+        if isinstance(les, dict) and les.get("lesson"):
+            playbook.append(str(les["lesson"]))
+    tool_context.state["execution_repair_playbook"] = playbook[:12]
+    return _json_safe({"recorded": recorded, "rejected": rejected, "execution_repair_playbook_count": len(playbook[:12])})
 
 
 def run_method_batch(state: dict[str, Any], per_pool: int = 1) -> dict[str, Any]:

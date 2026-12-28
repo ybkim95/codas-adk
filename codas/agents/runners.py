@@ -277,6 +277,13 @@ class SupervisorMonitor(BaseAgent):
             "reasons": spec_reasons,
             "round": round_no,
         }
+        # 4c. Final-round conflict closure: reconcile stale open conflicts on final round so none dangle into Phase D
+        max_rounds_cfg = int(os.getenv("CODAS_MAX_DISCOVERY_ROUNDS", "4"))
+        if open_c and round_no >= max_rounds_cfg:
+            for c in conflicts:
+                if c.get("status") == "open":
+                    c["status"] = "deferred_unresolved_at_loop_end"
+                    c["deferred_reason"] = f"Unresolved at end of discovery round {round_no}; carry explicit caveat to Phase D."
         delta = {
             "open_conflicts": conflicts,
             "collaboration_board": collab_board,
@@ -633,35 +640,40 @@ class HypothesisGate(BaseAgent):
             )
             return
 
-        yield Event(
-            author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
-            content=types.Content(role="model", parts=[types.Part(
-                text=f"Referee flagged {len(flagged)} hypothesis issue(s) for pre-discovery revision/re-scoring."
-            )]),
-            actions=EventActions(state_delta={"flagged_hypothesis_reviews": flagged}),
-        )
-        for agent in self.sub_agents:
-            async for event in agent.run_async(ctx):
-                if event.actions and event.actions.state_delta:
-                    ctx.session.state.update(event.actions.state_delta)
-                yield event
-
-        # Post-revision strict re-audit: verify every final registered hypothesis matches its post-review
-        post_reg = {str(h.get("feature") or ""): h for h in (ctx.session.state.get("a_priori_hypotheses") or []) if isinstance(h, dict)}
-        post_rev = list(ctx.session.state.get("hypothesis_review") or [])
-        if not post_reg:
+        max_revs = max(1, int(os.getenv("CODAS_HYP_MAX_REVISIONS", "2")))
+        post_flagged, post_issues = flagged, issues
+        for rev_pass in range(1, max_revs + 1):
             yield Event(
                 author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
                 content=types.Content(role="model", parts=[types.Part(
-                    text="HypothesisGate POST-REVIEW BLOCKED: zero registered hypotheses remain after revision."
+                    text=f"Referee flagged {len(post_flagged)} hypothesis issue(s) for pre-discovery revision pass {rev_pass}/{max_revs}."
                 )]),
-                actions=EventActions(state_delta={
-                    "hypothesis_gate_status": "BLOCKED_NO_HYPOTHESES",
-                    "unresolved_hypothesis_flaws": ["empty_hypothesis_slate"],
-                }),
+                actions=EventActions(state_delta={"flagged_hypothesis_reviews": post_flagged, "hypothesis_revision_pass": rev_pass}),
             )
-            return
-        post_flagged, post_issues = self._audit_slate(post_reg, post_rev)
+            for agent in self.sub_agents:
+                async for event in agent.run_async(ctx):
+                    if event.actions and event.actions.state_delta:
+                        ctx.session.state.update(event.actions.state_delta)
+                    yield event
+
+            post_reg = {str(h.get("feature") or ""): h for h in (ctx.session.state.get("a_priori_hypotheses") or []) if isinstance(h, dict)}
+            post_rev = list(ctx.session.state.get("hypothesis_review") or [])
+            if not post_reg:
+                yield Event(
+                    author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
+                    content=types.Content(role="model", parts=[types.Part(
+                        text="HypothesisGate POST-REVIEW BLOCKED: zero registered hypotheses remain after revision."
+                    )]),
+                    actions=EventActions(state_delta={
+                        "hypothesis_gate_status": "BLOCKED_NO_HYPOTHESES",
+                        "unresolved_hypothesis_flaws": ["empty_hypothesis_slate"],
+                    }),
+                )
+                return
+            post_flagged, post_issues = self._audit_slate(post_reg, post_rev)
+            if not post_flagged and not post_issues:
+                break
+
         if post_flagged or post_issues:
             yield Event(
                 author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
@@ -796,8 +808,37 @@ class CandidateDebate(BaseAgent):
 
     async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
         parent_state = dict(ctx.session.state)
-        candidates = debate_candidates(parent_state, DEBATE_CANDIDATES)
-        if not candidates:
+        raw_candidates = debate_candidates(parent_state, DEBATE_CANDIDATES)
+        if not raw_candidates:
+            return
+        # Under fail-closed Gate M, auto-concede disallowed/unverified candidates instead of wasting 3-agent debate calls
+        auto_conceded: list[dict[str, Any]] = []
+        candidates: list[dict[str, Any]] = []
+        if bool(parent_state.get("enforce_gate_m_allowlist")):
+            allowed_set = set(parent_state.get("allowed_clinical_features") or [])
+            for cand in raw_candidates:
+                feat = str(cand.get("feature") or "")
+                if feat in allowed_set:
+                    candidates.append(cand)
+                else:
+                    auto_conceded.append({
+                        "feature": feat,
+                        "verdict": "concede",
+                        "reason": f"Auto-conceded before debate: {feat!r} is not in Gate-M verified allowed_clinical_features.",
+                        "evidence": "BLOCKED_GATE_M",
+                        "confidence": "high",
+                    })
+        else:
+            candidates = raw_candidates
+        if auto_conceded and not candidates:
+            existing_debates = list(parent_state.get("candidate_debates") or []) + auto_conceded
+            yield Event(
+                author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
+                content=types.Content(role="model", parts=[types.Part(
+                    text=f"CandidateDebate: auto-conceded {len(auto_conceded)} Gate-M-blocked candidate(s); 0 eligible candidates remain."
+                )]),
+                actions=EventActions(state_delta={"candidate_debates": existing_debates}),
+            )
             return
         base_analyses = list(parent_state.get("analyses") or [])
         base_explored = list(parent_state.get("methods_explored") or [])
@@ -963,7 +1004,7 @@ class CandidateDebate(BaseAgent):
                     merged_tool_ledger.append(copy.deepcopy(ev))
 
         delta: dict[str, Any] = {
-            "candidate_debates": debates,
+            "candidate_debates": list(debates) + auto_conceded,
             "open_conflicts": merged_conflicts,
             "agent_board": merged_board,
             "evidence_id_integrity": verify_evidence_id_integrity(merged_analyses),
@@ -1101,6 +1142,7 @@ class ParallelStateMerger(BaseAgent):
     _SHARED_MUTABLE_KEYS: tuple[str, ...] = (
         "analyses", "methods_explored", "open_conflicts", "agent_board", "working_hypotheses",
         "deep_eda_ledger", "literature_store", "papers_read_deeply", "synthesized_phenotypes",
+        "allowed_clinical_features", "measurement_receipts", "dataset_columns",
         "tool_event_ledger", "tool_error_telemetry", "tool_blocked_telemetry",
     )
 
@@ -1161,6 +1203,11 @@ class ParallelStateMerger(BaseAgent):
 
         merged_syn = [copy.deepcopy(s) for s in (parent_state.get("synthesized_phenotypes") or [])]
         seen_syn = {s.get("column") for s in merged_syn if isinstance(s, dict) and s.get("column")}
+        merged_allowed = list(parent_state.get("allowed_clinical_features") or [])
+        seen_allowed = set(merged_allowed)
+        merged_receipts = dict(copy.deepcopy(parent_state.get("measurement_receipts") or {}))
+        merged_cols = list(parent_state.get("dataset_columns") or [])
+        seen_cols = set(merged_cols)
 
         merged_conflicts = [copy.deepcopy(c) for c in (parent_state.get("open_conflicts") or [])]
         by_cid = {c.get("id"): c for c in merged_conflicts if c.get("id")}
@@ -1238,6 +1285,17 @@ class ParallelStateMerger(BaseAgent):
                 if isinstance(sp, dict) and sp.get("column") and sp["column"] not in seen_syn:
                     seen_syn.add(sp["column"])
                     merged_syn.append(copy.deepcopy(sp))
+            for af in cst.get("allowed_clinical_features") or []:
+                if af and af not in seen_allowed:
+                    seen_allowed.add(af)
+                    merged_allowed.append(af)
+            for rk_m, rv_m in (cst.get("measurement_receipts") or {}).items():
+                if rk_m not in merged_receipts:
+                    merged_receipts[rk_m] = copy.deepcopy(rv_m)
+            for dc in cst.get("dataset_columns") or []:
+                if dc and dc not in seen_cols:
+                    seen_cols.add(dc)
+                    merged_cols.append(dc)
             for cc in cst.get("open_conflicts") or []:
                 cid = cc.get("id")
                 csig = (cc.get("feature"), cc.get("deciding_test"), cc.get("position_a"))
@@ -1277,6 +1335,9 @@ class ParallelStateMerger(BaseAgent):
             "papers_read_deeply": merged_read,
             "deep_eda_ledger": merged_eda[-120:],
             "synthesized_phenotypes": merged_syn,
+            "allowed_clinical_features": merged_allowed,
+            "measurement_receipts": merged_receipts,
+            "dataset_columns": merged_cols,
             "open_conflicts": merged_conflicts,
             "agent_board": merged_board,
             "working_hypotheses": merged_hyps,
@@ -1366,3 +1427,133 @@ class ContractGuardedAgent(BaseAgent):
                     save_checkpoint(dict(ctx.session.state), ckpt_path)
                 except Exception:  # noqa: BLE001
                     pass
+
+
+class EDAQualityGate(BaseAgent):
+    """Phase A deterministic rubric gate & structured visual-plot digest compiler.
+
+    Audits outcome-blind EDA depth (minimum successful scripts & generated plots), compiles a concise
+    `eda_visual_plot_digest` linking every PNG figure to its quantitative EDA ledger metrics for
+    downstream hypothesis synthesis, and optionally dispatches a remediation sub-agent if rubric fails."""
+
+    min_ok_eda: int = 2
+    min_plots: int = 1
+
+    async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+        state = dict(ctx.session.state)
+        ledger = [e for e in (state.get("deep_eda_ledger") or []) if isinstance(e, dict)]
+        ok_entries = [e for e in ledger if e.get("status") == "ok"]
+        plots: list[str] = []
+        digest_lines: list[str] = []
+        for e in ok_entries:
+            e_plots = [str(p) for p in (e.get("plots") or []) if str(p)]
+            plots.extend(e_plots)
+            if e_plots or e.get("metrics"):
+                m_str = json.dumps(e.get("metrics") or {}, default=str)[:260]
+                digest_lines.append(
+                    f"- [{e.get('id', 'EDA')}] {e.get('name', 'unnamed')} | plots={e_plots} | key_metrics={m_str}"
+                )
+        rubric_gaps: list[str] = []
+        if len(ok_entries) < self.min_ok_eda:
+            rubric_gaps.append(f"ok_eda={len(ok_entries)} < {self.min_ok_eda}")
+        if len(plots) < self.min_plots:
+            rubric_gaps.append(f"plots={len(plots)} < {self.min_plots}")
+
+        if rubric_gaps and self.sub_agents:
+            for sub in self.sub_agents:
+                async for ev in sub.run_async(ctx):
+                    if ev.actions and ev.actions.state_delta:
+                        ctx.session.state.update(ev.actions.state_delta)
+                    yield ev
+            ledger = [e for e in (ctx.session.state.get("deep_eda_ledger") or []) if isinstance(e, dict)]
+            ok_entries = [e for e in ledger if e.get("status") == "ok"]
+            plots = [str(p) for e in ok_entries for p in (e.get("plots") or []) if str(p)]
+            rubric_gaps = []
+            if len(ok_entries) < self.min_ok_eda:
+                rubric_gaps.append(f"ok_eda={len(ok_entries)} < {self.min_ok_eda}")
+            if len(plots) < self.min_plots:
+                rubric_gaps.append(f"plots={len(plots)} < {self.min_plots}")
+
+        status = "PASS" if not rubric_gaps else "WARN_BELOW_RUBRIC"
+        visual_digest = "\n".join(digest_lines[:20]) or "No EDA plots generated."
+        if aou_mode():
+            visual_digest = mask_small_counts_in_text(visual_digest)
+        delta = {
+            "eda_quality_rubric": {
+                "status": status,
+                "ok_eda_count": len(ok_entries),
+                "plot_count": len(plots),
+                "gaps": rubric_gaps,
+            },
+            "eda_visual_plot_digest": visual_digest,
+        }
+        yield Event(
+            author=self.name,
+            invocation_id=ctx.invocation_id,
+            branch=ctx.branch,
+            content=types.Content(role="model", parts=[types.Part(
+                text=f"EDAQualityGate: {status} (ok_eda={len(ok_entries)}, plots={len(plots)})."
+            )]),
+            actions=EventActions(state_delta=delta),
+        )
+
+
+class MacroPivotGate(BaseAgent):
+    """Phase B -> Phase A Macro Pivot controller.
+
+    Executes ``sub_agents`` (typically ``[data_understanding, discovery_loop]``). If ``max_pivots >= 1``
+    and the discovery loop terminates with zero validated/surviving candidates, records the falsified
+    hypotheses in ``negative_result_memory``, instructs Phase A to pivot to an orthogonal physiological
+    domain, resets round/gate counters, and executes up to ``max_pivots`` macro pivot cycle(s)."""
+
+    max_pivots: int = 0
+
+    async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+        max_p = max(0, int(self.max_pivots))
+        for pivot_idx in range(max_p + 1):
+            for sub in self.sub_agents:
+                async for ev in sub.run_async(ctx):
+                    if ev.actions and ev.actions.state_delta:
+                        ctx.session.state.update(ev.actions.state_delta)
+                    yield ev
+
+            st = dict(ctx.session.state)
+            if str(st.get("hypothesis_gate_status") or "") != "CLEARED":
+                break
+            rounds = list(st.get("rounds") or [])
+            latest_val = int(rounds[-1].get("validated_count") or 0) if rounds and isinstance(rounds[-1], dict) else 0
+            if latest_val > 0 or pivot_idx >= max_p:
+                break
+
+            # All hypotheses falsified / 0 validated -> lock negative_result_memory & pivot to new domain
+            prev_hyps = [str(h.get("feature") or "") for h in (st.get("a_priori_hypotheses") or []) if isinstance(h, dict) and h.get("feature")]
+            neg_mem = list(st.get("negative_result_memory") or [])
+            neg_mem.append({
+                "pivot_cycle": pivot_idx,
+                "falsified_features": prev_hyps,
+                "reason": "Zero validated candidates survived Phase B falsification; pivoting to orthogonal domain.",
+            })
+            pivot_delta = {
+                "negative_result_memory": neg_mem,
+                "macro_pivot_count": pivot_idx + 1,
+                "macro_pivot_triggered": True,
+                "macro_pivot_directive": (
+                    f"MACRO PIVOT {pivot_idx + 1}/{max_p}: Prior slate ({', '.join(prev_hyps[:8])}) yielded 0 validated "
+                    "candidates. Do NOT repeat those features or mechanisms; synthesize orthogonal constructs from an unexplored axis."
+                ),
+                "rounds": [],
+                "a_priori_hypotheses": [],
+                "hypothesis_review": [],
+                "hypothesis_gate_status": "",
+                "last_convergence_verdict": {},
+            }
+            ctx.session.state.update(pivot_delta)
+            yield Event(
+                author=self.name,
+                invocation_id=ctx.invocation_id,
+                branch=ctx.branch,
+                content=types.Content(role="model", parts=[types.Part(
+                    text=f"MacroPivotGate: 0 validated candidates in cycle {pivot_idx}; triggering macro pivot {pivot_idx + 1}/{max_p} back to Phase A."
+                )]),
+                actions=EventActions(state_delta=pivot_delta),
+            )

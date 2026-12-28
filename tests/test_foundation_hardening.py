@@ -1577,6 +1577,260 @@ def test_syn_gate_m_autoreg_and_htn_cohort_builder(tmp_path: Path) -> None:
         assert gm["measurement_receipts"][pair_col]["split_method"] == "non_overlapping_odd_even_weeks_within_block_dt1_and_early_late_halves"
 
 
+def test_v105_master_upgrade_suite(tmp_path: Path) -> None:
+    """Comprehensive verification of all 10 master upgrades:
+    1. Share-A clinical full BigQuery extractor predicates & paid-exec safety guard
+    2. Dual Gate M (TRAIT vs STATE_CHANGE + null_tested metadata)
+    3. ParallelStateMerger lossless union of synthesized_phenotypes/allowed_clinical_features/measurement_receipts
+    4. CandidateDebate auto-concede on BLOCKED_GATE_M candidates
+    5. Callbacks EXPECTED_REJECTION classification & recovery hint for Gate M blocks
+    6. EDAQualityGate rubric + eda_visual_plot_digest compilation
+    7. MacroPivotGate Phase B->A pivot on 0 validated candidates (real ADK runner)
+    8. Biomarker specialist tools (run_negative_control_audit, run_counterfactual_falsification, mixed-omics guard)
+    9. Failure-aware self-improving execution_repair_playbook in record_lessons
+    10. Wide->Deep cryptographic prospective batch bridge (lock_sha256 check + tamper block)
+    """
+    import asyncio
+    import hashlib
+    import importlib.util
+    from typing import AsyncGenerator
+
+    from google.adk.agents import BaseAgent
+    from google.adk.events import Event, EventActions
+    from google.adk.runners import Runner
+    from google.adk.sessions import InMemorySessionService
+    from google.genai import types
+
+    from codas.agents import callbacks, runners
+
+    # 1. Share-A clinical extractor SQL isolation & execute safety guard
+    ext_path = Path(__file__).resolve().parents[1] / "scripts" / "aou" / "extract_share_a_clinical_full.py"
+    spec_e = importlib.util.spec_from_file_location("extract_share_a_clinical_full", ext_path)
+    assert spec_e and spec_e.loader
+    ext_mod = importlib.util.module_from_spec(spec_e)
+    spec_e.loader.exec_module(ext_mod)
+    qs = ext_mod.build_share_a_queries("proj.cdr")
+    assert len(qs) == 6
+    for qname, qspec in qs.items():
+        assert "1000) >= 500" in qspec["sql"], f"{qname} missing Share-A predicate"
+
+    # 2. Dual Gate M: PASS_STATE_CHANGE allowed in _check_gate_m_before_clinical_tool
+    st_dual: dict[str, Any] = {
+        "enforce_gate_m_allowlist": True,
+        "allowed_clinical_features": ["state_feat"],
+        "measurement_receipts": {
+            "state_feat": {"status": "PASS_STATE_CHANGE", "gate_m_mode": "STATE_CHANGE", "null_tested": True},
+        },
+    }
+    assert tools._check_gate_m_before_clinical_tool(st_dual, "state_feat") is None
+    assert tools._check_gate_m_before_clinical_tool(st_dual, "blocked_feat") is not None
+
+    # 3. Callbacks: Gate M block classified as EXPECTED_REJECTION + actionable recovery hint
+    cls_gm = callbacks.classify_tool_error("run_incumbent_benchmark", "Gate M BLOCKED before outcome computation: foo")
+    assert cls_gm == callbacks.ToolFailureType.EXPECTED_REJECTION
+    hint_gm = callbacks._build_recovery_hint(
+        "run_incumbent_benchmark", "Gate M BLOCKED before outcome computation",
+        {"allowed_clinical_features": ["feat_a", "feat_b"]},
+    )
+    assert hint_gm and "feat_a" in hint_gm and "Do NOT retry" in hint_gm
+
+    # 4. ParallelStateMerger lossless union of synthesized_phenotypes + allowed_clinical_features + measurement_receipts
+    class _SynBranch(BaseAgent):
+        col_name: str
+        async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+            syn = list(ctx.session.state.get("synthesized_phenotypes") or []) + [{"column": self.col_name, "panel": "sleep"}]
+            alw = list(ctx.session.state.get("allowed_clinical_features") or []) + [self.col_name]
+            rec = dict(ctx.session.state.get("measurement_receipts") or {})
+            rec[self.col_name] = {"status": "PASS_STATIC_RELIABILITY", "null_tested": False}
+            yield Event(
+                author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
+                content=types.Content(role="model", parts=[types.Part(text="ok")]),
+                actions=EventActions(state_delta={
+                    "synthesized_phenotypes": syn,
+                    "allowed_clinical_features": alw,
+                    "measurement_receipts": rec,
+                    "dataset_columns": list(ctx.session.state.get("dataset_columns") or []) + [self.col_name],
+                }),
+            )
+
+    async def _run_merger() -> dict[str, Any]:
+        svc = InMemorySessionService()
+        m = runners.ParallelStateMerger(
+            name="m",
+            sub_agents=[_SynBranch(name="b1", col_name="syn_one"), _SynBranch(name="b2", col_name="syn_two")],
+        )
+        r = Runner(app_name="t", agent=m, session_service=svc)
+        sess = await svc.create_session(app_name="t", user_id="u", state={
+            "synthesized_phenotypes": [], "allowed_clinical_features": ["base_f"],
+            "measurement_receipts": {}, "dataset_columns": ["base_f"],
+        })
+        async for _ in r.run_async(user_id="u", session_id=sess.id, new_message=types.Content(role="user", parts=[types.Part(text="go")])):
+            pass
+        return dict((await svc.get_session(app_name="t", user_id="u", session_id=sess.id)).state)
+
+    merged_st = asyncio.run(_run_merger())
+    assert {s["column"] for s in merged_st["synthesized_phenotypes"]} == {"syn_one", "syn_two"}
+    assert set(merged_st["allowed_clinical_features"]) == {"base_f", "syn_one", "syn_two"}
+    assert set(merged_st["measurement_receipts"].keys()) == {"syn_one", "syn_two"}
+
+    # 5. CandidateDebate auto-concedes BLOCKED_GATE_M candidates with 0 LLM calls
+    debate_calls: list[str] = []
+
+    class _NoCall(BaseAgent):
+        async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+            debate_calls.append(self.name)
+            yield Event(author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
+                        content=types.Content(role="model", parts=[types.Part(text="should_not_run")]))
+
+    async def _run_debate_block() -> dict[str, Any]:
+        svc = InMemorySessionService()
+        cd = runners.CandidateDebate(name="cd", sub_agents=[_NoCall(name="critic")])
+        r = Runner(app_name="t", agent=cd, session_service=svc)
+        sess = await svc.create_session(app_name="t", user_id="u", state={
+            "enforce_gate_m_allowlist": True,
+            "allowed_clinical_features": ["good_feat"],
+            "latest_report": {"candidates": [{"feature": "bad_ratio_feat", "verdict": "validated", "p": 0.001}]},
+        })
+        async for _ in r.run_async(user_id="u", session_id=sess.id, new_message=types.Content(role="user", parts=[types.Part(text="go")])):
+            pass
+        return dict((await svc.get_session(app_name="t", user_id="u", session_id=sess.id)).state)
+
+    db_st = asyncio.run(_run_debate_block())
+    assert debate_calls == []
+    assert db_st["candidate_debates"][0]["verdict"] == "concede"
+    assert db_st["candidate_debates"][0]["evidence"] == "BLOCKED_GATE_M"
+
+    # 6. EDAQualityGate + MacroPivotGate (real ADK runner)
+    pivot_runs = {"phase_a": 0}
+
+    class _FakePhaseA(BaseAgent):
+        async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+            pivot_runs["phase_a"] += 1
+            feat = "f_cycle1" if pivot_runs["phase_a"] == 1 else "f_cycle2"
+            yield Event(
+                author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
+                content=types.Content(role="model", parts=[types.Part(text="phase_a")]),
+                actions=EventActions(state_delta={
+                    "a_priori_hypotheses": [{"feature": feat}],
+                    "hypothesis_gate_status": "CLEARED",
+                }),
+            )
+
+    class _FakePhaseB(BaseAgent):
+        async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
+            val_cnt = 0 if pivot_runs["phase_a"] == 1 else 1
+            yield Event(
+                author=self.name, invocation_id=ctx.invocation_id, branch=ctx.branch,
+                content=types.Content(role="model", parts=[types.Part(text="phase_b")]),
+                actions=EventActions(state_delta={"rounds": [{"round": 1, "validated_count": val_cnt}]}),
+            )
+
+    async def _run_gates() -> tuple[dict[str, Any], dict[str, Any]]:
+        svc = InMemorySessionService()
+        eg = runners.EDAQualityGate(name="eg", min_ok_eda=2, min_plots=1)
+        r1 = Runner(app_name="t1", agent=eg, session_service=svc)
+        s1 = await svc.create_session(app_name="t1", user_id="u", state={
+            "deep_eda_ledger": [
+                {"id": "EDA1", "name": "pca", "status": "ok", "plots": ["p1.png"], "metrics": {"pc1": 0.4}},
+                {"id": "EDA2", "name": "wear", "status": "ok", "plots": [], "metrics": {"r": 0.1}},
+            ]
+        })
+        async for _ in r1.run_async(user_id="u", session_id=s1.id, new_message=types.Content(role="user", parts=[types.Part(text="go")])):
+            pass
+        st_eg = dict((await svc.get_session(app_name="t1", user_id="u", session_id=s1.id)).state)
+
+        mp = runners.MacroPivotGate(name="mp", max_pivots=1, sub_agents=[_FakePhaseA(name="pa"), _FakePhaseB(name="pb")])
+        r2 = Runner(app_name="t2", agent=mp, session_service=svc)
+        s2 = await svc.create_session(app_name="t2", user_id="u", state={})
+        async for _ in r2.run_async(user_id="u", session_id=s2.id, new_message=types.Content(role="user", parts=[types.Part(text="go")])):
+            pass
+        st_mp = dict((await svc.get_session(app_name="t2", user_id="u", session_id=s2.id)).state)
+        return st_eg, st_mp
+
+    st_eg, st_mp = asyncio.run(_run_gates())
+    assert st_eg["eda_quality_rubric"]["status"] == "PASS"
+    assert "p1.png" in st_eg["eda_visual_plot_digest"]
+    assert pivot_runs["phase_a"] == 2
+    assert st_mp["macro_pivot_triggered"] is True
+    assert st_mp["negative_result_memory"][0]["falsified_features"] == ["f_cycle1"]
+
+    # 7. Biomarker Specialist Tools (Negative Control, Counterfactual Falsification, Mixed-Omics Guard, Playbook)
+    rng = np.random.default_rng(99)
+    n_b = 200
+    conf_v = rng.normal(0, 1, n_b)
+    clean_x = rng.normal(0, 1, n_b)
+    neg_ctrl_indep = rng.binomial(1, 0.2, n_b).astype(float)
+    neg_ctrl_spurious = (clean_x + rng.normal(0, 0.5, n_b) > 0).astype(float)
+    df_b = pd.DataFrame({
+        "clean_x": clean_x,
+        "wear_valid_days": rng.integers(50, 112, n_b).astype(float),
+        "conf": conf_v,
+        "neg_indep": neg_ctrl_indep,
+        "neg_spurious": neg_ctrl_spurious,
+        "followup_days": rng.uniform(60, 1000, n_b),
+        "incident_htn": rng.binomial(1, 0.2, n_b),
+    })
+    csv_b = tmp_path / "bio.csv"
+    df_b.to_csv(csv_b, index=False)
+    fake_manifest = tmp_path / "vwb-aou-datasets-controlled" / "manifest.tsv"
+    fake_manifest.parent.mkdir(parents=True)
+    fake_manifest.write_text("research_id\tval\n1\t0.1\n", encoding="utf-8")
+
+    st_b: dict[str, Any] = {
+        "csv_path": str(csv_b),
+        "target_column": "incident_htn",
+        "survival_time_column": "followup_days",
+        "confounder_columns": ["conf"],
+        "availability_columns": ["wear_valid_days"],
+        "omics_store_path": str(fake_manifest),
+        "tool_error_telemetry": {"by_type": {"INVALID_ARGUMENT": 3, "MISSING_COLUMN": 2}},
+        "dataset_columns": list(df_b.columns),
+    }
+    ctx_b = SimpleNamespace(agent_name="critic_agent", state=st_b)
+    nc_pass = tools.run_negative_control_audit("clean_x", "neg_indep", ctx_b)
+    assert nc_pass["specificity_verdict"] == "SPECIFICITY_PASS"
+    nc_fail = tools.run_negative_control_audit("clean_x", "neg_spurious", ctx_b)
+    assert nc_fail["specificity_verdict"] == "SPECIFICITY_FAIL_CONFOUNDED"
+    cf_res = tools.run_counterfactual_falsification("clean_x", ctx_b)
+    assert cf_res["counterfactual_verdict"] == "PASS_COUNTERFACTUAL"
+    om_blk = tools.run_multiomics_triangulation("clean_x", ctx_b)
+    assert om_blk["status"] == "BLOCKED" and "BLOCKED_MIXED_SHARE_OMICS" in om_blk["reason"]
+    les_res = tools.record_lessons(json.dumps([{"lesson": "wear_valid_days is adherence", "about": ["wear_valid_days"], "evidence": "ANL-1"}]), ctx_b)
+    assert les_res["execution_repair_playbook_count"] >= 3
+    assert any("allowed_clinical_features" in x for x in st_b["execution_repair_playbook"])
+
+    # 8. Wide -> Deep Cryptographic Bridge (valid pass + tampered SHA block)
+    pilot_path = Path(__file__).resolve().parents[1] / "scripts" / "aou" / "run_live_e2e_share_a_pilot.py"
+    spec_p = importlib.util.spec_from_file_location("run_live_e2e_share_a_pilot", pilot_path)
+    assert spec_p and spec_p.loader
+    pilot_mod = importlib.util.module_from_spec(spec_p)
+    spec_p.loader.exec_module(pilot_mod)
+
+    bdir = tmp_path / "prosp_batch"
+    bdir.mkdir()
+    lock_base = {"schema_version": "codas_prospective_locked_hypotheses_v1", "locked_before_data_access": True, "hypotheses": [{"id": "prosp_x"}]}
+    sha_lock = hashlib.sha256(json.dumps(lock_base, indent=2, sort_keys=True).encode("utf-8")).hexdigest()
+    (bdir / "prospective_locked_hypotheses.json").write_text(json.dumps({**lock_base, "lock_sha256": sha_lock}, indent=2), encoding="utf-8")
+    (bdir / "prospective_falsification_results.json").write_text(json.dumps({
+        "lock_sha256": sha_lock, "outcome_blind": True, "dx_parquet_read": False,
+        "results": {
+            "prosp_x": {"status": "PASS_PROSPECTIVE_MEASUREMENT", "split_type": "day_point", "split_half_sb_min": 0.91, "null_tested": False, "null_test_status": "NOT_APPLICABLE_STATIC_POINT_SUMMARY", "max_observation_bias_rho": 0.1, "n_el": 1500},
+            "prosp_fail": {"status": "FAIL_NULL_ARTIFACT", "null_tested": True},
+        },
+    }, indent=2), encoding="utf-8")
+    br = pilot_mod.load_prospective_wide_bridge(bdir, {"prosp_x", "other_col"})
+    assert br["passing_materialized"] == ["prosp_x"]
+    assert br["receipts"]["prosp_x"]["null_tested"] is False
+    # Tamper test: mutating lock_sha256 MUST fail closed
+    (bdir / "prospective_falsification_results.json").write_text(json.dumps({"lock_sha256": "deadbeef", "outcome_blind": True, "dx_parquet_read": False, "results": {}}), encoding="utf-8")
+    try:
+        pilot_mod.load_prospective_wide_bridge(bdir, {"prosp_x"})
+        raise AssertionError("Tampered prospective batch should have raised RuntimeError")
+    except RuntimeError as exc:
+        assert "lock_sha256 mismatch" in str(exc)
+
+
+
 
 
 

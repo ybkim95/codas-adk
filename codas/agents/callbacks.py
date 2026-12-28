@@ -93,7 +93,11 @@ def classify_tool_error_multi(tool_name: str, error_msg: str) -> tuple[str, list
         matched.append(ToolFailureType.NUMERICAL_FAILURE)
     if "connection" in msg or "http" in msg or "429" in msg or "temporarily unavailable" in msg or "network" in msg:
         matched.append(ToolFailureType.EXTERNAL_API_ERROR)
-    if "registration" in msg or "premature" in msg or "already registered" in msg or "at most" in msg or "outcome-blind" in msg:
+    if (
+        "registration" in msg or "premature" in msg or "already registered" in msg
+        or "at most" in msg or "outcome-blind" in msg
+        or "gate m blocked" in msg or "blocked_gate_m" in msg or "blocked_mixed_share_omics" in msg
+    ):
         matched.append(ToolFailureType.EXPECTED_REJECTION)
     if "requires a time-to-event" in msg or "no competing-event" in msg or "no discovery-share" in msg:
         matched.append(ToolFailureType.STATISTICAL_ASSUMPTION)
@@ -230,6 +234,16 @@ def _build_recovery_hint(tool_name: str, error_msg: str, state: Any) -> str | No
         return "Only numpy, pandas, math, scipy (and matplotlib.pyplot in EDA) are allowed; OS/file/network imports are blocked."
     if "no monthly trajectory column" in low:
         return "Pass the exact base signal name shown in available block columns (e.g., 'act_steps' instead of 'act_steps_mean')."
+    if "gate m blocked" in low or "blocked_gate_m" in low:
+        allowed = list(
+            (state.get("allowed_clinical_features") or [])
+            if (state is not None and hasattr(state, "get")) else []
+        )
+        preview = ", ".join(str(c) for c in allowed[:12])
+        return (
+            "Do NOT retry this feature—it lacks a passing pre-outcome Gate M receipt. "
+            f"Use ONLY verified allowed_clinical_features ({len(allowed)} total, e.g.: {preview})."
+        )
     if "premature falsification" in low:
         return "Run a completed feature-specific check (e.g. dose_response, subgroup_analysis, codeact_analysis, interaction_synergy_test) with current confounders and cite its ANL id or tool:feature."
     return None
