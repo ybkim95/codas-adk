@@ -397,16 +397,30 @@ def _build_clinical_covariates(clin_root: Path, anc_idx_map: dict[int, pd.Timest
     # Therefore `total_fitbit_activity_days` is STRICTLY EXCLUDED from all baseline discovery cohorts.
     _ = q6
 
-    # Helper: closest pre-anchor measurement in [-730, 0] days within physiological bounds
-    def _closest_baseline(df_m: pd.DataFrame, concept_ids: list[int], lo: float, hi: float, win_days: int, col_name: str) -> pd.DataFrame:
+    # Helper: closest pre-anchor measurement in [-win_days, 0] days within physiological bounds,
+    # with optional verified OMOP unit_concept_id filter and deterministic same-day median deduplication.
+    def _closest_baseline(
+        df_m: pd.DataFrame,
+        concept_ids: list[int],
+        lo: float,
+        hi: float,
+        win_days: int,
+        col_name: str,
+        allowed_units: set[int] | None = None,
+    ) -> pd.DataFrame:
         sub = df_m[df_m["measurement_concept_id"].isin(concept_ids)].copy()
+        if allowed_units is not None and "unit_concept_id" in sub.columns:
+            u = pd.to_numeric(sub["unit_concept_id"], errors="coerce")
+            sub = sub[u.isin(allowed_units)].copy()
         sub["val"] = pd.to_numeric(sub["value_as_number"], errors="coerce")
         sub = sub[sub["val"].between(lo, hi)].copy()
         sub["idx_dt"] = pd.to_datetime(sub["person_id"].map(anc_idx_map))
         sub = sub[sub["idx_dt"].notna()].copy()
         sub["lag"] = (pd.to_datetime(sub["measurement_date"]) - sub["idx_dt"]).dt.days
-        sub = sub[sub["lag"].between(-win_days, 0)].sort_values(["person_id", "lag"])
-        last = sub.groupby("person_id")["val"].last().rename(col_name).reset_index()
+        sub = sub[sub["lag"].between(-win_days, 0)].copy()
+        # Deterministic same-day median deduplication before selecting the measurement closest to anchor
+        daily = sub.groupby(["person_id", "lag"], as_index=False)["val"].median().sort_values(["person_id", "lag"])
+        last = daily.groupby("person_id")["val"].last().rename(col_name).reset_index()
         return last
 
     for cname, cids, lo, hi, win in (
@@ -416,17 +430,19 @@ def _build_clinical_covariates(clin_root: Path, anc_idx_map: dict[int, pd.Timest
     ):
         out = out.merge(_closest_baseline(q2, cids, lo, hi, win, cname), on="person_id", how="left")
 
-    for cname, cids, lo, hi, win in (
-        ("baseline_hba1c", [3004410, 3005673, 40758583], 3.5, 18.0, 365),
-        ("baseline_glucose", [3004501, 3037110, 3000483], 40.0, 600.0, 365),
-        ("baseline_ldl", [3028288, 3028437], 20.0, 400.0, 365),
-        ("baseline_hdl", [3007070], 15.0, 150.0, 365),
-        ("baseline_tg", [3022192], 20.0, 1500.0, 365),
-        ("baseline_egfr", [3049187, 3053283, 40764999], 5.0, 180.0, 365),
-        ("baseline_crp", [3020460, 3010156], 0.01, 300.0, 365),
-        ("baseline_wbc", [3000905, 3010813], 1.0, 50.0, 365),
+    VERIFIED_HBA1C_PCT_UNITS = {8554, 8737, 9225}
+    VERIFIED_GLUCOSE_MGDL_UNITS = {8840}
+    for cname, cids, lo, hi, win, u_set in (
+        ("baseline_hba1c", [3004410, 3005673, 40758583], 3.5, 18.0, 365, VERIFIED_HBA1C_PCT_UNITS),
+        ("baseline_glucose", [3004501, 3037110, 3000483], 40.0, 600.0, 365, VERIFIED_GLUCOSE_MGDL_UNITS),
+        ("baseline_ldl", [3028288, 3028437], 20.0, 400.0, 365, None),
+        ("baseline_hdl", [3007070], 15.0, 150.0, 365, None),
+        ("baseline_tg", [3022192], 20.0, 1500.0, 365, None),
+        ("baseline_egfr", [3049187, 3053283, 40764999], 5.0, 180.0, 365, None),
+        ("baseline_crp", [3020460, 3010156], 0.01, 300.0, 365, None),
+        ("baseline_wbc", [3000905, 3010813], 1.0, 50.0, 365, None),
     ):
-        out = out.merge(_closest_baseline(q3, cids, lo, hi, win, cname), on="person_id", how="left")
+        out = out.merge(_closest_baseline(q3, cids, lo, hi, win, cname, allowed_units=u_set), on="person_id", how="left")
 
     # Medications in [-365, 0] days before anchor (7 ATC classes)
     q4_m = q4.copy()
@@ -458,19 +474,36 @@ def _build_clinical_covariates(clin_root: Path, anc_idx_map: dict[int, pd.Timest
     nc_pids = set(q5_m.loc[q5_m["lag"] > 30, "person_id"].astype(np.int64))
     out["neg_ctrl_injury"] = out["person_id"].isin(nc_pids).astype(int)
 
-    # Future HbA1c in fixed prospective primary horizon [+90, +365] days (selecting measurement closest to +180d).
+    # Future HbA1c in fixed prospective primary horizon [+90, +365] days (verified % units {8554, 8737, 9225},
+    # same-day median deduplication, selecting measurement closest to +180d).
     # CRITICAL LEAKAGE RULE: `future_hba1c` and `dt_hba1c_days` are used ONLY to compute `delta_hba1c_future`
     # and manifest summary stats; BOTH columns are PHYSICALLY DROPPED before writing the discovery CSV!
     hba_f = q3[q3["measurement_concept_id"].isin([3004410, 3005673, 40758583])].copy()
+    if "unit_concept_id" in hba_f.columns:
+        hba_f = hba_f[pd.to_numeric(hba_f["unit_concept_id"], errors="coerce").isin(VERIFIED_HBA1C_PCT_UNITS)].copy()
     hba_f["val"] = pd.to_numeric(hba_f["value_as_number"], errors="coerce")
     hba_f = hba_f[hba_f["val"].between(3.5, 18.0)].copy()
     hba_f["idx_dt"] = pd.to_datetime(hba_f["person_id"].map(anc_idx_map))
     hba_f = hba_f[hba_f["idx_dt"].notna()].copy()
     hba_f["lag"] = (pd.to_datetime(hba_f["measurement_date"]) - hba_f["idx_dt"]).dt.days
     hba_f = hba_f[hba_f["lag"].between(90, 365)].copy()
-    hba_f["dist_180"] = (hba_f["lag"] - 180).abs()
-    hba_f = hba_f.sort_values(["person_id", "dist_180", "lag"])
-    fut_hba = hba_f.groupby("person_id").agg(future_hba1c=("val", "first"), dt_hba1c_days=("lag", "first")).reset_index()
+    hba_f_daily = hba_f.groupby(["person_id", "lag"], as_index=False)["val"].median()
+    hba_f_daily["dist_180"] = (hba_f_daily["lag"] - 180).abs()
+    hba_f_daily = hba_f_daily.sort_values(["person_id", "dist_180", "lag"])
+    fut_hba = hba_f_daily.groupby("person_id").agg(future_hba1c=("val", "first"), dt_hba1c_days=("lag", "first")).reset_index()
+
+    # Also track baseline_hba1c lag for manifest timing audit (NEVER exported into CSV)
+    hba_b_lag = q3[q3["measurement_concept_id"].isin([3004410, 3005673, 40758583])].copy()
+    if "unit_concept_id" in hba_b_lag.columns:
+        hba_b_lag = hba_b_lag[pd.to_numeric(hba_b_lag["unit_concept_id"], errors="coerce").isin(VERIFIED_HBA1C_PCT_UNITS)].copy()
+    hba_b_lag["val"] = pd.to_numeric(hba_b_lag["value_as_number"], errors="coerce")
+    hba_b_lag = hba_b_lag[hba_b_lag["val"].between(3.5, 18.0)].copy()
+    hba_b_lag["idx_dt"] = pd.to_datetime(hba_b_lag["person_id"].map(anc_idx_map))
+    hba_b_lag = hba_b_lag[hba_b_lag["idx_dt"].notna()].copy()
+    hba_b_lag["lag"] = (pd.to_datetime(hba_b_lag["measurement_date"]) - hba_b_lag["idx_dt"]).dt.days
+    hba_b_lag = hba_b_lag[hba_b_lag["lag"].between(-365, 0)].sort_values(["person_id", "lag"])
+    b_lag_map = hba_b_lag.groupby("person_id")["lag"].last().rename("dt_baseline_hba1c_days").reset_index()
+    fut_hba = fut_hba.merge(b_lag_map, on="person_id", how="left")
 
     return out, fut_hba
 
@@ -548,7 +581,7 @@ def build_full_multimodal_cohorts(b1_root: Path, clin_root: Path, out_root: Path
         sl_aux.to_parquet(sl_path, index=False)
 
         clean_df = sub_df.drop(
-            columns=["person_id", "idx", "last_visit", "death_dt", "prior_n", "future_hba1c", "dt_hba1c_days", "total_fitbit_activity_days"],
+            columns=["person_id", "idx", "last_visit", "death_dt", "prior_n", "future_hba1c", "dt_hba1c_days", "dt_baseline_hba1c_days", "total_fitbit_activity_days"],
             errors="ignore",
         )
         # Hard anti-leakage & physiological uint8=255 sentinel self-check BEFORE writing CSV
@@ -715,14 +748,19 @@ def build_full_multimodal_cohorts(b1_root: Path, clin_root: Path, out_root: Path
     hba_c = hba_c[hba_c["baseline_hba1c"].notna() & hba_c["future_hba1c"].notna()].copy()
     hba_c["delta_hba1c_future"] = hba_c["future_hba1c"] - hba_c["baseline_hba1c"]
     dt_vals = hba_c["dt_hba1c_days"].to_numpy(dtype=float) if len(hba_c) else np.array([], dtype=float)
+    b_lag_vals = hba_c["dt_baseline_hba1c_days"].to_numpy(dtype=float) if "dt_baseline_hba1c_days" in hba_c.columns else np.array([], dtype=float)
     res_hba = _finalize_cohort(
         hba_c, out_root / "hba1c_longitudinal", "share_a_full_longitudinal_hba1c.csv", "delta_hba1c_future",
         {
             "endpoint_type": "continuous",
+            "verified_hba1c_unit_concept_ids": [8554, 8737, 9225],
+            "same_day_dedup": "median_per_person_lag",
             "horizon_window_days": [90, 365],
             "target_horizon_days": 180,
             "median_dt_hba1c_days": round(float(np.median(dt_vals)), 1) if len(dt_vals) else None,
             "iqr_dt_hba1c_days": [round(float(np.percentile(dt_vals, 25)), 1), round(float(np.percentile(dt_vals, 75)), 1)] if len(dt_vals) else None,
+            "n_baseline_hba1c_before_112d_sensor": int((b_lag_vals < -112).sum()) if len(b_lag_vals) else None,
+            "n_baseline_hba1c_within_112d_sensor": int((b_lag_vals >= -112).sum()) if len(b_lag_vals) else None,
         },
     )
 
