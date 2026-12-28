@@ -1496,7 +1496,9 @@ class EDAQualityGate(BaseAgent):
             for p_name in e_plots[:2]:
                 p_path = Path(p_name)
                 if not p_path.is_absolute() and out_dir_raw:
-                    p_path = Path(out_dir_raw) / p_name
+                    cand_a = Path(out_dir_raw) / "eda_plots" / p_name
+                    cand_b = Path(out_dir_raw) / p_name
+                    p_path = cand_a if cand_a.exists() else cand_b
                 if p_path.exists():
                     vrep = vision_inspector.inspect_plot_with_vision(
                         p_path,
