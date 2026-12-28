@@ -242,6 +242,44 @@ class SupervisorMonitor(BaseAgent):
                               f"FALSIFIED after deeper checks) for: {', '.join(untested_ap[:5])}.")
         if silent:
             directives.append(f"- [COMPLIANCE] Silent step outputs this round: {', '.join(silent)}.")
+
+        # 4d. Live Bottleneck & Repeated-Error Detection + Live Execution Repair Playbook
+        tool_events = [e for e in (state.get("tool_event_ledger") or []) if isinstance(e, dict)]
+        tel = dict(state.get("tool_error_telemetry") or {})
+        by_type = dict(tel.get("by_type") or {})
+        by_tool = dict(tel.get("by_tool") or {})
+        bottleneck_alerts: list[str] = []
+        live_playbook: list[str] = list(state.get("execution_repair_playbook") or [])
+        if tool_events:
+            by_agent_tot: dict[str, int] = {}
+            by_agent_fail: dict[str, int] = {}
+            for ev in tool_events:
+                ag = str(ev.get("agent") or "unknown")
+                by_agent_tot[ag] = by_agent_tot.get(ag, 0) + 1
+                if ev.get("disposition") == "GENUINE_FAILURE":
+                    by_agent_fail[ag] = by_agent_fail.get(ag, 0) + 1
+            for ag, tot_n in by_agent_tot.items():
+                fail_n = by_agent_fail.get(ag, 0)
+                if tot_n >= 4 and (fail_n / float(tot_n)) >= 0.20:
+                    bottleneck_alerts.append(f"agent={ag} genuine_failure_rate={fail_n}/{tot_n} ({fail_n/tot_n:.0%})")
+        for tname, cnt in by_tool.items():
+            if int(cnt) >= 3:
+                bottleneck_alerts.append(f"tool={tname} repeated_errors={cnt}")
+        if by_type.get("INVALID_ARGUMENT", 0) >= 2:
+            rule = "Verify exact feature names against allowed_clinical_features before clinical calls; never retry BLOCKED_GATE_M columns."
+            if rule not in live_playbook:
+                live_playbook.append(rule)
+        if by_type.get("MISSING_COLUMN", 0) >= 2:
+            rule = "Inspect dataset_columns before writing run_codeact_analysis scripts to avoid KeyError/MISSING_COLUMN."
+            if rule not in live_playbook:
+                live_playbook.append(rule)
+        if by_type.get("IMPLEMENTATION_ERROR", 0) >= 2:
+            rule = "In CodeAct, guard NaN/constant arrays and unpack safe_spearman(x, y) as 3-tuple (rho, p, n)."
+            if rule not in live_playbook:
+                live_playbook.append(rule)
+        if bottleneck_alerts:
+            directives.append(f"- [BOTTLENECK / REPEATED-ERROR ALERT] {'; '.join(bottleneck_alerts[:5])}. Follow Live Execution Repair Playbook.")
+
         if len(directives) == 1:
             directives.append("- All agents compliant; zero firewall alerts and zero open conflicts.")
 
@@ -291,6 +329,8 @@ class SupervisorMonitor(BaseAgent):
             "hypothesis_board": hyp_board,
             "handoff_firewall_warnings": fw_warnings,
             "supervisor_directive": directive_text,
+            "bottleneck_alerts": bottleneck_alerts,
+            "execution_repair_playbook": live_playbook[:12],
             "fast_fail_null": fast_fail_null,
             "routing_hints": routing_hints,
             "supervisor_log": list(state.get("supervisor_log") or []) + [log_entry],
@@ -1443,15 +1483,32 @@ class EDAQualityGate(BaseAgent):
         state = dict(ctx.session.state)
         ledger = [e for e in (state.get("deep_eda_ledger") or []) if isinstance(e, dict)]
         ok_entries = [e for e in ledger if e.get("status") == "ok"]
+        from codas.core import vision_inspector
+
+        out_dir_raw = str(state.get("output_dir") or "").strip()
         plots: list[str] = []
         digest_lines: list[str] = []
+        vision_reports: list[dict[str, Any]] = []
         for e in ok_entries:
             e_plots = [str(p) for p in (e.get("plots") or []) if str(p)]
             plots.extend(e_plots)
+            vis_snippets: list[str] = []
+            for p_name in e_plots[:2]:
+                p_path = Path(p_name)
+                if not p_path.is_absolute() and out_dir_raw:
+                    p_path = Path(out_dir_raw) / p_name
+                if p_path.exists():
+                    vrep = vision_inspector.inspect_plot_with_vision(
+                        p_path,
+                        context_note=f"EDA={e.get('name')} Q={e.get('question')} metrics={json.dumps(e.get('metrics') or {}, default=str)[:200]}",
+                    )
+                    vision_reports.append(vrep)
+                    vis_snippets.append(f"{p_path.name}: {vrep.get('visual_summary', '')[:220]}")
             if e_plots or e.get("metrics"):
-                m_str = json.dumps(e.get("metrics") or {}, default=str)[:260]
+                m_str = json.dumps(e.get("metrics") or {}, default=str)[:240]
+                v_str = f" | vision=[{'; '.join(vis_snippets)}]" if vis_snippets else ""
                 digest_lines.append(
-                    f"- [{e.get('id', 'EDA')}] {e.get('name', 'unnamed')} | plots={e_plots} | key_metrics={m_str}"
+                    f"- [{e.get('id', 'EDA')}] {e.get('name', 'unnamed')} | plots={e_plots}{v_str} | key_metrics={m_str}"
                 )
         rubric_gaps: list[str] = []
         if len(ok_entries) < self.min_ok_eda:
@@ -1483,8 +1540,11 @@ class EDAQualityGate(BaseAgent):
                 "status": status,
                 "ok_eda_count": len(ok_entries),
                 "plot_count": len(plots),
+                "vision_inspected_count": sum(1 for v in vision_reports if v.get("vision_used")),
+                "integrity_verified_count": sum(1 for v in vision_reports if (v.get("integrity") or {}).get("ok")),
                 "gaps": rubric_gaps,
             },
+            "eda_vision_reports": vision_reports[:10],
             "eda_visual_plot_digest": visual_digest,
         }
         yield Event(

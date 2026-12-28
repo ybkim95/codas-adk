@@ -3332,11 +3332,176 @@ def run_counterfactual_falsification(
     return _run_analysis(tool_context, "counterfactual_falsification", {"feature": feature.strip()}, body)
 
 
+def run_drug_naive_sensitivity(
+    feature: str,
+    med_cols_csv: str,
+    tool_context: ToolContext,
+) -> dict[str, Any]:
+    """Biomarker pharmacology sensitivity audit: compares confounder-adjusted effect of ``feature`` in
+    medication-naive (all specified baseline ``med_*`` == 0) vs medicated (any ``med_*`` == 1) strata.
+    Detects whether a wearable HR/sleep signal is confounded by beta-blockers, antihypertensives, or sedatives."""
+    def body(frame, design):
+        import numpy as np
+        from codas.core import statistics as stats_mod
+        from codas.core.analyses import _is_binary
+
+        name = _resolve_feature_alias(feature.strip(), frame, tool_context.state, design["definitions"])
+        data = _with_features(frame, design, [name], tool_context.state)
+        req_meds = [c.strip() for c in str(med_cols_csv or "").split(",") if c.strip()]
+        if not req_meds:
+            req_meds = [c for c in data.columns if c.startswith("med_")]
+        med_cols = [c for c in req_meds if c in data.columns and c != name]
+        if not med_cols:
+            return {
+                "feature": name,
+                "status": "BLOCKED",
+                "do_not_retry": True,
+                "reason": "No baseline medication indicator columns (med_*) are materialized in this dataset.",
+            }
+        med_mat = data[med_cols].apply(pd.to_numeric, errors="coerce").fillna(0.0).to_numpy(dtype=float)
+        any_med = (med_mat > 0.0).any(axis=1)
+        target = design["target"]
+        time_col = design.get("time")
+        covs = [c for c in design["confounders"] if c in data.columns and c not in (name, target, time_col) and c not in med_cols]
+        y_all = pd.to_numeric(data[target], errors="coerce").to_numpy(dtype=float)
+        use_cox = bool(time_col and time_col in data.columns and _is_binary(y_all))
+
+        def _fit_stratum(mask_arr: np.ndarray) -> dict[str, Any]:
+            sub = data.loc[mask_arr].copy()
+            x = pd.to_numeric(sub[name], errors="coerce").to_numpy(dtype=float)
+            y = pd.to_numeric(sub[target], errors="coerce").to_numpy(dtype=float)
+            if use_cox:
+                from codas.core.survival import cox_ph
+
+                t = pd.to_numeric(sub[time_col], errors="coerce").to_numpy(dtype=float)
+                ok = np.isfinite(x) & np.isfinite(y) & np.isfinite(t) & (t > 0)
+                if covs:
+                    cmat = sub[covs].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+                    ok &= np.isfinite(cmat).all(axis=1)
+                else:
+                    cmat = np.empty((len(sub), 0), dtype=float)
+                n_s = int(ok.sum())
+                n_ev = int(y[ok].sum())
+                if n_s <= SMALL_CELL_MAX or n_ev <= SMALL_CELL_MAX:
+                    return {"n": n_s, "events": n_ev, "status": "UNDERPOWERED"}
+                x_ok = x[ok]
+                sd_x = float(np.std(x_ok, ddof=1))
+                if sd_x < 1e-12:
+                    return {"n": n_s, "events": n_ev, "status": "ZERO_VARIANCE"}
+                xz = (x_ok - float(np.mean(x_ok))) / sd_x
+                X = np.column_stack([xz, cmat[ok]]) if cmat.shape[1] else xz.reshape(-1, 1)
+                res = cox_ph(t[ok], y[ok], X)
+                hr, lo, hi = res.hazard_ratio(0)
+                return {
+                    "model": "cox_ph", "n": n_s, "events": n_ev,
+                    "effect": round(float(res.coef[0]), 4),
+                    "hr_per_sd": round(float(hr), 4),
+                    "ci95": [round(float(lo), 4), round(float(hi), 4)],
+                    "p": float(res.p[0]),
+                    "status": "OK",
+                }
+            # Continuous outcome (e.g. longitudinal delta_hba1c / delta_egfr)
+            if covs:
+                cmat = sub[covs].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+                rho, p_val, n_s = stats_mod.partial_spearman(x, y, cmat)
+            else:
+                rho, p_val, n_s = safe_spearman(pd.Series(x), pd.Series(y))
+            if n_s <= SMALL_CELL_MAX or not (math.isfinite(rho) and math.isfinite(p_val)):
+                return {"n": int(n_s), "status": "UNDERPOWERED"}
+            return {
+                "model": "partial_spearman", "n": int(n_s),
+                "effect": round(float(rho), 4), "partial_rho": round(float(rho), 4),
+                "p": float(p_val), "status": "OK",
+            }
+
+        naive_res = _fit_stratum(~any_med)
+        med_res = _fit_stratum(any_med)
+        verdict = "INCONCLUSIVE_OR_NULL"
+        if naive_res.get("status") == "OK":
+            p_naive = float(naive_res["p"])
+            eff_naive = float(naive_res["effect"])
+            if p_naive < 0.05:
+                verdict = "DRUG_NAIVE_CONFIRMED"
+            elif med_res.get("status") == "OK" and float(med_res["p"]) < 0.05 and (p_naive >= 0.10 or eff_naive * float(med_res["effect"]) <= 0):
+                verdict = "CONFOUNDED_BY_MEDICATION"
+        return {
+            "feature": name,
+            "medication_columns": med_cols,
+            "adjusted_for": covs,
+            "drug_naive": naive_res,
+            "medicated": med_res,
+            "medication_verdict": verdict,
+        }
+    return _run_analysis(
+        tool_context,
+        "drug_naive_sensitivity",
+        {"feature": feature.strip(), "med_cols_csv": str(med_cols_csv or "").strip()},
+        body,
+    )
+
+
+def query_pathway_knowledge(
+    query: str,
+    tool_context: ToolContext,
+    max_results: int = 6,
+) -> dict[str, Any]:
+    """Query Reactome (Homo sapiens pathways) & QuickGO (Gene Ontology terms) REST APIs to ground
+    biomarker mechanisms in curated pathway identifiers (R-HSA-*, GO:*). Respects allow_literature."""
+    q = str(query or "").strip()
+    if not q:
+        return {"error": "query must be a non-empty biological/pathway search string."}
+    if not bool(tool_context.state.get("allow_literature", True)):
+        return {"status": "BLOCKED", "reason": "External pathway queries disabled (allow_literature=False)."}
+    import urllib.parse
+    import urllib.request
+
+    k = max(1, min(int(max_results or 6), 12))
+    reactome_hits: list[dict[str, Any]] = []
+    go_hits: list[dict[str, Any]] = []
+    errors: list[str] = []
+    try:
+        url_r = (
+            "https://reactome.org/ContentService/search/query?"
+            + urllib.parse.urlencode({"query": q, "species": "Homo sapiens", "types": "Pathway", "cluster": "true"})
+        )
+        req_r = urllib.request.Request(url_r, headers={"Accept": "application/json", "User-Agent": "CoDaS/10.5"})
+        with urllib.request.urlopen(req_r, timeout=8) as resp:
+            data_r = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        for grp in (data_r.get("results") or []):
+            for ent in (grp.get("entries") or [])[:k]:
+                reactome_hits.append({
+                    "id": ent.get("stId"),
+                    "name": str(ent.get("name") or "").replace("<span class=\"highlighting\" >", "").replace("</span>", ""),
+                    "species": ent.get("species"),
+                })
+                if len(reactome_hits) >= k:
+                    break
+            if len(reactome_hits) >= k:
+                break
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"reactome:{type(exc).__name__}")
+    try:
+        url_g = "https://www.ebi.ac.uk/QuickGO/services/ontology/go/search?" + urllib.parse.urlencode({"query": q, "limit": k})
+        req_g = urllib.request.Request(url_g, headers={"Accept": "application/json", "User-Agent": "CoDaS/10.5"})
+        with urllib.request.urlopen(req_g, timeout=8) as resp:
+            data_g = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        for ent in (data_g.get("results") or [])[:k]:
+            go_hits.append({"id": ent.get("id"), "name": ent.get("name"), "aspect": ent.get("aspect")})
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"quickgo:{type(exc).__name__}")
+    return _json_safe({
+        "query": q,
+        "reactome_pathways": reactome_hits,
+        "go_terms": go_hits,
+        "errors": errors,
+    })
+
+
 ANALYSIS_TOOLS = [run_survival_screen, run_subgroup_analysis, run_multivariable_model, run_nonlinear_model,
                   run_dose_response, run_mixed_model, run_within_between_decomposition,
                   run_preclinical_transition_analysis, run_incumbent_benchmark,
                   run_sensitivity_battery, run_trajectory_analysis, run_ph_diagnostics, run_missingness_audit,
-                  run_negative_control_audit, run_counterfactual_falsification,
+                  run_negative_control_audit, run_counterfactual_falsification, run_drug_naive_sensitivity,
                   run_equity_audit, run_competing_risk_analysis, run_multiomics_triangulation, run_codeact_analysis]
 
 

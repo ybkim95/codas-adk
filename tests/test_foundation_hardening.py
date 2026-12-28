@@ -1830,6 +1830,145 @@ def test_v105_master_upgrade_suite(tmp_path: Path) -> None:
         assert "lock_sha256 mismatch" in str(exc)
 
 
+def test_v105_pre_e2e_foundation_proof(tmp_path: Path) -> None:
+    """Strict adversarial proof of all 5 pre-E2E foundation upgrades:
+    1. Prompt state-key wiring (PHASE_A_CONTEXT, PHASE_BC_CONTEXT, PHASE_DEF_CONTEXT)
+    2. Hard memory context budget ceiling under 15-round / 120k-char stress + priority preservation
+    3. Live SupervisorMonitor bottleneck detection + immediate in-round execution_repair_playbook
+    4. Vision Plot Inspector PNG integrity (real vs corrupt) + vision findings injection into EDAQualityGate
+    5. Biomarker pharmacology sensitivity (DRUG_NAIVE_CONFIRMED vs CONFOUNDED_BY_MEDICATION) + pathway guard
+    """
+    import asyncio
+    from google.adk.runners import Runner
+    from google.adk.sessions import InMemorySessionService
+    from google.genai import types
+
+    from codas.agents import memory as mem_mod, prompts, runners
+    from codas.core import vision_inspector
+
+    # 1. Prompt state-key wiring verification
+    for key_tok in (
+        "{allowed_clinical_features?}",
+        "{eda_visual_plot_digest?}",
+        "{macro_pivot_directive?}",
+        "{negative_result_memory?}",
+        "{execution_repair_playbook?}",
+        "{prospective_wide_handoff?}",
+    ):
+        assert key_tok in prompts.PHASE_A_CONTEXT, f"Missing {key_tok} in PHASE_A_CONTEXT"
+    for key_tok in (
+        "{allowed_clinical_features?}",
+        "{execution_repair_playbook?}",
+        "{negative_result_memory?}",
+    ):
+        assert key_tok in prompts.PHASE_BC_CONTEXT, f"Missing {key_tok} in PHASE_BC_CONTEXT"
+    assert "{allowed_clinical_features?}" in prompts.PHASE_DEF_CONTEXT
+    assert "{execution_repair_playbook?}" in prompts.PHASE_DEF_CONTEXT
+
+    # 2. Hard memory context budget stress test (>120k raw chars -> pruned <=60,000 while keeping OPEN high conflict)
+    bloated_state: dict[str, Any] = {
+        "rounds": [{"round": r, "validated_count": 2, "ml_metric_name": "auc", "ml_metric_value": 0.61, "methods_run": ["cox"]} for r in range(1, 16)],
+        "deep_eda_ledger": [
+            {"id": f"EDA{k}", "agent": "eda_geom", "name": f"check_{k}", "status": "ok", "question": "q", "metrics": {"blob": "x" * 1200}}
+            for k in range(1, 45)
+        ],
+        "collaboration_board": "HEADER\n" + "\n".join(f"M{k}: routine filler note " + ("z" * 400) for k in range(1, 120)) + "\nOPEN HIGH CONFLICT C99: must survive pruning!",
+        "evidence_board": "EVIDENCE_HEADER\n" + "\n".join(f"ANL-{k:04d}: " + ("y" * 400) for k in range(1, 120)),
+        "hypothesis_board": "HYP_HEADER\n" + "\n".join(f"H{k}: " + ("w" * 200) for k in range(1, 60)),
+        "literature_synthesis": "LIT_HEADER\n" + ("L" * 15000),
+    }
+    comp = mem_mod.compact_session_memory(bloated_state)
+    stats = comp["memory_stats"]
+    assert stats["raw_context_chars"] > 100000
+    assert stats["budget_enforced"] is True
+    assert stats["approx_context_chars"] <= stats["max_context_chars"]
+    assert "OPEN HIGH CONFLICT C99" in comp["collaboration_board"]
+
+    # 3. Live SupervisorMonitor bottleneck & in-round execution_repair_playbook
+    async def _run_sup_bottleneck() -> dict[str, Any]:
+        svc = InMemorySessionService()
+        mon = runners.SupervisorMonitor(name="sup")
+        r = Runner(app_name="t_sup", agent=mon, session_service=svc)
+        sess = await svc.create_session(app_name="t_sup", user_id="u", state={
+            "rounds": [{"round": 1}],
+            "tool_event_ledger": [
+                {"event_id": "e1", "agent": "critic_agent", "tool": "run_codeact_analysis", "disposition": "GENUINE_FAILURE"},
+                {"event_id": "e2", "agent": "critic_agent", "tool": "run_codeact_analysis", "disposition": "GENUINE_FAILURE"},
+                {"event_id": "e3", "agent": "critic_agent", "tool": "run_codeact_analysis", "disposition": "GENUINE_FAILURE"},
+                {"event_id": "e4", "agent": "critic_agent", "tool": "run_subgroup_analysis", "disposition": "OK"},
+            ],
+            "tool_error_telemetry": {
+                "by_tool": {"run_codeact_analysis": 3},
+                "by_type": {"INVALID_ARGUMENT": 2, "MISSING_COLUMN": 2},
+            },
+        })
+        async for _ in r.run_async(user_id="u", session_id=sess.id, new_message=types.Content(role="user", parts=[types.Part(text="go")])):
+            pass
+        return dict((await svc.get_session(app_name="t_sup", user_id="u", session_id=sess.id)).state)
+
+    sup_st = asyncio.run(_run_sup_bottleneck())
+    assert any("agent=critic_agent" in a for a in sup_st["bottleneck_alerts"])
+    assert any("tool=run_codeact_analysis" in a for a in sup_st["bottleneck_alerts"])
+    assert "[BOTTLENECK / REPEATED-ERROR ALERT]" in sup_st["supervisor_directive"]
+    assert len(sup_st["execution_repair_playbook"]) >= 2
+
+    # 4. Vision Plot Inspector: real PNG vs corrupt PNG + injected vision analysis
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    good_png = tmp_path / "good_plot.png"
+    fig, ax = plt.subplots(figsize=(4, 3))
+    ax.scatter([1, 2, 3, 4, 5], [2, 4, 1, 5, 3])
+    ax.set_title("Test Bimodality Plot")
+    fig.savefig(good_png, dpi=100)
+    plt.close(fig)
+    bad_png = tmp_path / "bad_plot.png"
+    bad_png.write_bytes(b"not_a_png")
+
+    assert vision_inspector.check_png_integrity(good_png)["ok"] is True
+    assert vision_inspector.check_png_integrity(bad_png)["ok"] is False
+    v_out = vision_inspector.inspect_plot_with_vision(
+        good_png,
+        context_note="test",
+        vision_fn=lambda b, nm, ctx: {"summary": "Clear bimodal cluster observed.", "visual_patterns": ["bimodal"]},
+    )
+    assert v_out["vision_used"] is True
+    assert "bimodal" in v_out["visual_summary"].lower()
+
+    # 5. Biomarker Pharmacology Sensitivity (DRUG_NAIVE_CONFIRMED vs CONFOUNDED_BY_MEDICATION) + pathway guard
+    rng = np.random.default_rng(2026)
+    n_p = 400
+    med = rng.binomial(1, 0.45, n_p)
+    conf = rng.normal(0, 1, n_p)
+    feat_true = rng.normal(0, 1, n_p)
+    feat_conf = rng.normal(0, 1, n_p)
+    # Continuous outcome: feat_true drives y everywhere; feat_conf ONLY drives y when med==1!
+    y_cont = 0.65 * feat_true + np.where(med == 1, 0.80 * feat_conf, 0.0) + 0.3 * conf + rng.normal(0, 0.6, n_p)
+    df_med = pd.DataFrame({
+        "feat_true": feat_true,
+        "feat_conf": feat_conf,
+        "med_beta_blocker": med.astype(float),
+        "age": conf,
+        "delta_hba1c": y_cont,
+    })
+    csv_med = tmp_path / "med_sens.csv"
+    df_med.to_csv(csv_med, index=False)
+    ctx_m = SimpleNamespace(agent_name="critic_agent", state={
+        "csv_path": str(csv_med),
+        "target_column": "delta_hba1c",
+        "confounder_columns": ["age"],
+        "allow_literature": False,
+    })
+    r_true = tools.run_drug_naive_sensitivity("feat_true", "med_beta_blocker", ctx_m)
+    assert r_true["medication_verdict"] == "DRUG_NAIVE_CONFIRMED", r_true
+    r_conf = tools.run_drug_naive_sensitivity("feat_conf", "med_beta_blocker", ctx_m)
+    assert r_conf["medication_verdict"] == "CONFOUNDED_BY_MEDICATION", r_conf
+    r_pw = tools.query_pathway_knowledge("autonomic nervous system", ctx_m)
+    assert r_pw["status"] == "BLOCKED"
+
+
+
 
 
 

@@ -24,6 +24,17 @@ The task (from the user): {goal?}
 Analysis design so far (strictly outcome-blind): target {target_column?}; confounders {confounder_columns?};
 excluded as leakage {excluded_columns?}; adjustment-only columns {context_columns?}.
 Columns in the dataset: {dataset_columns?}
+Gate-M Verified Allowed Clinical Features (ONLY these + Gate-M passing syn_* may enter Phase B clinical tools):
+{allowed_clinical_features?}
+Stage-1 Wide Prospective Handoff (if attached):
+{prospective_wide_handoff?}
+Visual & Quantitative EDA Plot Digest:
+{eda_visual_plot_digest?}
+Macro Pivot Directive & Prior Negative Result Memory (NEVER repeat falsified mechanisms):
+{macro_pivot_directive?}
+{negative_result_memory?}
+Execution Repair Playbook (mistakes to NEVER repeat):
+{execution_repair_playbook?}
 {optional_tables_note?}
 {domain_skill?}
 """
@@ -33,15 +44,21 @@ The task (from the user): {goal?}
 Analysis design: target {target_column?}; confounders {confounder_columns?}; excluded as leakage
 {excluded_columns?}; adjustment-only columns {context_columns?}; constraints {constraints?}.
 Columns in the dataset: {dataset_columns?}
+Gate-M Verified Allowed Clinical Features (DO NOT pass blocked/disallowed features to clinical tools):
+{allowed_clinical_features?}
 {optional_tables_note?}
 Supervisor Monitor directive:
 {supervisor_directive?}
+Live Execution Repair Playbook (prevent repeated tool/schema mistakes):
+{execution_repair_playbook?}
 Lossless Round History (all completed rounds):
 {compacted_round_history?}
 Working-Hypothesis State Machine (a_priori_hypotheses remain immutable for holdout):
 {hypothesis_board?}
 Inter-Agent Blackboard & Open Conflicts:
 {collaboration_board?}
+Prior Negative Result Memory (do not reopen falsified families):
+{negative_result_memory?}
 Lessons from earlier outcomes on this cohort:
 {cohort_lessons?}
 {cross_outcome_memory?}
@@ -55,6 +72,8 @@ PHASE_DEF_CONTEXT = """
 The task (from the user): {goal?}
 Analysis design: target {target_column?}; confounders {confounder_columns?}; excluded as leakage
 {excluded_columns?}; adjustment-only columns {context_columns?}.
+Gate-M Verified Allowed Clinical Features:
+{allowed_clinical_features?}
 {optional_tables_note?}
 Lossless Round History:
 {compacted_round_history?}
@@ -62,6 +81,8 @@ Working-Hypothesis State Machine:
 {hypothesis_board?}
 Inter-Agent Blackboard & Conflicts:
 {collaboration_board?}
+Execution Repair Playbook:
+{execution_repair_playbook?}
 {domain_skill?}
 """
 

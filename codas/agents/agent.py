@@ -78,6 +78,7 @@ from codas.agents.tools import (
     preview_columns,
     profile_dataset,
     propose_feature,
+    query_pathway_knowledge,
     read_paper_fulltext,
     record_literature_synthesis,
     register_hypotheses,
@@ -89,6 +90,7 @@ from codas.agents.tools import (
     run_discovery_round,
     run_discovery_stability_audit,
     run_dose_response,
+    run_drug_naive_sensitivity,
     run_equity_audit,
     run_incumbent_benchmark,
     run_interaction_and_synergy_test,
@@ -357,6 +359,8 @@ _ASYNC_EQUITY_AUDIT = _off_the_loop(run_equity_audit)
 _ASYNC_COMPETING_RISK = _off_the_loop(run_competing_risk_analysis)
 _ASYNC_NEGATIVE_CONTROL_AUDIT = _off_the_loop(run_negative_control_audit)
 _ASYNC_COUNTERFACTUAL_FALSIFICATION = _off_the_loop(run_counterfactual_falsification)
+_ASYNC_DRUG_NAIVE_SENSITIVITY = _off_the_loop(run_drug_naive_sensitivity)
+_ASYNC_QUERY_PATHWAY = _off_the_loop(query_pathway_knowledge)
 _ASYNC_MULTIOMICS_TRIANGULATION = _off_the_loop(run_multiomics_triangulation)
 _ASYNC_CODEACT_ANALYSIS = _off_the_loop(run_codeact_analysis)
 _ASYNC_STABILITY_AUDIT = _off_the_loop(run_discovery_stability_audit)
@@ -681,7 +685,7 @@ critic_agent = _agent(
     tools=[declare_confounders, exclude_features, _ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE,
            _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_INTERACTION_SYNERGY, _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS,
            _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT, _ASYNC_COMPETING_RISK,
-           _ASYNC_NEGATIVE_CONTROL_AUDIT, _ASYNC_COUNTERFACTUAL_FALSIFICATION,
+           _ASYNC_NEGATIVE_CONTROL_AUDIT, _ASYNC_COUNTERFACTUAL_FALSIFICATION, _ASYNC_DRUG_NAIVE_SENSITIVITY,
            _ASYNC_MULTIOMICS_TRIANGULATION, _ASYNC_CODEACT_ANALYSIS,
            _ASYNC_STABILITY_AUDIT, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, open_conflict, post_agent_message],
     output_key="critique",
@@ -695,7 +699,7 @@ defender_agent = _agent(
     temperature=0.35,
     tools=[_ASYNC_SURVIVAL_SCREEN, _ASYNC_DOSE_RESPONSE, _ASYNC_MIXED, _ASYNC_WITHIN_BETWEEN, _ASYNC_MULTIVARIABLE,
            _ASYNC_NONLINEAR, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_INTERACTION_SYNERGY, _ASYNC_SENSITIVITY_BATTERY,
-           _ASYNC_MULTIOMICS_TRIANGULATION, _ASYNC_CODEACT_ANALYSIS,
+           _ASYNC_DRUG_NAIVE_SENSITIVITY, _ASYNC_MULTIOMICS_TRIANGULATION, _ASYNC_CODEACT_ANALYSIS,
            _ASYNC_RUN_METHOD, _ASYNC_CONSULT_ADVISOR, update_working_hypothesis, resolve_conflict, post_agent_message],
     output_key="defense",
 )
@@ -798,7 +802,7 @@ candidate_critic = _agent(
     tools=[_ASYNC_SUBGROUP, _ASYNC_MULTIVARIABLE, _ASYNC_INCUMBENT_BENCHMARK, _ASYNC_INTERACTION_SYNERGY,
            _ASYNC_SENSITIVITY_BATTERY, _ASYNC_PH_DIAGNOSTICS, _ASYNC_MISSINGNESS_AUDIT, _ASYNC_EQUITY_AUDIT,
            _ASYNC_COMPETING_RISK, _ASYNC_NEGATIVE_CONTROL_AUDIT, _ASYNC_COUNTERFACTUAL_FALSIFICATION,
-           _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, open_conflict],
+           _ASYNC_DRUG_NAIVE_SENSITIVITY, _ASYNC_TRAJECTORY, _ASYNC_RUN_METHOD, open_conflict],
     output_key="candidate_critique",
     context_phase="DEF",
 )
@@ -838,7 +842,7 @@ mechanism_agent = _agent(
     tier="reasoning",
     thinking="MEDIUM",
     temperature=0.25,
-    tools=[_ASYNC_SEARCH_LITERATURE, _ASYNC_SEARCH_PAPERS, _ASYNC_MULTIOMICS_TRIANGULATION],
+    tools=[_ASYNC_SEARCH_LITERATURE, _ASYNC_SEARCH_PAPERS, _ASYNC_QUERY_PATHWAY, _ASYNC_MULTIOMICS_TRIANGULATION],
     output_key="mechanisms",
     context_phase="DEF",
 )
