@@ -142,6 +142,13 @@ async def _run_pilot(
             f"PREFLIGHT FAILED: source cohort CSV {csv_path.name} already contains prior synthesized column(s): {stale_synth[:6]}. "
             "Use a clean immutable source CSV."
         )
+    if "nocturnal_rhr_bpm" in all_cols:
+        _rhr_chk = pd.to_numeric(pd.read_csv(csv_path, usecols=["nocturnal_rhr_bpm"])["nocturnal_rhr_bpm"], errors="coerce")
+        if (_rhr_chk > 220.0).any() or (_rhr_chk < 30.0).any():
+            raise RuntimeError(
+                f"PREFLIGHT FAILED: nocturnal_rhr_bpm contains sentinel/non-physiological values outside [30, 220] bpm "
+                f"(min={_rhr_chk.min()}, max={_rhr_chk.max()}). Mask uint8=255 sentinels before running discovery."
+            )
 
     def _sha256_file_preflight(fp: Path) -> str:
         h = hashlib.sha256()

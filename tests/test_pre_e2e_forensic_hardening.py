@@ -228,6 +228,25 @@ def test_pilot_preflight_blocks_leakage_and_supports_continuous(tmp_path: Path):
             max_rounds=1,
         ))
 
+    # 1b. CSV containing uint8=255 HR sentinel MUST fail preflight immediately
+    bad_sent_csv = tmp_path / "bad_sent.csv"
+    pd.DataFrame({
+        "age_at_anchor": rng.normal(50, 8, n),
+        "nocturnal_rhr_bpm": np.concatenate([rng.normal(62, 6, n - 2), [255.0, 255.0]]),
+        "delta_hba1c_future": rng.normal(0.1, 0.4, n),
+    }).to_csv(bad_sent_csv, index=False)
+    with pytest.raises(RuntimeError, match="sentinel"):
+        asyncio.run(pilot._run_pilot(
+            csv_path=bad_sent_csv,
+            sleep_signals_path=None,
+            day_signals_path=None,
+            out_dir=tmp_path / "out_sent",
+            target_column="delta_hba1c_future",
+            survival_time_column="",
+            confounders=["age_at_anchor"],
+            max_rounds=1,
+        ))
+
     # 2. Clean continuous CSV passes target/time/leakage preflight up to manifest check (no binary/time crash!)
     good_csv = tmp_path / "clean_cont.csv"
     pd.DataFrame({

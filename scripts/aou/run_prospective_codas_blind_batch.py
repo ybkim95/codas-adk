@@ -295,7 +295,9 @@ def evaluate_locked_hypotheses_on_share_a(
             orig_idx = int(chunk_idx[j])
             hr = sig_chunk[j, 0].astype(np.float32)
             st = sig_chunk[j, 1].astype(np.float32)
-            hr[hr < 30] = np.nan
+            # CRITICAL (option_b_tensor.py): uint8 == 255 is missing sentinel for BOTH HR and Steps!
+            hr[(hr == 255) | (hr < 30) | (hr > 220)] = np.nan
+            st[(st == 255) | (st > 250)] = np.nan
             d_mask = mask[orig_idx]
             d_tot = np.where(d_mask, totals[orig_idx], np.nan)
             idx_dt = pd.Timestamp(anc_idx_map[pid])

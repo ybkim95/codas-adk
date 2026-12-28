@@ -173,7 +173,10 @@ def _extract_1min_and_sleep_features(
             orig_idx = int(chunk_idx[j])
             hr = sig_chunk[j, 0].astype(np.float32)
             st = sig_chunk[j, 1].astype(np.float32)
-            hr[hr < 30] = np.nan
+            # CRITICAL (option_b_tensor.py): uint8 == 255 is the missing-minute sentinel for BOTH HR and Steps!
+            # Valid ranges: HR in [30, 220] bpm, Steps in [0, 250] steps/min.
+            hr[(hr == 255) | (hr < 30) | (hr > 220)] = np.nan
+            st[(st == 255) | (st > 250)] = np.nan
             d_mask = mask[orig_idx]
             d_tot = np.where(d_mask, totals[orig_idx], np.nan)
             wear_valid_days[i] = float(d_mask.sum())
@@ -252,9 +255,11 @@ def _extract_1min_and_sleep_features(
                         if mu_l > 0.5:
                             sb_cv_d[d_i] = float(np.std(lens, ddof=1) / mu_l)
 
-                # Hourly HR & Steps (112, 24)
+                # Hourly HR & Steps (112, 24) — keep hours with <30 valid step minutes as NaN (never fake 0!)
                 hr_24 = np.nanmean(hr.reshape(112, 24, 60), axis=2)
-                st_24 = np.nansum(st.reshape(112, 24, 60), axis=2)
+                st_reshaped = st.reshape(112, 24, 60)
+                st_24 = np.nansum(st_reshaped, axis=2)
+                st_24[np.isfinite(st_reshaped).sum(axis=2) < 30] = np.nan
                 st_24[~d_mask, :] = np.nan
                 lag_d = np.full(112, np.nan)
                 for d_i in range(112):
@@ -546,11 +551,18 @@ def build_full_multimodal_cohorts(b1_root: Path, clin_root: Path, out_root: Path
             columns=["person_id", "idx", "last_visit", "death_dt", "prior_n", "future_hba1c", "dt_hba1c_days", "total_fitbit_activity_days"],
             errors="ignore",
         )
-        # Hard anti-leakage self-check BEFORE writing CSV
+        # Hard anti-leakage & physiological uint8=255 sentinel self-check BEFORE writing CSV
         _forbidden_leak_prefixes = ("future_", "dt_", "total_fitbit_", "has_specimen_", "min_gain", "min_minus15", "min_plus15", "min_spell", "min_interior")
         _leaked_cols = [c for c in clean_df.columns if c == "person_id" or c.startswith(_forbidden_leak_prefixes)]
         if _leaked_cols:
             raise RuntimeError(f"COHORT BUILD LEAKAGE GUARD FAILED: disallowed column(s) in {csv_name}: {_leaked_cols}")
+        if "nocturnal_rhr_bpm" in clean_df.columns:
+            rhr_v = pd.to_numeric(clean_df["nocturnal_rhr_bpm"], errors="coerce")
+            if (rhr_v > 220.0).any() or (rhr_v < 30.0).any():
+                raise RuntimeError(
+                    f"COHORT BUILD SENTINEL GUARD FAILED: nocturnal_rhr_bpm out of [30, 220] bpm "
+                    f"(min={rhr_v.min()}, max={rhr_v.max()}); uint8=255 sentinel leak detected."
+                )
         # Enforce 0..N-1 sleep_valid_nights exact match
         aux_cnt = sl_aux["row"].value_counts().reindex(range(len(clean_df)), fill_value=0).astype(int).to_numpy()
         clean_df["sleep_valid_nights"] = aux_cnt.astype(float)
