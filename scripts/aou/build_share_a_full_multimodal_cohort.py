@@ -31,6 +31,16 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 
+def _read_pq_safe(path: Path) -> pd.DataFrame:
+    """Read BigQuery-exported parquet files safely even when Arrow metadata contains `dbdate` extension dtype."""
+    try:
+        import pyarrow.parquet as pq
+
+        return pq.read_table(path).to_pandas(ignore_metadata=True)
+    except Exception:  # noqa: BLE001
+        return pd.read_parquet(path)
+
+
 def _sha256_file(fp: Path) -> str:
     h = hashlib.sha256()
     with fp.open("rb") as f:
@@ -359,12 +369,12 @@ def _build_clinical_covariates(clin_root: Path, anc_idx_map: dict[int, pd.Timest
     negative-control injury indicator) AND longitudinal future HbA1c table (100% Share A)."""
     from scripts.aou.run_live_phase_a_pi_benchmark import verify_share_a
 
-    q1 = pd.read_parquet(clin_root / "q1_demographics_and_omics_flags.parquet")
-    q2 = pd.read_parquet(clin_root / "q2_physical_measurements_bmi_bp.parquet")
-    q3 = pd.read_parquet(clin_root / "q3_longitudinal_clinical_labs.parquet")
-    q4 = pd.read_parquet(clin_root / "q4_cardio_metabolic_sleep_medications.parquet")
-    q5 = pd.read_parquet(clin_root / "q5_negative_control_outcomes.parquet")
-    q6 = pd.read_parquet(clin_root / "q6_fitbit_device_and_wear_metadata.parquet")
+    q1 = _read_pq_safe(clin_root / "q1_demographics_and_omics_flags.parquet")
+    q2 = _read_pq_safe(clin_root / "q2_physical_measurements_bmi_bp.parquet")
+    q3 = _read_pq_safe(clin_root / "q3_longitudinal_clinical_labs.parquet")
+    q4 = _read_pq_safe(clin_root / "q4_cardio_metabolic_sleep_medications.parquet")
+    q5 = _read_pq_safe(clin_root / "q5_negative_control_outcomes.parquet")
+    q6 = _read_pq_safe(clin_root / "q6_fitbit_device_and_wear_metadata.parquet")
     for _df in (q1, q2, q3, q4, q5, q6):
         if len(_df) > 0:
             verify_share_a(_df["person_id"].to_numpy())
