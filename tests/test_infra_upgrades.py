@@ -238,10 +238,10 @@ def test_hypothesis_gate_skips_clean_and_triggers_on_critical_flaw():
                                           "novelty": 1, "testability": 5, "artefact_risk": 4}}])
     assert calls == []
 
-    # Critical artefact_risk <= 2 triggers revision.
+    # Critical artefact_risk <= 2 triggers revision (up to CODAS_HYP_MAX_REVISIONS=2 passes when dummy doesn't clear).
     _run([{"feature": "bad", "tournament_rank": 1, "scores": {"specificity": 4, "falsifiability": 4, "plausibility": 4,
                                         "novelty": 4, "testability": 4, "artefact_risk": 2}}])
-    assert calls == ["revised"]
+    assert len(calls) >= 1 and set(calls) == {"revised"}
 
 
 def test_withdraw_hypothesis_respects_registration_barrier():
@@ -386,8 +386,8 @@ def test_flex_auto_fallback_caches_unsupported_models_and_falls_back_on_429(monk
 
     # 2. Model shedding Flex capacity (429) falls back to standard on the SAME model.
     seen_headers.clear()
-    llm2 = agent_module.FallbackLlm(model="gemini-3.8-flash",
-                                    models=[_FlexFake(model="gemini-3.8-flash", mode="flex_429")])
+    llm2 = agent_module.FallbackLlm(model="gemini-helium",
+                                    models=[_FlexFake(model="gemini-helium", mode="flex_429")])
     assert asyncio.run(ask(llm2)) == ["ok"]
     assert len(seen_headers) == 2 and seen_headers[0][1].get("X-Vertex-AI-LLM-Shared-Request-Type") == "flex"
     assert "X-Vertex-AI-LLM-Shared-Request-Type" not in seen_headers[1][1]

@@ -940,8 +940,11 @@ def run_codas_literature_and_competing_critique(
             "2. 'rejected_hypotheses_lessons': concise summary of why failed candidates were rightly killed by measurement/null/redundancy gates.\n"
             "3. 'untestable_resolution_gaps': list of high-value questions that remain BLOCKED_RESOLUTION on saved option_b1."
         )
+        from codas.core import model_tiers
+
+        mdl = model_tiers.assert_gemini_4_only(model_tiers.model("frontier"))
         resp = client.models.generate_content(
-            model="gemini-2.5-pro",
+            model=mdl,
             contents=prompt,
             config={"response_mime_type": "application/json", "temperature": 0.2},
         )

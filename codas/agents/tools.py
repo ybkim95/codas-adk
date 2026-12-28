@@ -528,6 +528,8 @@ def run_outcome_blind_eda(
         str(state.get("competing_event_column") or "").strip(),
         *(str(c).strip() for c in (state.get("excluded_columns") or [])),
         *(str(c).strip() for c in (state.get("outcome_columns") or [])),
+        *(str(c).strip() for c in (state.get("negative_control_columns") or [])),
+        *(c for c in frame.columns if str(c).startswith(("neg_ctrl_", "future_", "dt_"))),
     }
     blocked.discard("")
 
@@ -572,6 +574,7 @@ def run_outcome_blind_eda(
 
     if aou_mode():
         res = mask_small_counts(res)
+    plots_saved = [str(p) for p in (res.get("_plots_saved") or []) if str(p)] if isinstance(res, dict) else []
     compact_metrics = json.dumps(res, default=str)[:900]
     entry = {
         "id": f"EDA{len(ledger) + 1}",
@@ -582,6 +585,7 @@ def run_outcome_blind_eda(
         "question": str(question or "")[:220],
         "tables_available": sorted(aux_tables.keys()),
         "aux_table_coverage": aux_table_meta,
+        "plots": plots_saved,
         "metrics": res,
     }
     with _LOCK:
@@ -2125,7 +2129,11 @@ class _Refused(ValueError):
     pass
 
 
-def _analysis_setup(tool_context: ToolContext) -> tuple[pd.DataFrame, dict[str, Any]]:
+def _analysis_setup(
+    tool_context: ToolContext,
+    *,
+    allow_extra_cols: set[str] | None = None,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
     """The shared dataset and design: target, follow-up time, confounders, what is blocked, and how the
     candidates and proposals are defined."""
     state = tool_context.state
@@ -2134,7 +2142,7 @@ def _analysis_setup(tool_context: ToolContext) -> tuple[pd.DataFrame, dict[str, 
     if path is None or not target:
         raise _Refused("No dataset or target in memory yet; the Scout sets them first.")
     frame = _read_csv_cached(path)
-    frame = _filter_frame_for_gate_m(frame, state)
+    frame = _filter_frame_for_gate_m(frame, state, allow_extra_cols=allow_extra_cols)
     time = str(state.get("survival_time_column") or "").strip() or None
     if time and time not in frame.columns:
         raise _Refused(
@@ -2146,12 +2154,14 @@ def _analysis_setup(tool_context: ToolContext) -> tuple[pd.DataFrame, dict[str, 
             f"Configured competing_event_column {competing!r} is not in dataset columns; refusing silent fallback."
         )
     excluded = set(state.get("excluded_columns") or [])
+    neg_ctrls = set(state.get("negative_control_columns") or []) | {c for c in frame.columns if str(c).startswith("neg_ctrl_")}
     design = {
         "target": target, "time": time, "competing": competing,
         "imputations": int(state.get("covariate_imputations") or 0),
         "confounders": [c for c in state.get("confounder_columns") or [] if c in frame.columns and c not in (time, competing)],
         "excluded": excluded,
-        "blocked_features": {"participant_id", "person_id", "person_index", "row", target, *excluded, *(state.get("context_columns") or []),
+        "blocked_features": {"participant_id", "person_id", "person_index", "row", target, *excluded, *neg_ctrls,
+                             *(state.get("context_columns") or []),
                              *(state.get("confounder_columns") or []), *([time] if time else []),
                              *([competing] if competing else [])},
         "definitions": {**{c.get("feature"): {"components": list(c.get("components") or [])}
@@ -2306,10 +2316,23 @@ def _verified_allowed_features(state: dict[str, Any]) -> set[str]:
     return out
 
 
-def _filter_frame_for_gate_m(frame: pd.DataFrame, state: dict[str, Any]) -> pd.DataFrame:
-    """Physically drop disallowed candidate columns from outcome-bearing frames when Gate M allowlist is active."""
+def _filter_frame_for_gate_m(
+    frame: pd.DataFrame,
+    state: dict[str, Any],
+    *,
+    allow_extra_cols: set[str] | None = None,
+) -> pd.DataFrame:
+    """Physically drop disallowed candidate columns and post-anchor negative-control columns from outcome-bearing
+    frames when Gate M allowlist is active (unless specifically authorized via ``allow_extra_cols`` for dedicated
+    specificity/pharmacology audits)."""
+    extra = {str(c).strip() for c in (allow_extra_cols or set()) if str(c).strip()}
+    neg_ctrls = {str(c).strip() for c in (state.get("negative_control_columns") or []) if str(c).strip()} | {
+        c for c in frame.columns if str(c).startswith("neg_ctrl_")
+    }
     if not _gate_m_allowlist_active(state):
-        return frame
+        # Even without Gate M allowlist, strip post-anchor negative-control columns from general analytical frames
+        drop_nc = [c for c in frame.columns if c in neg_ctrls and c not in extra]
+        return frame.drop(columns=drop_nc).copy() if drop_nc else frame
     allowed = _verified_allowed_features(state)
     keep = {
         str(state.get(k) or "").strip()
@@ -2319,6 +2342,8 @@ def _filter_frame_for_gate_m(frame: pd.DataFrame, state: dict[str, Any]) -> pd.D
     for key in ("confounder_columns", "context_columns", "availability_columns"):
         keep |= {str(c).strip() for c in (state.get(key) or []) if str(c).strip()}
     keep |= allowed
+    keep -= (neg_ctrls - extra)
+    keep |= extra
     cols = [c for c in frame.columns if c in keep]
     return frame[cols].copy()
 
@@ -2411,7 +2436,14 @@ def _extract_candidate_features_from_args(args: dict[str, Any]) -> list[str]:
     return feats
 
 
-def _run_analysis(tool_context: ToolContext, tool: str, args: dict[str, Any], body: Any) -> dict[str, Any]:
+def _run_analysis(
+    tool_context: ToolContext,
+    tool: str,
+    args: dict[str, Any],
+    body: Any,
+    *,
+    allow_extra_cols: set[str] | None = None,
+) -> dict[str, Any]:
     for feat_arg in _extract_candidate_features_from_args(args):
         gm_block = _check_gate_m_before_clinical_tool(tool_context.state, feat_arg)
         if gm_block:
@@ -2426,7 +2458,7 @@ def _run_analysis(tool_context: ToolContext, tool: str, args: dict[str, Any], bo
         return {**earlier, "note": "Already run in this analysis with the same arguments and confounders; this is "
                                    "that result. Run something new instead of repeating it."}
     try:
-        frame, design = _analysis_setup(tool_context)
+        frame, design = _analysis_setup(tool_context, allow_extra_cols=allow_extra_cols)
         return _record(tool_context, tool, args, body(frame, design))
     except _Refused as exc:
         return {"error": str(exc)}
@@ -3028,7 +3060,7 @@ def update_working_hypothesis(
                 }
         if str(new_status or "").strip().upper() == "SUPPORTED":
             gm = _gate_m_receipt_for_feature(tool_context.state, feature)
-            if str(gm.get("status") or "") not in {"PASS", "PASS_STATIC_RELIABILITY"}:
+            if str(gm.get("status") or "") not in {"PASS", "PASS_STATIC_RELIABILITY", "PASS_STATE_CHANGE"}:
                 return {
                     "error": (
                         f"Gate M enforcement: feature {feature!r} (raw or synthesized) lacks a passing pre-outcome "
@@ -3238,9 +3270,16 @@ def run_negative_control_audit(
         covs = [c for c in design["confounders"] if c in data.columns and c not in (name, nc)]
         x = pd.to_numeric(data[name], errors="coerce").to_numpy(dtype=float)
         y = pd.to_numeric(data[nc], errors="coerce").to_numpy(dtype=float)
+        imp_m = int(design.get("imputations") or 0)
         if covs:
             cmat = data[covs].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
-            rho, p_val, n_obs = stats_mod.partial_spearman(x, y, cmat)
+            if imp_m > 0 and not np.isfinite(cmat).all():
+                from codas.core.imputation import pooled_partial_spearman_ci
+
+                fit_nc = pooled_partial_spearman_ci(x, y, cmat, m=imp_m, seed=17)
+                rho, p_val, n_obs = float(fit_nc["rho"]), float(fit_nc["p"]), int(fit_nc["n"])
+            else:
+                rho, p_val, n_obs = stats_mod.partial_spearman(x, y, cmat)
         else:
             rho, p_val, n_obs = safe_spearman(pd.Series(x), pd.Series(y))
         if not (math.isfinite(rho) and math.isfinite(p_val)) or n_obs <= SMALL_CELL_MAX:
@@ -3251,6 +3290,7 @@ def run_negative_control_audit(
             "neg_control_col": nc,
             "n": int(n_obs),
             "adjusted_for": covs,
+            "imputations": imp_m,
             "neg_control_partial_rho": round(float(rho), 4),
             "neg_control_p": float(p_val),
             "specificity_verdict": "SPECIFICITY_FAIL_CONFOUNDED" if spurious else "SPECIFICITY_PASS",
@@ -3260,7 +3300,16 @@ def run_negative_control_audit(
                 else "No significant association with unrelated negative-control outcome."
             ),
         }
-    return _run_analysis(tool_context, "negative_control_audit", {"feature": feature.strip(), "neg_control_col": neg_control_col.strip()}, body)
+    nc_req = neg_control_col.strip()
+    allowed_nc = set(tool_context.state.get("negative_control_columns") or [])
+    extra_nc = {nc_req} if (nc_req and (nc_req in allowed_nc or nc_req.startswith("neg_ctrl_"))) else None
+    return _run_analysis(
+        tool_context,
+        "negative_control_audit",
+        {"feature": feature.strip(), "neg_control_col": nc_req},
+        body,
+        allow_extra_cols=extra_nc,
+    )
 
 
 def run_counterfactual_falsification(
@@ -3370,16 +3419,39 @@ def run_drug_naive_sensitivity(
             sub = data.loc[mask_arr].copy()
             x = pd.to_numeric(sub[name], errors="coerce").to_numpy(dtype=float)
             y = pd.to_numeric(sub[target], errors="coerce").to_numpy(dtype=float)
+            imp_m = int(design.get("imputations") or 0)
             if use_cox:
                 from codas.core.survival import cox_ph
 
                 t = pd.to_numeric(sub[time_col], errors="coerce").to_numpy(dtype=float)
+                cmat = sub[covs].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float) if covs else np.empty((len(sub), 0), dtype=float)
+                if imp_m > 0 and cmat.shape[1] > 0 and not np.isfinite(cmat).all():
+                    from codas.core.imputation import pooled_cox
+
+                    ok_base = np.isfinite(x) & np.isfinite(y) & np.isfinite(t) & (t > 0)
+                    n_s = int(ok_base.sum())
+                    n_ev = int(y[ok_base].sum())
+                    if n_s <= SMALL_CELL_MAX or n_ev <= SMALL_CELL_MAX:
+                        return {"n": n_s, "events": n_ev, "status": "UNDERPOWERED"}
+                    x_ok = x[ok_base]
+                    sd_x = float(np.std(x_ok, ddof=1))
+                    if sd_x < 1e-12:
+                        return {"n": n_s, "events": n_ev, "status": "ZERO_VARIANCE"}
+                    xz = (x_ok - float(np.mean(x_ok))) / sd_x
+                    pfit = pooled_cox(t[ok_base], y[ok_base], xz, cmat[ok_base], m=imp_m, seed=17)
+                    ci_lo, ci_hi = pfit["ci95"]
+                    return {
+                        "model": "cox_ph_mi", "n": int(pfit["n"]), "events": int(pfit["events"]),
+                        "imputations": int(pfit.get("imputations") or imp_m),
+                        "effect": round(float(pfit["coef"]), 4),
+                        "hr_per_sd": round(float(pfit["hr"]), 4),
+                        "ci95": [round(float(ci_lo), 4), round(float(ci_hi), 4)],
+                        "p": float(pfit["p"]),
+                        "status": "OK",
+                    }
                 ok = np.isfinite(x) & np.isfinite(y) & np.isfinite(t) & (t > 0)
-                if covs:
-                    cmat = sub[covs].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+                if cmat.shape[1] > 0:
                     ok &= np.isfinite(cmat).all(axis=1)
-                else:
-                    cmat = np.empty((len(sub), 0), dtype=float)
                 n_s = int(ok.sum())
                 n_ev = int(y[ok].sum())
                 if n_s <= SMALL_CELL_MAX or n_ev <= SMALL_CELL_MAX:
@@ -3403,7 +3475,13 @@ def run_drug_naive_sensitivity(
             # Continuous outcome (e.g. longitudinal delta_hba1c / delta_egfr)
             if covs:
                 cmat = sub[covs].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
-                rho, p_val, n_s = stats_mod.partial_spearman(x, y, cmat)
+                if imp_m > 0 and not np.isfinite(cmat).all():
+                    from codas.core.imputation import pooled_partial_spearman_ci
+
+                    pfit_s = pooled_partial_spearman_ci(x, y, cmat, m=imp_m, seed=17)
+                    rho, p_val, n_s = float(pfit_s["rho"]), float(pfit_s["p"]), int(pfit_s["n"])
+                else:
+                    rho, p_val, n_s = stats_mod.partial_spearman(x, y, cmat)
             else:
                 rho, p_val, n_s = safe_spearman(pd.Series(x), pd.Series(y))
             if n_s <= SMALL_CELL_MAX or not (math.isfinite(rho) and math.isfinite(p_val)):
@@ -3432,11 +3510,17 @@ def run_drug_naive_sensitivity(
             "medicated": med_res,
             "medication_verdict": verdict,
         }
+    req_med_extra = {c.strip() for c in str(med_cols_csv or "").split(",") if c.strip() and c.strip().startswith("med_")}
+    if not req_med_extra:
+        p_csv = _resolve_csv_path(tool_context.state.get("csv_path"), "")
+        if p_csv is not None and p_csv.exists():
+            req_med_extra = {c for c in _read_csv_cached(p_csv).columns if str(c).startswith("med_")}
     return _run_analysis(
         tool_context,
         "drug_naive_sensitivity",
         {"feature": feature.strip(), "med_cols_csv": str(med_cols_csv or "").strip()},
         body,
+        allow_extra_cols=req_med_extra or None,
     )
 
 

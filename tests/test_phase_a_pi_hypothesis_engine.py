@@ -236,7 +236,7 @@ def test_hypothesis_gate_enforces_novelty_on_claimed_novel_and_all_textbook_slat
             "specificity": 4, "falsifiability": 4, "plausibility": 4, "novelty": 2, "testability": 4, "artefact_risk": 4,
         }}],
     })
-    assert calls == ["revised"]
+    assert len(calls) >= 1 and set(calls) == {"revised"}
 
     # 2. All-textbook 4-hypothesis slate (zero novelty >= 4) MUST trigger revision
     calls.clear()
@@ -246,7 +246,7 @@ def test_hypothesis_gate_enforces_novelty_on_claimed_novel_and_all_textbook_slat
             "specificity": 4, "falsifiability": 4, "plausibility": 4, "novelty": 2, "testability": 4, "artefact_risk": 4,
         }} for i in range(4)],
     })
-    assert calls == ["revised"]
+    assert len(calls) >= 1 and set(calls) == {"revised"}
 
     # 3. Balanced slate (1 reference control novelty=1 + 3 strong novel hypotheses novelty=4-5) PASSES cleanly
     calls.clear()
@@ -272,6 +272,7 @@ def test_phase_a_graph_contains_literature_scholar_and_deep_eda_tools():
     assert names == [
         "scout_guarded",
         "eda_squad",
+        "eda_quality_gate",
         "data_memo_curator_guarded",
         "literature_squad",
         "literature_synthesizer_guarded",
@@ -352,7 +353,7 @@ def test_co_scientist_tournament_proximity_and_eda_headroom(monkeypatch, tmp_pat
     async def _collect():
         return [e async for e in gate._run_async_impl(ctx)]
     asyncio.run(_collect())
-    assert calls == ["revised"]
+    assert len(calls) >= 1 and set(calls) == {"revised"}
 
     # 3. Expanded EDA sandbox handles > 120 aggregate scalars cleanly while staying strictly outcome-blind
     df = pd.DataFrame({f"x{i}": np.linspace(0, 1, 40) for i in range(50)})

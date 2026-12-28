@@ -25,6 +25,7 @@ _DEEPER_TOOLS = frozenset({
     "missingness_audit", "equity_audit", "mixed_model", "trajectory_analysis",
     "codeact_analysis", "within_between_decomposition", "multiomics_triangulation",
     "competing_risk_analysis", "competing_risk", "interaction_synergy_test",
+    "negative_control_audit", "counterfactual_falsification", "drug_naive_sensitivity",
 })
 
 

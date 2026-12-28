@@ -1490,7 +1490,8 @@ class EDAQualityGate(BaseAgent):
         digest_lines: list[str] = []
         vision_reports: list[dict[str, Any]] = []
         for e in ok_entries:
-            e_plots = [str(p) for p in (e.get("plots") or []) if str(p)]
+            raw_plots = e.get("plots") or ((e.get("metrics") or {}).get("_plots_saved") if isinstance(e.get("metrics"), dict) else None) or []
+            e_plots = [str(p) for p in raw_plots if str(p)]
             plots.extend(e_plots)
             vis_snippets: list[str] = []
             for p_name in e_plots[:2]:
@@ -1574,10 +1575,21 @@ class MacroPivotGate(BaseAgent):
         max_p = max(0, int(self.max_pivots))
         for pivot_idx in range(max_p + 1):
             for sub in self.sub_agents:
-                async for ev in sub.run_async(ctx):
-                    if ev.actions and ev.actions.state_delta:
-                        ctx.session.state.update(ev.actions.state_delta)
-                    yield ev
+                if pivot_idx > 0 and getattr(sub, "name", "") == "data_understanding" and getattr(sub, "sub_agents", None):
+                    # On MacroPivot re-entry, preserve Scout's locked dataset/target/confounders/exclusions
+                    # and re-run only post-Scout Phase A agents (EDA, Literature, Hypothesis design & review).
+                    for child in sub.sub_agents:
+                        if getattr(child, "name", "") in {"scout_agent", "scout_guarded"}:
+                            continue
+                        async for ev in child.run_async(ctx):
+                            if ev.actions and ev.actions.state_delta:
+                                ctx.session.state.update(ev.actions.state_delta)
+                            yield ev
+                else:
+                    async for ev in sub.run_async(ctx):
+                        if ev.actions and ev.actions.state_delta:
+                            ctx.session.state.update(ev.actions.state_delta)
+                        yield ev
 
             st = dict(ctx.session.state)
             if str(st.get("hypothesis_gate_status") or "") != "CLEARED":
@@ -1607,6 +1619,11 @@ class MacroPivotGate(BaseAgent):
                 "a_priori_hypotheses": [],
                 "hypothesis_review": [],
                 "hypothesis_gate_status": "",
+                "flagged_hypothesis_reviews": [],
+                "unresolved_hypothesis_flaws": [],
+                "phase_b_blocked": False,
+                "phase_b_block_reasons": [],
+                "round_converged": False,
                 "last_convergence_verdict": {},
             }
             ctx.session.state.update(pivot_delta)

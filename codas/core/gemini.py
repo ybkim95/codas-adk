@@ -26,7 +26,8 @@ def _normalize_model_id(value: str | None) -> str:
     model = (value or "").strip()
     if model.startswith("models/"):
         model = model.split("/", 1)[1]
-    return MODEL_ALIASES.get(model, model)
+    resolved = MODEL_ALIASES.get(model, model)
+    return model_tiers.assert_gemini_4_only(resolved) if resolved else ""
 
 
 @dataclass

@@ -166,9 +166,12 @@ def generate_and_lock_prospective_hypotheses(out_dir: Path, n_hypotheses: int = 
         f"  - `python_code`: clean, vectorized, bug-free Python function `def compute(hr, st, d_mask, d_tot, dows, day_sel, sl_df):` returning a float or np.nan."
     )
 
+    from codas.core import model_tiers
+
+    mdl = model_tiers.assert_gemini_4_only(model_tiers.model("frontier"))
     client = genai.Client(vertexai=True, location=os.environ.get("GOOGLE_CLOUD_LOCATION", "global"))
     resp = client.models.generate_content(
-        model="gemini-3.1-pro-preview",
+        model=mdl,
         contents=prompt,
         config={"response_mime_type": "application/json", "temperature": 0.35},
     )
@@ -178,7 +181,7 @@ def generate_and_lock_prospective_hypotheses(out_dir: Path, n_hypotheses: int = 
         "schema_version": "codas_prospective_locked_hypotheses_v1",
         "locked_before_data_access": True,
         "locked_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "model": "gemini-3.1-pro-preview",
+        "model": mdl,
         "literature_queries": lit_hits,
         "hypotheses": hyps,
     }

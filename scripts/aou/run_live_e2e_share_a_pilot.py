@@ -112,15 +112,23 @@ async def _run_pilot(
     from codas.agents import agent as agent_mod
     from codas.aou.privacy import mask_small_counts, mask_small_counts_in_text
 
-    # Strict schema, closed-family, cryptographic hash, & alignment preflight BEFORE any model call
+    # Strict schema, closed-family, leakage-column, cryptographic hash, & alignment preflight BEFORE any model call
     import hashlib
-    hdr_df = pd.read_csv(csv_path, usecols=[target_column, survival_time_column, *confounders])
     all_cols = list(pd.read_csv(csv_path, nrows=0).columns)
-    missing_req = [c for c in (target_column, survival_time_column, *confounders) if c not in all_cols]
+    is_survival = bool(str(survival_time_column or "").strip())
+    req_cols = [target_column, *([survival_time_column] if is_survival else []), *confounders]
+    missing_req = [c for c in req_cols if c not in all_cols]
     if missing_req:
         raise RuntimeError(f"PREFLIGHT FAILED: required design column(s) missing from {csv_path.name}: {missing_req}")
+    hdr_df = pd.read_csv(csv_path, usecols=req_cols)
     if "has_specimen_active_day" in all_cols or "person_id" in all_cols:
         raise RuntimeError("PREFLIGHT FAILED: disallowed column ('has_specimen_active_day' or 'person_id') present in cohort CSV.")
+    leak_prefixes = ("future_", "dt_", "total_fitbit_", "death_dt", "last_visit")
+    leaked_cols = [c for c in all_cols if c != target_column and (c in {"death_dt", "last_visit"} or c.startswith(leak_prefixes))]
+    if leaked_cols:
+        raise RuntimeError(
+            f"PREFLIGHT FAILED: post-anchor / future-timing leakage column(s) present in {csv_path.name}: {leaked_cols[:8]}."
+        )
     closed_b1_prefixes = ("min_gain", "min_minus15", "min_plus15", "min_spell", "min_interior", "min_vol_rel_change", "min_wear_days_delta")
     closed_b1_found = [c for c in all_cols if c.startswith(closed_b1_prefixes)]
     if closed_b1_found:
@@ -134,8 +142,6 @@ async def _run_pilot(
             f"PREFLIGHT FAILED: source cohort CSV {csv_path.name} already contains prior synthesized column(s): {stale_synth[:6]}. "
             "Use a clean immutable source CSV."
         )
-    n_events_total = int(pd.to_numeric(hdr_df[target_column], errors="coerce").fillna(0).sum())
-    n_censored_total = int(len(hdr_df) - n_events_total)
 
     def _sha256_file_preflight(fp: Path) -> str:
         h = hashlib.sha256()
@@ -147,14 +153,22 @@ async def _run_pilot(
     # Mandatory cohort_manifest.json with full file-level SHA-256 verification (blocks missing manifest, row reversal, substitution, mixed builds)
     ALLOWED_BUILD_VERSIONS = {"v10.5-strict-share-a-no-b1-minute"}
     t_vals = pd.to_numeric(hdr_df[target_column], errors="coerce")
-    if t_vals.isna().any() or not set(t_vals.astype(float).unique()).issubset({0.0, 1.0}):
-        raise RuntimeError(f"PREFLIGHT FAILED: target column '{target_column}' must be strictly finite binary {{0, 1}}.")
-    fu_vals = pd.to_numeric(hdr_df[survival_time_column], errors="coerce")
-    if fu_vals.isna().any() or (fu_vals < 31.0).any() or (fu_vals > 2500.0).any():
-        raise RuntimeError(
-            f"PREFLIGHT FAILED: survival time '{survival_time_column}' must be finite and within [31.0, 2500.0] "
-            f"(observed min={fu_vals.min()}, max={fu_vals.max()}, na={int(fu_vals.isna().sum())})."
-        )
+    if is_survival:
+        if t_vals.isna().any() or not set(t_vals.astype(float).unique()).issubset({0.0, 1.0}):
+            raise RuntimeError(f"PREFLIGHT FAILED: survival target column '{target_column}' must be strictly finite binary {{0, 1}}.")
+        fu_vals = pd.to_numeric(hdr_df[survival_time_column], errors="coerce")
+        if fu_vals.isna().any() or (fu_vals < 31.0).any() or (fu_vals > 2500.0).any():
+            raise RuntimeError(
+                f"PREFLIGHT FAILED: survival time '{survival_time_column}' must be finite and within [31.0, 2500.0] "
+                f"(observed min={fu_vals.min()}, max={fu_vals.max()}, na={int(fu_vals.isna().sum())})."
+            )
+        n_events_total: int | None = int(t_vals.fillna(0).sum())
+        n_censored_total: int | None = int(len(hdr_df) - n_events_total)
+    else:
+        if t_vals.isna().any() or float(t_vals.std()) < 1e-6:
+            raise RuntimeError(f"PREFLIGHT FAILED: continuous target column '{target_column}' must be finite and non-constant.")
+        n_events_total = None
+        n_censored_total = None
     man_path = csv_path.parent / "cohort_manifest.json"
     if not man_path.exists():
         raise RuntimeError(f"PREFLIGHT FAILED: required cohort_manifest.json missing alongside {csv_path.name}.")
@@ -212,10 +226,18 @@ async def _run_pilot(
     trace_path = out_dir / "trace.jsonl"
     ckpt_path = out_dir / "e2e_checkpoint.json"
 
+    has_missing_conf = any(hdr_df[c].isna().any() for c in confounders if c in hdr_df.columns)
+    neg_ctrl_cols = sorted(set(man.get("negative_control_columns") or []) | {c for c in all_cols if c.startswith("neg_ctrl_")})
+    med_context_cols = sorted(c for c in all_cols if c.startswith("med_") or c == "has_wgs")
+    avail_cols = [c for c in ("wear_valid_days", "sleep_valid_nights") if c in all_cols]
     initial_state: dict[str, Any] = {
         "csv_path": str(working_csv),
-        "survival_time_column": survival_time_column,
+        "survival_time_column": survival_time_column if is_survival else "",
         "adjusted_screen": True,
+        "covariate_imputations": 5 if has_missing_conf else 0,
+        "negative_control_columns": neg_ctrl_cols,
+        "context_columns": med_context_cols,
+        "availability_columns": avail_cols,
         "output_dir": str(out_dir),
         "checkpoint_path": str(ckpt_path),
         "literature_cache": str(out_dir / "literature_cache.jsonl"),
@@ -232,14 +254,21 @@ async def _run_pilot(
         ],
         "optional_tables_note": (
             "Attached Share-A cached multimodal stores (ZERO holdout / Share-B access, $0 BQ cost):\n"
-            f"- Primary baseline cohort: `{csv_path.name}` (incident `{target_column}`, survival time `{survival_time_column}`, baseline confounders `{', '.join(confounders)}`).\n"
+            + (
+                f"- Primary baseline cohort: `{csv_path.name}` (incident `{target_column}`, survival time `{survival_time_column}`, baseline confounders `{', '.join(confounders)}`).\n"
+                if is_survival else
+                f"- Primary baseline cohort: `{csv_path.name}` (prospective continuous `{target_column}`, no survival time column, baseline confounders `{', '.join(confounders)}`).\n"
+            )
+            + (f"- Negative control column(s) (ONLY for `run_negative_control_audit`, blocked from EDA/screening): `{', '.join(neg_ctrl_cols)}`.\n" if neg_ctrl_cols else "")
+            + (f"- Baseline medication indicators (available for `run_drug_naive_sensitivity`): `{', '.join(med_context_cols)}`.\n" if med_context_cols else "")
             + (f"- Auxiliary `tables['sleep']` (`sleep_signals_path`): `{sleep_signals_path.name}` (30s sleep-stage Markov transition nights).\n" if sleep_signals_path else "")
-            + (f"- Auxiliary `days_path`: `{day_signals_path.name}` (daily baseline signals).\n" if day_signals_path else "")
+            + (f"- Auxiliary `tables['day']` (`day_signals_path`): `{day_signals_path.name}` (daily baseline signals).\n" if day_signals_path else "")
         ),
     }
     if sleep_signals_path is not None and sleep_signals_path.exists():
         initial_state["sleep_signals_path"] = str(sleep_signals_path)
     if day_signals_path is not None and day_signals_path.exists():
+        initial_state["day_signals_path"] = str(day_signals_path)
         initial_state["days_path"] = str(day_signals_path)
     # Fail-closed Gate M measurement receipt & clinical allowlist binding (REQUIRED before any model call)
     gm_path = csv_path.parent / "gate_m_baseline_receipts.json"
@@ -306,10 +335,15 @@ async def _run_pilot(
     )
 
     omitted_confs = ", ".join(man.get("omitted_baseline_confounders") or ["age", "sex", "bmi", "medications", "device_model"])
+    endpoint_desc = (
+        f"incident `{target_column}` (administrative-censored survival time `{survival_time_column}` <= 2500d, zero fabricated 365d follow-up; "
+        if is_survival else
+        f"prospective continuous `{target_column}` (fixed future horizon, no survival time column; "
+    )
     prompt = (
         f"Run a full, rigorous, falsification-first CoDaS scientific discovery on reused Share-A for "
-        f"incident `{target_column}` (administrative-censored survival time `{survival_time_column}` <= 2500d, "
-        f"zero fabricated 365d follow-up; baseline confounders: {', '.join(confounders)}; "
+        f"{endpoint_desc}"
+        f"baseline confounders: {', '.join(confounders)}; "
         f"NOTE omitted baseline confounders not available in this store: {omitted_confs} — "
         f"explicitly report these omissions and NEVER claim reused Share-A as independent validation or clinical utility). "
         "STRICT SCIENTIFIC & FALSIFICATION RULES:\n"

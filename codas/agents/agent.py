@@ -228,6 +228,8 @@ class FallbackLlm(BaseLlm):
     async def generate_content_async(self, llm_request: LlmRequest, stream: bool = False
                                      ) -> AsyncGenerator[LlmResponse, None]:
         for i, llm in enumerate(self.models):
+            if isinstance(llm, Gemini) or str(getattr(llm, "model", "") or "").strip().lower().startswith("gemini"):
+                model_tiers.assert_gemini_4_only(llm.model)
             use_flex = _can_try_flex(llm.model)
             request = llm_request.model_copy(update={"model": llm.model})
             if use_flex:

@@ -387,11 +387,10 @@ def _build_clinical_covariates(clin_root: Path, anc_idx_map: dict[int, pd.Timest
     q1["has_wgs"] = pd.to_numeric(q1["has_whole_genome_variant"], errors="coerce").fillna(0).astype(int)
     out = q1[["person_id", "age_at_anchor", "sex_female", "has_wgs"]].copy()
 
-    # Merge q6 wear span
-    q6 = q6.drop_duplicates("person_id")[["person_id", "total_activity_days"]].rename(
-        columns={"total_activity_days": "total_fitbit_activity_days"}
-    )
-    out = out.merge(q6, on="person_id", how="left")
+    # NOTE: q6 total_activity_days spans the participant's ENTIRE Fitbit history (including POST-ANCHOR years),
+    # which would cause immortal-time / survivorship leakage if merged into baseline discovery CSVs.
+    # Therefore `total_fitbit_activity_days` is STRICTLY EXCLUDED from all baseline discovery cohorts.
+    _ = q6
 
     # Helper: closest pre-anchor measurement in [-730, 0] days within physiological bounds
     def _closest_baseline(df_m: pd.DataFrame, concept_ids: list[int], lo: float, hi: float, win_days: int, col_name: str) -> pd.DataFrame:
@@ -454,15 +453,18 @@ def _build_clinical_covariates(clin_root: Path, anc_idx_map: dict[int, pd.Timest
     nc_pids = set(q5_m.loc[q5_m["lag"] > 30, "person_id"].astype(np.int64))
     out["neg_ctrl_injury"] = out["person_id"].isin(nc_pids).astype(int)
 
-    # Future HbA1c in [+90, +540] days for longitudinal continuous delta_hba1c_future cohort
+    # Future HbA1c in fixed prospective primary horizon [+90, +365] days (selecting measurement closest to +180d).
+    # CRITICAL LEAKAGE RULE: `future_hba1c` and `dt_hba1c_days` are used ONLY to compute `delta_hba1c_future`
+    # and manifest summary stats; BOTH columns are PHYSICALLY DROPPED before writing the discovery CSV!
     hba_f = q3[q3["measurement_concept_id"].isin([3004410, 3005673, 40758583])].copy()
     hba_f["val"] = pd.to_numeric(hba_f["value_as_number"], errors="coerce")
     hba_f = hba_f[hba_f["val"].between(3.5, 18.0)].copy()
     hba_f["idx_dt"] = pd.to_datetime(hba_f["person_id"].map(anc_idx_map))
     hba_f = hba_f[hba_f["idx_dt"].notna()].copy()
     hba_f["lag"] = (pd.to_datetime(hba_f["measurement_date"]) - hba_f["idx_dt"]).dt.days
-    hba_f = hba_f[hba_f["lag"].between(90, 540)].sort_values(["person_id", "lag"])
-    # Pick closest to 180-365d (first valid measurement >= 90d)
+    hba_f = hba_f[hba_f["lag"].between(90, 365)].copy()
+    hba_f["dist_180"] = (hba_f["lag"] - 180).abs()
+    hba_f = hba_f.sort_values(["person_id", "dist_180", "lag"])
     fut_hba = hba_f.groupby("person_id").agg(future_hba1c=("val", "first"), dt_hba1c_days=("lag", "first")).reset_index()
 
     return out, fut_hba
@@ -540,7 +542,15 @@ def build_full_multimodal_cohorts(b1_root: Path, clin_root: Path, out_root: Path
         sl_path = sub_dir / "share_a_sleep_markov_aux.parquet"
         sl_aux.to_parquet(sl_path, index=False)
 
-        clean_df = sub_df.drop(columns=["person_id", "idx", "last_visit", "death_dt", "prior_n"], errors="ignore")
+        clean_df = sub_df.drop(
+            columns=["person_id", "idx", "last_visit", "death_dt", "prior_n", "future_hba1c", "dt_hba1c_days", "total_fitbit_activity_days"],
+            errors="ignore",
+        )
+        # Hard anti-leakage self-check BEFORE writing CSV
+        _forbidden_leak_prefixes = ("future_", "dt_", "total_fitbit_", "has_specimen_", "min_gain", "min_minus15", "min_plus15", "min_spell", "min_interior")
+        _leaked_cols = [c for c in clean_df.columns if c == "person_id" or c.startswith(_forbidden_leak_prefixes)]
+        if _leaked_cols:
+            raise RuntimeError(f"COHORT BUILD LEAKAGE GUARD FAILED: disallowed column(s) in {csv_name}: {_leaked_cols}")
         # Enforce 0..N-1 sleep_valid_nights exact match
         aux_cnt = sl_aux["row"].value_counts().reindex(range(len(clean_df)), fill_value=0).astype(int).to_numpy()
         clean_df["sleep_valid_nights"] = aux_cnt.astype(float)
@@ -618,6 +628,12 @@ def build_full_multimodal_cohorts(b1_root: Path, clin_root: Path, out_root: Path
                 "baseline_hba1c", "baseline_glucose", "baseline_ldl", "baseline_hdl", "baseline_tg",
                 "baseline_egfr", "baseline_crp", "baseline_wbc",
             ],
+            "primary_complete_confounders": [
+                "age_at_anchor", "sex_female", "baseline_htn", "baseline_cvd", "baseline_ckd",
+                "baseline_copd", "med_any_antihypertensive", "med_statin", "prior_ehr_visits_1y", "wear_valid_days",
+            ],
+            "optional_imputed_confounders": ["baseline_bmi", "baseline_sbp"],
+            "negative_control_columns": ["neg_ctrl_injury"],
             "omitted_baseline_confounders": ["device_model", "diagnosed_osa_indicator", "smoking_alcohol_survey"],
             "covariate_non_null_rates": {
                 c: round(float(clean_df[c].notna().mean()), 4)
@@ -644,9 +660,17 @@ def build_full_multimodal_cohorts(b1_root: Path, clin_root: Path, out_root: Path
         (sub_dir / "gate_m_baseline_receipts.json").write_text(json.dumps(gm, indent=2), encoding="utf-8")
         return {"manifest": manifest, "allowed_n": len(allowed), "failed": failed}
 
-    # --- Cohort 1: Incident T2D (admin-censored <=2500d, ZERO 365d imputation) ---
+    # --- Cohort 1: Incident T2D (admin-censored <=2500d, ZERO 365d imputation, strict prevalent-T2D exclusion) ---
     ADMIN_DAYS = 2500.0
-    t2d_c = full_base[~full_base["person_id"].isin(prev_t2d)].copy()
+    m_prev_dx = full_base["person_id"].isin(prev_t2d)
+    m_prev_med = pd.to_numeric(full_base["med_antidiabetic"], errors="coerce").fillna(0) > 0
+    m_prev_a1c = pd.to_numeric(full_base["baseline_hba1c"], errors="coerce").fillna(0) >= 6.5
+    m_prev_glu = pd.to_numeric(full_base["baseline_glucose"], errors="coerce").fillna(0) >= 200.0
+    n_excl_dx = int(m_prev_dx.sum())
+    n_excl_med_only = int((~m_prev_dx & m_prev_med).sum())
+    n_excl_a1c_only = int((~m_prev_dx & ~m_prev_med & m_prev_a1c).sum())
+    n_excl_glu_only = int((~m_prev_dx & ~m_prev_med & ~m_prev_a1c & m_prev_glu).sum())
+    t2d_c = full_base[~(m_prev_dx | m_prev_med | m_prev_a1c | m_prev_glu)].copy()
     last_v_lag = (pd.to_datetime(t2d_c["last_visit"]) - pd.to_datetime(t2d_c["idx"])).dt.days
     death_lag = (pd.to_datetime(t2d_c["death_dt"]) - pd.to_datetime(t2d_c["idx"])).dt.days
     obs_censor = pd.concat([last_v_lag, death_lag], axis=1).min(axis=1, skipna=True)
@@ -663,16 +687,31 @@ def build_full_multimodal_cohorts(b1_root: Path, clin_root: Path, out_root: Path
     t2d_c["followup_days"] = raw_t.clip(upper=ADMIN_DAYS)
     res_t2d = _finalize_cohort(
         t2d_c, out_root / "t2d_full", "share_a_full_multimodal_t2d.csv", "incident_t2d",
-        {"n_events": int(t2d_c["incident_t2d"].sum()), "n_admin_censored_events": n_admin_cens, "n_dropped_unobserved_followup": n_drop_unobs},
+        {
+            "n_events": int(t2d_c["incident_t2d"].sum()),
+            "n_admin_censored_events": n_admin_cens,
+            "n_dropped_unobserved_followup": n_drop_unobs,
+            "n_excluded_prev_dx_t2d": n_excl_dx,
+            "n_excluded_baseline_antidiabetic": n_excl_med_only,
+            "n_excluded_baseline_hba1c_ge_6_5": n_excl_a1c_only,
+            "n_excluded_baseline_glucose_ge_200": n_excl_glu_only,
+        },
     )
 
-    # --- Cohort 2: Prospective Continuous delta_hba1c_future ([+90, +540d] minus baseline_hba1c) ---
+    # --- Cohort 2: Prospective Continuous delta_hba1c_future (fixed [+90, +365d] closest-to-180d minus baseline_hba1c) ---
     hba_c = full_base.merge(fut_hba, on="person_id", how="inner")
     hba_c = hba_c[hba_c["baseline_hba1c"].notna() & hba_c["future_hba1c"].notna()].copy()
     hba_c["delta_hba1c_future"] = hba_c["future_hba1c"] - hba_c["baseline_hba1c"]
+    dt_vals = hba_c["dt_hba1c_days"].to_numpy(dtype=float) if len(hba_c) else np.array([], dtype=float)
     res_hba = _finalize_cohort(
         hba_c, out_root / "hba1c_longitudinal", "share_a_full_longitudinal_hba1c.csv", "delta_hba1c_future",
-        {"median_dt_hba1c_days": round(float(hba_c["dt_hba1c_days"].median()), 1) if len(hba_c) else None},
+        {
+            "endpoint_type": "continuous",
+            "horizon_window_days": [90, 365],
+            "target_horizon_days": 180,
+            "median_dt_hba1c_days": round(float(np.median(dt_vals)), 1) if len(dt_vals) else None,
+            "iqr_dt_hba1c_days": [round(float(np.percentile(dt_vals, 25)), 1), round(float(np.percentile(dt_vals, 75)), 1)] if len(dt_vals) else None,
+        },
     )
 
     return {

@@ -75,12 +75,20 @@ def inspect_plot_with_vision(
             "visual_summary": str(vis.get("summary") or json.dumps(vis, default=str)[:400]) if isinstance(vis, dict) else str(vis)[:400],
         }
 
+    from codas.core import model_tiers
+
+    # Enforce strict Gemini-4-only policy BEFORE offline check or try/except so violations ALWAYS raise loudly.
+    mdl = model_tiers.assert_gemini_4_only(
+        model or os.getenv("CODAS_VISION_MODEL") or model_tiers.model("frontier")
+    )
+
     enabled = os.getenv("CODAS_ENABLE_VISION_PLOTS", "1").strip().lower() not in ("0", "false", "no")
     if not enabled or os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").strip().upper() != "TRUE":
         return {
             "filename": png_path.name,
             "integrity": integrity,
             "vision_used": False,
+            "model": mdl,
             "visual_summary": f"PNG verified ({integrity['width']}x{integrity['height']}, std={integrity.get('pixel_std')}); vision API disabled/offline.",
         }
 
@@ -92,7 +100,6 @@ def inspect_plot_with_vision(
             vertexai=True,
             location=os.environ.get("GOOGLE_CLOUD_LOCATION", "global"),
         )
-        mdl = model or os.getenv("CODAS_VISION_MODEL", "gemini-3.1-pro-preview")
         prompt = (
             "You are a senior biostatistician and biomarker discovery PI inspecting an OUTCOME-BLIND exploratory plot. "
             "Strictly do NOT invent numbers not visible in the figure. Return STRICT JSON with keys:\n"

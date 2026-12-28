@@ -31,8 +31,27 @@ CANDIDATES: dict[str, tuple[str, ...]] = {
     "frontier": ("gemini-4-carbon", "gemini-4-neon", "gemini-helium"),
     "reasoning": ("gemini-4-neon", "gemini-4-carbon", "gemini-helium"),
     "fast": ("gemini-helium", "gemini-4-hydrogen", "gemini-4-neon"),
-    "lite": ("gemini-4-hydrogen", "gemini-helium", "gemini-3.5-flash-lite"),
+    "lite": ("gemini-4-hydrogen", "gemini-helium"),
 }
+# Strict Gemini-4-only policy: ONLY Gemini 4 generation models are allowed to execute.
+GEMINI_4_ALLOWED_PREFIXES: tuple[str, ...] = ("gemini-4-", "gemini-helium")
+
+
+def is_gemini_4_family(model_id: str | None) -> bool:
+    """True iff ``model_id`` belongs to the Gemini 4 generation (``gemini-4-*`` or ``gemini-helium``)."""
+    name = str(model_id or "").strip().split("/")[-1].lower()
+    return any(name == p or name.startswith(p) for p in GEMINI_4_ALLOWED_PREFIXES)
+
+
+def assert_gemini_4_only(model_id: str | None) -> str:
+    """Fail-closed runtime guard forbidding any pre-Gemini-4 model execution."""
+    name = str(model_id or "").strip()
+    if not is_gemini_4_family(name):
+        raise ValueError(
+            f"GEMINI-4-ONLY POLICY VIOLATION: model {name!r} is below Gemini 4 and strictly forbidden. "
+            "Use Gemini 4 family models only (gemini-4-carbon, gemini-4-neon, gemini-helium, gemini-4-hydrogen)."
+        )
+    return name
 ENV = {
     "frontier": "CODAS_GEMINI_FRONTIER_MODEL",
     "reasoning": "CODAS_GEMINI_REASONING_MODEL",
@@ -95,18 +114,18 @@ LOGGER = logging.getLogger("codas.models")
 
 
 def current(model_id: str) -> str:
-    """``model_id``, or its successor when it is superseded."""
+    """``model_id``, upgraded if it is a legacy alias, and strictly verified as Gemini 4 family."""
     name = model_id.strip()
     successor = SUPERSEDED.get(name.split("/")[-1])
     if successor:
         LOGGER.warning("model %s is superseded; using %s", name, successor)
-        return successor
-    return name
+        return assert_gemini_4_only(successor)
+    return assert_gemini_4_only(name)
 
 
 def model(tier: str) -> str:
-    """The model id serving ``tier``."""
-    return current(os.getenv("CODAS_GEMINI_MODEL") or os.getenv(ENV[tier]) or CANDIDATES[tier][0])
+    """The Gemini-4-family model id serving ``tier``."""
+    return assert_gemini_4_only(current(os.getenv("CODAS_GEMINI_MODEL") or os.getenv(ENV[tier]) or CANDIDATES[tier][0]))
 
 
 class _ModelsProxy(dict):
