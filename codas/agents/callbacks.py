@@ -377,6 +377,66 @@ def after_tool_logger(
     return sanitize_tool_response(enriched if enriched is not None else tool_response)
 
 
+def make_after_model_tool_guard(allowed_tools: set[str]):
+    """Build an ADK ``after_model_callback`` that intercepts hallucinated or malformed function-call names
+    BEFORE ADK's ``functions._get_tool`` can raise an unhandled ``ValueError`` and abort a multi-hour run."""
+    clean_allowed = {str(t).strip() for t in allowed_tools if str(t).strip()}
+    allowed_sorted = sorted(clean_allowed)
+
+    def _guard(callback_context: Any, llm_response: Any) -> Any:
+        content = getattr(llm_response, "content", None)
+        parts = list(getattr(content, "parts", None) or [])
+        if not parts:
+            return None
+        changed = False
+        new_parts = []
+        bad_names: list[str] = []
+        for part in parts:
+            fc = getattr(part, "function_call", None)
+            if fc is None:
+                new_parts.append(part)
+                continue
+            raw_name = str(getattr(fc, "name", "") or "")
+            if raw_name in clean_allowed:
+                new_parts.append(part)
+                continue
+            # Repair harmless trailing punctuation/whitespace if it uniquely matches an allowed tool
+            norm = raw_name.strip().rstrip(":.,;() ")
+            if norm in clean_allowed:
+                try:
+                    fc.name = norm
+                    new_parts.append(part)
+                    changed = True
+                    LOGGER.warning("Repaired malformed tool call name %r -> %r", raw_name, norm)
+                    continue
+                except Exception:  # noqa: BLE001
+                    pass
+            # Strip unknown/hallucinated tool call so ADK does not crash; replace with guidance text
+            bad_names.append(raw_name)
+            changed = True
+            LOGGER.warning(
+                "Stripped hallucinated tool call %r (allowed=%s) to prevent ADK ValueError crash",
+                raw_name, allowed_sorted,
+            )
+        if not changed:
+            return None
+        if bad_names:
+            from google.genai import types as _gtypes
+            new_parts.append(_gtypes.Part(
+                text=(
+                    f"[Tool-name guardrail: ignored unregistered tool call(s) {bad_names}. "
+                    f"Use ONLY registered tools: {', '.join(allowed_sorted)}.]"
+                )
+            ))
+        try:
+            return llm_response.model_copy(update={"content": content.model_copy(update={"parts": new_parts})})
+        except Exception:  # noqa: BLE001
+            content.parts = new_parts
+            return llm_response
+
+    return _guard
+
+
 def remember_goal(callback_context: Any) -> None:
     """Keep the user's task in memory: later agents see only their own turn plus memory, not the
     conversation, so the goal is read from there ({goal?})."""

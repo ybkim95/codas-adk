@@ -374,10 +374,13 @@ class ArtifactRunner(BaseAgent):
         state = ctx.session.state
         fs = state.get("fact_sheet") or {}
         rounds = state.get("rounds") or []
+        archived_cycles = state.get("archived_pivot_cycles") or []
+        total_rounds_all = sum(int(c.get("rounds_count") or 0) for c in archived_cycles if isinstance(c, dict)) + len(rounds)
         last = rounds[-1] if rounds else {}
         lines = [
             f"### Grounded Discovery Artifacts ({fs.get('target_column', state.get('target_column', 'target'))})",
-            f"- Rows: {fs.get('rows', 'n/a')}, Rounds: {len(rounds)}, Validated: {last.get('validated_count', 0)}",
+            f"- Rows: {fs.get('rows', 'n/a')}, Rounds (current cycle): {len(rounds)}, Total rounds (all cycles): {total_rounds_all}, "
+            f"Macro pivots: {int(state.get('macro_pivot_count') or 0)}, Validated: {last.get('validated_count', 0)}",
             f"- Held-out ML: {last.get('ml_metric_name', 'n/a')} = {last.get('ml_metric_value', 'n/a')} "
             f"(above chance: {last.get('ml_above_chance', 'n/a')})",
             "",
@@ -849,18 +852,31 @@ class CandidateDebate(BaseAgent):
     async def _run_async_impl(self, ctx: Any) -> AsyncGenerator[Event, None]:
         parent_state = dict(ctx.session.state)
         raw_candidates = debate_candidates(parent_state, DEBATE_CANDIDATES)
-        if not raw_candidates:
-            return
-        # Under fail-closed Gate M, auto-concede disallowed/unverified candidates instead of wasting 3-agent debate calls
+        # Under fail-closed Gate M, auto-concede disallowed/unverified candidates (including any
+        # disallowed validated/conditional entries in latest_report) with 0 LLM calls while keeping
+        # all real debate slots for Gate-M verified candidates.
         auto_conceded: list[dict[str, Any]] = []
         candidates: list[dict[str, Any]] = []
         if bool(parent_state.get("enforce_gate_m_allowlist")):
             allowed_set = set(parent_state.get("allowed_clinical_features") or [])
+            seen_ac: set[str] = set()
             for cand in raw_candidates:
                 feat = str(cand.get("feature") or "")
                 if feat in allowed_set:
                     candidates.append(cand)
-                else:
+                elif feat and feat not in seen_ac:
+                    seen_ac.add(feat)
+                    auto_conceded.append({
+                        "feature": feat,
+                        "verdict": "concede",
+                        "reason": f"Auto-conceded before debate: {feat!r} is not in Gate-M verified allowed_clinical_features.",
+                        "evidence": "BLOCKED_GATE_M",
+                        "confidence": "high",
+                    })
+            for rep_c in (parent_state.get("latest_report") or {}).get("candidates") or []:
+                feat = str(rep_c.get("feature") or "")
+                if rep_c.get("verdict") in {"validated", "conditional"} and feat and feat not in allowed_set and feat not in seen_ac:
+                    seen_ac.add(feat)
                     auto_conceded.append({
                         "feature": feat,
                         "verdict": "concede",
@@ -870,6 +886,8 @@ class CandidateDebate(BaseAgent):
                     })
         else:
             candidates = raw_candidates
+        if not raw_candidates and not auto_conceded:
+            return
         if auto_conceded and not candidates:
             existing_debates = list(parent_state.get("candidate_debates") or []) + auto_conceded
             yield Event(
@@ -1599,8 +1617,14 @@ class MacroPivotGate(BaseAgent):
             if latest_val > 0 or pivot_idx >= max_p:
                 break
 
-            # All hypotheses falsified / 0 validated -> lock negative_result_memory & pivot to new domain
+            # All hypotheses falsified / 0 validated -> archive cycle history, lock negative_result_memory & pivot
             prev_hyps = [str(h.get("feature") or "") for h in (st.get("a_priori_hypotheses") or []) if isinstance(h, dict) and h.get("feature")]
+            archived = list(st.get("archived_pivot_cycles") or [])
+            archived.append({
+                "pivot_cycle": pivot_idx,
+                "rounds_count": len(rounds),
+                "a_priori_features": prev_hyps,
+            })
             neg_mem = list(st.get("negative_result_memory") or [])
             neg_mem.append({
                 "pivot_cycle": pivot_idx,
@@ -1608,6 +1632,7 @@ class MacroPivotGate(BaseAgent):
                 "reason": "Zero validated candidates survived Phase B falsification; pivoting to orthogonal domain.",
             })
             pivot_delta = {
+                "archived_pivot_cycles": archived,
                 "negative_result_memory": neg_mem,
                 "macro_pivot_count": pivot_idx + 1,
                 "macro_pivot_triggered": True,

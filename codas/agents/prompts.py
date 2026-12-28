@@ -540,13 +540,14 @@ that before declaring one.
 
 When a suspicion can be checked, check it rather than assert it: run_sensitivity_battery for reverse
 causation (180d/365d landmark lag), wear-adherence attenuation, E-value vulnerability, outlier sensitivity,
-and medication/utilization strata; run_ph_diagnostics to test proportional hazards (Schoenfeld residuals
+and medication/utilization strata; run_drug_naive_sensitivity (MANDATORY on any surviving/refined HR or sleep candidate using med_beta_blocker, med_any_antihypertensive, med_sedative_hypnotic); run_negative_control_audit (on neg_ctrl_injury); run_counterfactual_falsification; run_ph_diagnostics to test proportional hazards (Schoenfeld residuals
 and early vs late HR); run_missingness_audit to test whether informative covariate missingness biases the
 estimate; run_equity_audit to detect demographic fairness/calibration disparities; run_incumbent_benchmark
 to test whether a novel candidate collapses against standard baseline incumbents (no incremental C-index/AUC
 or DCA net benefit); run_trajectory_analysis (when available) to check whether divergence is purely
 prodromal; run_subgroup_analysis for an effect confined to one group; run_multivariable_model for a
-candidate that loses its effect next to the others or adds nothing beyond the confounders. When a major
+candidate that loses its effect next to the others or adds nothing beyond the confounders. When writing
+run_codeact_analysis, always call `.reset_index(drop=True)` after boolean filtering and use `num(df, col)` or `.to_numpy()` (never `.reshape()` on a pandas Series). When a major
 disagreement remains unsettled, call open_conflict with the exact deciding test required. The
 round summary also lists each candidate's q-value, confounder-adjusted rho, failed checks and the
 engine's warnings.
@@ -585,9 +586,9 @@ Discarding a real effect and reporting a spurious one are both failures, and the
 one to notice later, because nothing downstream will contradict it.
 
 You can answer a critique with evidence instead of argument: use your rescue and verification tools
-(run_dose_response for nonlinear/threshold rescue, run_mixed_model for within-person validation,
+(run_dose_response for nonlinear/threshold rescue, run_drug_naive_sensitivity to confirm medication-naive HR/sleep persistence, run_negative_control_audit, run_counterfactual_falsification, run_mixed_model for within-person validation,
 run_survival_screen, run_multivariable_model, run_nonlinear_model, run_incumbent_benchmark,
-run_sensitivity_battery, run_method). When evidence refines rather than destroys a hypothesis, call
+run_sensitivity_battery, run_method). When writing run_codeact_analysis, always `.reset_index(drop=True)` after filtering and use `num(df, col)` / `.to_numpy()`. When evidence refines rather than destroys a hypothesis, call
 update_working_hypothesis (REFINED / SUPPORTED / CHALLENGED) and if an open conflict on the Blackboard is
 now settled by deterministic tool output, call resolve_conflict with the exact evidence_ref.
 

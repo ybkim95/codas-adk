@@ -50,9 +50,9 @@ _FORBIDDEN_NAMES = frozenset({
     "shutil", "pickle", "marshal", "ctypes", "importlib", "builtins",
 })
 _INTERNAL_IMPORT_ALLOWLIST = frozenset({
-    "numpy", "pandas", "scipy", "math", "re", "warnings", "collections", "itertools", "functools",
+    "numpy", "pandas", "scipy", "sklearn", "math", "re", "warnings", "collections", "itertools", "functools",
     "operator", "datetime", "decimal", "typing", "numbers", "bisect", "heapq", "statistics",
-    "bottleneck", "numexpr", "dateutil", "pytz", "zoneinfo", "tzdata", "_strptime",
+    "bottleneck", "numexpr", "dateutil", "pytz", "zoneinfo", "tzdata", "_strptime", "threadpoolctl", "joblib",
 })
 
 
@@ -72,10 +72,13 @@ _SAFE_BUILTINS: dict[str, Any] = {
     "float": float, "int": int, "isinstance": isinstance, "len": len, "list": list, "max": max,
     "min": min, "pow": pow, "range": range, "round": round, "set": set, "sorted": sorted,
     "str": str, "sum": sum, "tuple": tuple, "zip": zip, "True": True, "False": False, "None": None,
+    "Exception": Exception, "ValueError": ValueError, "TypeError": TypeError, "KeyError": KeyError,
+    "IndexError": IndexError, "ZeroDivisionError": ZeroDivisionError, "RuntimeError": RuntimeError,
+    "FloatingPointError": FloatingPointError,
 }
 _DISALLOWED_NODES = (ast.Global, ast.Nonlocal, ast.ClassDef, ast.AsyncFunctionDef,
                      ast.AsyncFor, ast.AsyncWith, ast.With, ast.Delete, ast.Await, ast.Yield, ast.YieldFrom)
-_USER_IMPORT_ALLOWLIST = frozenset({"numpy", "pandas", "math", "scipy", "statistics", "collections", "itertools", "functools"})
+_USER_IMPORT_ALLOWLIST = frozenset({"numpy", "pandas", "math", "scipy", "sklearn", "statistics", "collections", "itertools", "functools"})
 _USER_EDA_IMPORT_ALLOWLIST = _USER_IMPORT_ALLOWLIST | frozenset({"matplotlib"})
 
 
@@ -820,7 +823,7 @@ def _exec_analysis_in_namespace(code: str, df: pd.DataFrame) -> dict[str, Any]:
     fn = env.get("analyze")
     if not callable(fn):
         raise SandboxError("analyze is not callable")
-    raw = fn(df.copy())
+    raw = fn(df.reset_index(drop=True).copy())
     if not isinstance(raw, dict):
         raise SandboxError(f"analyze(df) must return a dict of aggregate metrics, got {type(raw).__name__}")
     return _sanitize_aggregate_output(raw)

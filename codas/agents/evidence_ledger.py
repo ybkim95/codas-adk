@@ -284,8 +284,26 @@ def build_ledger(state: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], list
                 "judge": d.get("judge", "candidate_judge"),
             }
 
+    # 6. Deterministic CodeAct receipts (surfaced so report_agent & report_reviewer share identical ANL numbers)
+    codeact_receipts: list[dict[str, Any]] = []
+    for rec in state.get("analyses") or []:
+        if str(rec.get("tool") or "") != "codeact_analysis":
+            continue
+        res = rec.get("result") or {}
+        if not isinstance(res, dict) or "error" in res or not isinstance(res.get("metrics"), dict):
+            continue
+        aid = str(rec.get("analysis_id") or res.get("analysis_id") or "").strip()
+        if not aid:
+            continue
+        import json as _json
+        codeact_receipts.append({
+            "analysis_id": aid,
+            "name": str(res.get("name") or (rec.get("args") or {}).get("name") or "")[:50],
+            "metrics_compact": _json.dumps(res["metrics"], default=str)[:260],
+        })
+
     flags = audit_consistency(ledger)
-    board = format_board(ledger, flags)
+    board = format_board(ledger, flags, codeact_receipts=codeact_receipts)
     return ledger, flags, board
 
 
@@ -367,9 +385,14 @@ def audit_consistency(ledger: dict[str, dict[str, Any]]) -> list[dict[str, Any]]
     return flags
 
 
-def format_board(ledger: dict[str, dict[str, Any]], flags: list[dict[str, Any]]) -> str:
-    """Compact lossless Markdown evidence board for agent prompts (covers ALL candidates & ALL checks)."""
-    if not ledger:
+def format_board(
+    ledger: dict[str, dict[str, Any]],
+    flags: list[dict[str, Any]],
+    *,
+    codeact_receipts: list[dict[str, Any]] | None = None,
+) -> str:
+    """Compact lossless Markdown evidence board for agent prompts (covers ALL candidates, checks, & CodeAct receipts)."""
+    if not ledger and not codeact_receipts:
         return "No candidate evidence recorded yet."
     lines = [
         "| feature | fam/orig | verdict | screen/surv | mv | d_incumbent / DCA | E-val(CI) | lag365 / traj | within-p | debate |",
@@ -398,4 +421,8 @@ def format_board(ledger: dict[str, dict[str, Any]], flags: list[dict[str, Any]])
         lines += ["", "Automated cross-check consistency flags (MUST be addressed or disclosed):"]
         for fl in flags[:15]:
             lines.append(f"- [{fl['kind']}] {fl['feature']}: {fl['detail']}")
+    if codeact_receipts:
+        lines += ["", "Verified CodeAct Receipts (deterministic ANL-IDs for exact reporting & review):"]
+        for cr in codeact_receipts[-25:]:
+            lines.append(f"- [{cr['analysis_id']}] `{cr['name']}`: {cr['metrics_compact']}")
     return "\n".join(lines)

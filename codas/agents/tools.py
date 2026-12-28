@@ -1119,7 +1119,10 @@ def run_discovery_round(tool_context: ToolContext, csv_path: str = "", target_co
 
     rounds: list[dict[str, Any]] = list(tool_context.state.get("rounds") or [])
     round_index = len(rounds)
-    ratio_features = min(_RATIO_FEATURES_BASE + _RATIO_FEATURES_STEP * round_index, _RATIO_FEATURES_MAX)
+    gm_active = _gate_m_allowlist_active(tool_context.state)
+    # Under fail-closed Gate M, disable brute-force pairwise A_over_B ratio generation (which creates
+    # unverified ratios that are immediately blocked downstream and crowd out legitimate candidates).
+    ratio_features = 0 if gm_active else min(_RATIO_FEATURES_BASE + _RATIO_FEATURES_STEP * round_index, _RATIO_FEATURES_MAX)
     top_k = _TOPK_BASE + _TOPK_STEP * round_index
     staged_resamples = os.getenv("CODAS_STAGED_RESAMPLES", "0").strip().lower() in ("1", "true", "yes", "on")
     round_limit = int(tool_context.state.get("round_limit") or 0)
@@ -1130,7 +1133,16 @@ def run_discovery_round(tool_context: ToolContext, csv_path: str = "", target_co
     )
 
     excluded_for_round = list(tool_context.state.get("excluded_columns") or [])
-    if _gate_m_allowlist_active(tool_context.state):
+    # On MacroPivot Cycle >= 1, exclude previously falsified features from negative_result_memory unless
+    # explicitly re-registered in the current cycle's a_priori_hypotheses (forces genuinely orthogonal search).
+    active_ap = {str(h.get("feature") or "").strip() for h in (tool_context.state.get("a_priori_hypotheses") or []) if isinstance(h, dict)}
+    for nm in (tool_context.state.get("negative_result_memory") or []):
+        if isinstance(nm, dict):
+            for ff in (nm.get("falsified_features") or []):
+                fs = str(ff or "").strip()
+                if fs and fs not in active_ap and fs not in excluded_for_round:
+                    excluded_for_round.append(fs)
+    if gm_active:
         allowed_gm = _verified_allowed_features(tool_context.state)
         hdr_cols_all = list(pd.read_csv(path, nrows=0).columns)
         keep_non_cand = {
@@ -3689,6 +3701,11 @@ def debate_candidates(state: dict[str, Any], cap: int = 5) -> list[dict[str, Any
     report = state.get("latest_report") or {}
     summary = {c.get("feature"): c for c in ((state.get("rounds") or [{}])[-1].get("passing_candidates") or [])}
     survival = bool(str(state.get("survival_time_column") or "").strip())
+    gm_active = _gate_m_allowlist_active(state)
+    allowed_gm = _verified_allowed_features(state) if gm_active else set()
+
+    def _is_eligible(feat: str) -> bool:
+        return bool(feat) and (not gm_active or feat in allowed_gm)
 
     def _strength(c: dict[str, Any]) -> float:
         screen = c.get("screen") or {}
@@ -3698,31 +3715,70 @@ def debate_candidates(state: dict[str, Any], cap: int = 5) -> list[dict[str, Any
                 return abs(math.log(eff))
         return abs(float(c.get("rho") or 0))
 
-    chosen = sorted((c for c in report.get("candidates") or [] if c.get("verdict") in {"validated", "conditional"}),
-                    key=lambda c: -_strength(c))[:cap]
-    seen_feats = {c.get("feature") for c in chosen}
+    rep_by_feat = {c.get("feature"): c for c in (report.get("candidates") or []) if c.get("feature")}
+    chosen: list[dict[str, Any]] = []
+    seen_feats: set[str] = set()
+
+    # 1. Prioritize SUPPORTED / REFINED working hypotheses by highest confidence FIRST (so Cycle-1
+    #    MacroPivot winners like nocturnal_rhr_bpm are NEVER crowded out by Cycle-0 nulls or blocked ratios).
+    wh_list = [h for h in (state.get("working_hypotheses") or []) if isinstance(h, dict)]
+    strong_wh = sorted(
+        (h for h in wh_list if h.get("status") in ("SUPPORTED", "REFINED")),
+        key=lambda h: (-float(h.get("confidence") or 0.0), str(h.get("feature") or "")),
+    )
+    for h in strong_wh:
+        fn = str(h.get("refined_feature") or h.get("feature") or "").strip()
+        if not _is_eligible(fn) or fn in seen_feats:
+            continue
+        base_c = rep_by_feat.get(fn) or {"feature": fn, "rho": None, "verdict": f"working:{h.get('status')}", "q_value": None}
+        chosen.append(base_c)
+        seen_feats.add(fn)
+        if len(chosen) >= cap:
+            break
+
+    # 2. Next add validated / conditional candidates from latest_report (Gate-M verified only when active)
     if len(chosen) < cap:
-        wh_map = {h.get("feature"): h for h in (state.get("working_hypotheses") or []) if h.get("feature")}
-        for c in sorted(report.get("candidates") or [], key=lambda c: -_strength(c)):
-            fn = c.get("feature")
-            if not fn or fn in seen_feats:
+        for c in sorted((c for c in report.get("candidates") or [] if c.get("verdict") in {"validated", "conditional"}),
+                        key=lambda c: -_strength(c)):
+            fn = str(c.get("feature") or "").strip()
+            if not _is_eligible(fn) or fn in seen_feats:
                 continue
-            wh = wh_map.get(fn) or {}
-            if wh.get("origin") == "a_priori" and wh.get("status") in ("SUPPORTED", "REFINED", "CHALLENGED"):
-                chosen.append(c)
-                seen_feats.add(fn)
+            chosen.append(c)
+            seen_feats.add(fn)
             if len(chosen) >= cap:
                 break
-        if len(chosen) < cap:
-            for h in (state.get("working_hypotheses") or []):
-                fn = h.get("refined_feature") or h.get("feature")
-                if not fn or fn in seen_feats:
-                    continue
-                if h.get("status") in ("SUPPORTED", "REFINED", "CHALLENGED"):
-                    chosen.append({"feature": fn, "rho": None, "verdict": f"working:{h.get('status')}", "q_value": None})
-                    seen_feats.add(fn)
-                if len(chosen) >= cap:
-                    break
+
+    # 3. Next add active (latest-cycle) a_priori hypotheses not already falsified
+    if len(chosen) < cap:
+        wh_map = {str(h.get("feature") or ""): h for h in wh_list if h.get("feature")}
+        for ap in (state.get("a_priori_hypotheses") or []):
+            fn = str(ap.get("feature") or "").strip() if isinstance(ap, dict) else ""
+            if not _is_eligible(fn) or fn in seen_feats:
+                continue
+            wh = wh_map.get(fn) or {}
+            if wh.get("status") in ("FALSIFIED", "CONCEDED"):
+                continue
+            base_c = rep_by_feat.get(fn) or {"feature": fn, "rho": None, "verdict": f"working:{wh.get('status') or 'UNDER_TEST'}", "q_value": None}
+            chosen.append(base_c)
+            seen_feats.add(fn)
+            if len(chosen) >= cap:
+                break
+
+    # 4. Fill any remaining slots with CHALLENGED working hypotheses (highest confidence first)
+    if len(chosen) < cap:
+        chal_wh = sorted(
+            (h for h in wh_list if h.get("status") == "CHALLENGED"),
+            key=lambda h: (-float(h.get("confidence") or 0.0), str(h.get("feature") or "")),
+        )
+        for h in chal_wh:
+            fn = str(h.get("refined_feature") or h.get("feature") or "").strip()
+            if not _is_eligible(fn) or fn in seen_feats:
+                continue
+            base_c = rep_by_feat.get(fn) or {"feature": fn, "rho": None, "verdict": "working:CHALLENGED", "q_value": None}
+            chosen.append(base_c)
+            seen_feats.add(fn)
+            if len(chosen) >= cap:
+                break
     out = []
     for c in chosen:
         name = c.get("feature")

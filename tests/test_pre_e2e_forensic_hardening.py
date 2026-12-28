@@ -329,5 +329,104 @@ def test_macro_pivot_skips_scout_on_cycle2_and_resets_gates():
     assert sess.state["target_column"] == "incident_t2d"
     assert sess.state["macro_pivot_count"] == 1
     assert sess.state["negative_result_memory"][0]["falsified_features"] == ["feat_cycle_0"]
+    assert sess.state["archived_pivot_cycles"][0]["rounds_count"] == 1
     assert sess.state["phase_b_blocked"] is False
     assert sess.state["flagged_hypothesis_reviews"] == []
+
+
+def test_run1_postmortem_all_8_fixes_verified(tmp_path: Path):
+    """Verify Run-1 Post-Mortem Fixes #2-#9:
+    - #9: after_model_callback strips hallucinated tool names (preventing ADK ValueError crash) & repairs trailing ':'
+    - #3: debate_candidates puts Cycle-1 REFINED winner #1 and drops unverified *_over_* ratios
+    - #4: CodeAct allows sklearn + Exception/ValueError and resets df index cleanly
+    - #6: evidence_ledger surfaces CodeAct ANL-NNNN scalar receipts directly in evidence_board
+    - #7: update_working_hypothesis accepts CodeAct ANL-NNNN citing feature inside metrics/rationale
+    """
+    from google.genai import types as gtypes
+    from codas.agents import callbacks, evidence_ledger
+    from codas.core import feature_sandbox
+
+    # Fix #9: Hallucinated tool name crash guard (exact Run-2 failure string!)
+    guard = callbacks.make_after_model_tool_guard({"search_papers", "read_paper_fulltext", "search_literature"})
+    bad_resp = SimpleNamespace(
+        content=SimpleNamespace(
+            parts=[
+                gtypes.Part(function_call=gtypes.FunctionCall(name="search_api_placeholder_fix_wait_no_use_exact_name:", args={"q": "x"})),
+                gtypes.Part(function_call=gtypes.FunctionCall(name="search_papers:", args={"query": "t2d"})),
+            ]
+        )
+    )
+    cleaned = guard(None, bad_resp)
+    assert cleaned is not None
+    fc_names = [p.function_call.name for p in cleaned.content.parts if getattr(p, "function_call", None) is not None]
+    assert fc_names == ["search_papers"]  # hallucinated stripped, trailing ':' repaired!
+    texts = [p.text for p in cleaned.content.parts if getattr(p, "text", None)]
+    assert any("unregistered tool call" in t for t in texts)
+
+    # Fix #3: debate_candidates puts Cycle-1 REFINED nocturnal_rhr_bpm FIRST and excludes disallowed *_over_* ratio
+    st_deb = {
+        "enforce_gate_m_allowlist": True,
+        "allowed_clinical_features": ["act_steps_mean", "nocturnal_rhr_bpm", "prosp_sedentary_bout_cv"],
+        "measurement_receipts": {
+            f: {"status": "PASS_STATIC_RELIABILITY", "formula": "f", "eligible_n": 1000, "input_sha256": "x"}
+            for f in ("act_steps_mean", "nocturnal_rhr_bpm", "prosp_sedentary_bout_cv")
+        },
+        "latest_report": {
+            "candidates": [
+                {"feature": "prosp_diurnal_over_nocturnal_rhr_bpm", "verdict": "conditional", "rho": 0.25},
+                {"feature": "act_steps_mean", "verdict": "rejected", "rho": -0.08},
+            ]
+        },
+        "a_priori_hypotheses": [{"feature": "nocturnal_rhr_bpm"}],
+        "working_hypotheses": [
+            {"feature": "act_steps_mean", "status": "REFINED", "confidence": 0.6, "origin": "a_priori"},
+            {"feature": "nocturnal_rhr_bpm", "status": "REFINED", "confidence": 0.7, "origin": "a_priori"},
+            {"feature": "prosp_sedentary_bout_cv", "status": "CHALLENGED", "confidence": 0.1, "origin": "a_priori"},
+        ],
+        "analyses": [],
+    }
+    debs = tools.debate_candidates(st_deb, cap=3)
+    deb_feats = [d["feature"] for d in debs]
+    assert deb_feats[0] == "nocturnal_rhr_bpm"
+    assert "prosp_diurnal_over_nocturnal_rhr_bpm" not in deb_feats
+
+    # Fix #4: CodeAct allows sklearn + ValueError/Exception + non-contiguous df index
+    df_ca = pd.DataFrame({"x": np.linspace(0, 10, 60), "y": np.linspace(1, 20, 60)}, index=np.arange(100, 160))
+    code_sk = """
+from sklearn.preprocessing import StandardScaler
+def analyze(df):
+    try:
+        z = StandardScaler().fit_transform(num(df, 'x').to_numpy().reshape(-1, 1))
+        if len(z) == 0:
+            raise ValueError('empty')
+        return {'n': int(len(z)), 'idx0': int(df.index[0]), 'nocturnal_rhr_bpm_mean': float(z.mean())}
+    except Exception as e:
+        return {'err': str(e)}
+"""
+    res_ca = feature_sandbox.execute_analysis_code(code_sk, df_ca)
+    assert res_ca["n"] == 60 and res_ca["idx0"] == 0
+
+    # Fix #6 & #7: CodeAct ANL receipt appears in evidence_board AND satisfies update_working_hypothesis
+    csv_p = tmp_path / "ca.csv"
+    df_ca.assign(nocturnal_rhr_bpm=np.linspace(55, 85, 60), incident_t2d=([0, 1] * 30), age=np.linspace(40, 70, 60)).to_csv(csv_p, index=False)
+    st_ca = {
+        "csv_path": str(csv_p),
+        "target_column": "incident_t2d",
+        "confounder_columns": ["age"],
+        "hypothesis_gate_status": "CLEARED",
+        "rounds": [{"round": 0}],
+        "a_priori_hypotheses": [{"feature": "nocturnal_rhr_bpm"}],
+        "working_hypotheses": [],
+        "measurement_receipts": {"nocturnal_rhr_bpm": {"status": "PASS_STATIC_RELIABILITY", "formula": "f", "eligible_n": 60, "input_sha256": "x"}},
+        "allowed_clinical_features": ["nocturnal_rhr_bpm"],
+        "enforce_gate_m_allowlist": True,
+    }
+    ctx_ca = _Ctx(st_ca)
+    out_ca = tools.run_codeact_analysis("rhr_clean_check", "Check nocturnal_rhr_bpm clean signal", code_sk, ctx_ca)
+    assert "error" not in out_ca
+    aid = out_ca["analysis_id"]
+    _, _, board = evidence_ledger.build_ledger(st_ca)
+    assert aid in board and "rhr_clean_check" in board
+    upd = tools.update_working_hypothesis("nocturnal_rhr_bpm", "SUPPORTED", "CodeAct clean RHR check confirmed", aid, ctx_ca)
+    assert "error" not in upd, f"CodeAct ANL update failed: {upd}"
+

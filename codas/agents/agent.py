@@ -62,6 +62,7 @@ from codas.agents.callbacks import (
     after_tool_logger,
     before_model_logger,
     before_tool_guardrail,
+    make_after_model_tool_guard,
     remember_goal,
     report_grounding_audit,
 )
@@ -418,8 +419,11 @@ def _agent(
         generate_content_config=types.GenerateContentConfig(**cfg_kwargs),
     )
     if tools:
+        tool_names = {str(getattr(t, "__name__", getattr(t, "name", "")) or "").strip() for t in tools}
+        tool_names.discard("")
         kwargs.update(
             tools=tools,
+            after_model_callback=make_after_model_tool_guard(tool_names),
             before_tool_callback=before_tool_guardrail,
             after_tool_callback=after_tool_logger,
         )

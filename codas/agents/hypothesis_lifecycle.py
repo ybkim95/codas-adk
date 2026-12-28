@@ -95,6 +95,10 @@ def _linked_checks(state, feature, ref):
             continue
         if _mentions(rec.get("args"), feature) or _mentions(res, feature):
             yield rec
+        elif tool == "codeact_analysis":
+            blob = json.dumps({"args": rec.get("args"), "name": res.get("name"), "rationale": res.get("rationale"), "metrics": res.get("metrics")}, default=str)
+            if feature in blob:
+                yield rec
 
 
 def update_belief(

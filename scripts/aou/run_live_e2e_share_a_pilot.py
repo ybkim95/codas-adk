@@ -235,7 +235,13 @@ async def _run_pilot(
 
     has_missing_conf = any(hdr_df[c].isna().any() for c in confounders if c in hdr_df.columns)
     neg_ctrl_cols = sorted(set(man.get("negative_control_columns") or []) | {c for c in all_cols if c.startswith("neg_ctrl_")})
-    med_context_cols = sorted(c for c in all_cols if c.startswith("med_") or c == "has_wgs")
+    # Include ALL baseline EHR clinical covariates/labs (baseline_*, med_*, has_wgs) in context_columns so they are
+    # NEVER screened as candidate wearable biomarkers YET remain available to CodeAct/multivariable sensitivity checks.
+    med_context_cols = sorted(
+        c for c in all_cols
+        if c not in {target_column, survival_time_column}
+        and (c.startswith(("med_", "baseline_")) or c == "has_wgs")
+    )
     avail_cols = [c for c in ("wear_valid_days", "sleep_valid_nights") if c in all_cols]
     initial_state: dict[str, Any] = {
         "csv_path": str(working_csv),
@@ -372,6 +378,7 @@ async def _run_pilot(
     agent_timings: list[dict[str, Any]] = []
     agent_event_counts: Counter[str] = Counter()
     usage_totals = {"prompt_tokens": 0, "output_tokens": 0, "thought_tokens": 0, "calls": 0}
+    models_used: Counter[str] = Counter()
     n_events = 0
 
     with trace_path.open("w", encoding="utf-8") as tf:
@@ -430,11 +437,14 @@ async def _run_pilot(
                 pt = int(getattr(um, "prompt_token_count", 0) or 0)
                 ot = int(getattr(um, "candidates_token_count", 0) or 0)
                 tt = int(getattr(um, "thoughts_token_count", 0) or 0)
+                mv = str(getattr(ev, "model_version", None) or getattr(um, "model_version", None) or "").strip()
                 usage_totals["calls"] += 1
                 usage_totals["prompt_tokens"] += pt
                 usage_totals["output_tokens"] += ot
                 usage_totals["thought_tokens"] += tt
-                u_rec = {"prompt": pt, "output": ot, "thought": tt}
+                if mv:
+                    models_used[mv] += 1
+                u_rec = {"prompt": pt, "output": ot, "thought": tt, **({"model": mv} if mv else {})}
 
             rec = {
                 "idx": n_events,
@@ -490,6 +500,7 @@ async def _run_pilot(
         "elapsed_s": elapsed_total,
         "n_events": n_events,
         "usage_totals": usage_totals,
+        "models_used": dict(models_used),
         "agent_event_counts": dict(agent_event_counts),
         "agent_timings": agent_timings,
         "target_column": st.get("target_column"),
