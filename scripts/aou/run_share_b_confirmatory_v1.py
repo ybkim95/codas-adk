@@ -156,19 +156,14 @@ def build_share_b_queries(cdr: str) -> dict[str, str]:
     JOIN share_b_fitbit s ON p.person_id = s.person_id
     WHERE ({B.replace('person_id', 'p.person_id')})"""
 
-    queries["sb_q2_bmi_bp"] = f"""{fitbit_cte}
+    queries["sb_q2_q3_meas"] = f"""{fitbit_cte}
     SELECT m.person_id, m.measurement_date, m.measurement_concept_id, m.value_as_number, m.unit_concept_id
     FROM `{cdr}.measurement` m
     JOIN share_b_fitbit s ON m.person_id = s.person_id
-    WHERE m.measurement_concept_id IN (3038553, 3004249, 4152194, 3012888, 4154790)
-      AND m.value_as_number IS NOT NULL
-      AND ({B.replace('person_id', 'm.person_id')})"""
-
-    queries["sb_q3_labs"] = f"""{fitbit_cte}
-    SELECT m.person_id, m.measurement_date, m.measurement_concept_id, m.value_as_number, m.unit_concept_id
-    FROM `{cdr}.measurement` m
-    JOIN share_b_fitbit s ON m.person_id = s.person_id
-    WHERE m.measurement_concept_id IN (3004410, 3005673, 40758583, 3004501, 3037110, 3000483)
+    WHERE m.measurement_concept_id IN (
+      3038553, 3004249, 4152194, 3012888, 4154790,
+      3004410, 3005673, 40758583, 3004501, 3037110, 3000483
+    )
       AND m.value_as_number IS NOT NULL
       AND ({B.replace('person_id', 'm.person_id')})"""
 
@@ -221,15 +216,15 @@ def build_share_b_queries(cdr: str) -> dict[str, str]:
     WHERE ({B.replace('person_id', 'd.person_id')})
     GROUP BY d.person_id, d.device_version, d.device_type"""
 
-    # Intraday nocturnal HR (01:00-05:00 where steps == 0) + daytime steps (08:00-20:00) for sedentary bout CV
-    # Byte-identical definitions to build_share_a_full_multimodal_cohort.py lines 191-257!
-    queries["sb_intraday_noct_rhr"] = (
+    # Single-scan intraday extraction: scans heart_rate_intraday ONCE and steps_intraday ONCE!
+    # Returns both nocturnal sedentary RHR (01:00-05:00) AND daytime packed 720-min steps (08:00-20:00).
+    queries["sb_intraday_combined"] = (
         base
         + f""", elig_ehr AS (
           SELECT e.person_id, e.idx FROM ({anchor_cte}) e
           JOIN `{cdr}.cb_search_person` csp ON e.person_id = csp.person_id
           WHERE csp.has_ehr_data = 1 AND ({B.replace('person_id', 'csp.person_id')})
-        ), hr_min AS (
+        ), hr_noct AS (
           SELECT h.person_id, DATE_DIFF(DATE(h.datetime), e.idx, DAY) AS rel,
             EXTRACT(HOUR FROM h.datetime)*60 + EXTRACT(MINUTE FROM h.datetime) AS m,
             IF(COUNT(*)=1 AND MAX(h.heart_rate_value) BETWEEN 30 AND 220 AND MAX(h.heart_rate_value)=ROUND(MAX(h.heart_rate_value)),
@@ -239,55 +234,42 @@ def build_share_b_queries(cdr: str) -> dict[str, str]:
           WHERE DATE_DIFF(e.idx, DATE(h.datetime), DAY) BETWEEN 1 AND 112
             AND EXTRACT(HOUR FROM h.datetime) BETWEEN 1 AND 4
           GROUP BY 1, 2, 3
-        ), st_min AS (
+        ), st_all AS (
           SELECT s.person_id, DATE_DIFF(DATE(s.datetime), e.idx, DAY) AS rel,
+            EXTRACT(HOUR FROM s.datetime) AS hh,
             EXTRACT(HOUR FROM s.datetime)*60 + EXTRACT(MINUTE FROM s.datetime) AS m,
-            IF(COUNT(*)=1 AND MAX(s.steps) BETWEEN 0 AND 250 AND MAX(s.steps)=ROUND(MAX(s.steps)),
-               CAST(MAX(s.steps) AS INT64), NULL) AS st
-          FROM {src("steps_intraday", "datetime,steps")} s
-          JOIN elig_ehr e ON s.person_id = e.person_id
-          WHERE DATE_DIFF(e.idx, DATE(s.datetime), DAY) BETWEEN 1 AND 112
-            AND EXTRACT(HOUR FROM s.datetime) BETWEEN 1 AND 4
-          GROUP BY 1, 2, 3
-        ), day_noct AS (
-          SELECT h.person_id, h.rel,
-            APPROX_QUANTILES(h.hr, 2)[OFFSET(1)] AS noct_med,
-            COUNT(*) AS n_min
-          FROM hr_min h
-          JOIN st_min s ON h.person_id = s.person_id AND h.rel = s.rel AND h.m = s.m
-          WHERE h.hr IS NOT NULL AND s.st = 0
-          GROUP BY 1, 2
-          HAVING COUNT(*) >= 30
-        )
-        SELECT person_id, rel, noct_med FROM day_noct"""
-    )
-
-    queries["sb_intraday_day_steps_packed"] = (
-        base
-        + f""", elig_ehr AS (
-          SELECT e.person_id, e.idx FROM ({anchor_cte}) e
-          JOIN `{cdr}.cb_search_person` csp ON e.person_id = csp.person_id
-          WHERE csp.has_ehr_data = 1 AND ({B.replace('person_id', 'csp.person_id')})
-        ), st_day AS (
-          SELECT s.person_id, DATE_DIFF(DATE(s.datetime), e.idx, DAY) AS rel,
-            (EXTRACT(HOUR FROM s.datetime) - 8)*60 + EXTRACT(MINUTE FROM s.datetime) AS m,
             IF(COUNT(*)=1 AND MAX(s.steps) BETWEEN 0 AND 250 AND MAX(s.steps)=ROUND(MAX(s.steps)),
                CAST(MAX(s.steps) AS INT64), NULL) AS v
           FROM {src("steps_intraday", "datetime,steps")} s
           JOIN elig_ehr e ON s.person_id = e.person_id
           WHERE DATE_DIFF(e.idx, DATE(s.datetime), DAY) BETWEEN 1 AND 112
-            AND EXTRACT(HOUR FROM s.datetime) BETWEEN 8 AND 19
-          GROUP BY 1, 2, 3
+            AND (EXTRACT(HOUR FROM s.datetime) BETWEEN 1 AND 4 OR EXTRACT(HOUR FROM s.datetime) BETWEEN 8 AND 19)
+          GROUP BY 1, 2, 3, 4
+        ), day_noct AS (
+          SELECT h.person_id, h.rel,
+            APPROX_QUANTILES(h.hr, 2)[OFFSET(1)] AS noct_med
+          FROM hr_noct h
+          JOIN st_all s ON h.person_id = s.person_id AND h.rel = s.rel AND h.m = s.m AND s.hh BETWEEN 1 AND 4
+          WHERE h.hr IS NOT NULL AND s.v = 0
+          GROUP BY 1, 2
+          HAVING COUNT(*) >= 30
+        ), day_packed AS (
+          SELECT person_id, rel,
+            RPAD((SELECT STRING_AGG(
+              CONCAT(REPEAT(CODE_POINTS_TO_BYTES([255]), x.m - IFNULL(vs[SAFE_OFFSET(i-1)].m, -1) - 1),
+                     CODE_POINTS_TO_BYTES([IFNULL(x.v, 255)])), b'' ORDER BY i)
+              FROM UNNEST(vs) x WITH OFFSET i), 720, CODE_POINTS_TO_BYTES([255])) AS packed720
+          FROM (
+            SELECT person_id, rel, ARRAY_AGG(STRUCT(m - 480 AS m, v) ORDER BY m) AS vs
+            FROM st_all WHERE hh BETWEEN 8 AND 19 GROUP BY 1, 2
+          )
         )
-        SELECT person_id, rel,
-          RPAD((SELECT STRING_AGG(
-            CONCAT(REPEAT(CODE_POINTS_TO_BYTES([255]), x.m - IFNULL(vs[SAFE_OFFSET(i-1)].m, -1) - 1),
-                   CODE_POINTS_TO_BYTES([IFNULL(x.v, 255)])), b'' ORDER BY i)
-            FROM UNNEST(vs) x WITH OFFSET i), 720, CODE_POINTS_TO_BYTES([255])) AS packed720
-        FROM (
-          SELECT person_id, rel, ARRAY_AGG(STRUCT(m, v) ORDER BY m) AS vs
-          FROM st_day GROUP BY 1, 2
-        )"""
+        SELECT COALESCE(n.person_id, p.person_id) AS person_id,
+               COALESCE(n.rel, p.rel) AS rel,
+               n.noct_med,
+               p.packed720
+        FROM day_noct n
+        FULL OUTER JOIN day_packed p ON n.person_id = p.person_id AND n.rel = p.rel"""
     )
 
     return queries
@@ -447,15 +429,17 @@ def build_and_evaluate_share_b(out_dir: Path, share_a_npz: Path) -> dict[str, An
     daily_steps = pd.read_parquet(raw_dir / "sb_daily_steps.parquet")
     dx = pd.read_parquet(raw_dir / "sb_dx.parquet")
     q1 = pd.read_parquet(raw_dir / "sb_q1_demo.parquet")
-    q2 = pd.read_parquet(raw_dir / "sb_q2_bmi_bp.parquet")
-    q3 = pd.read_parquet(raw_dir / "sb_q3_labs.parquet")
+    q23 = pd.read_parquet(raw_dir / "sb_q2_q3_meas.parquet")
+    q2 = q23
+    q3 = q23
     q4 = pd.read_parquet(raw_dir / "sb_q4_meds.parquet")
     q5 = pd.read_parquet(raw_dir / "sb_q5_neg_ctrl.parquet")
     q7 = pd.read_parquet(raw_dir / "sb_q7_osa.parquet")
     q8 = pd.read_parquet(raw_dir / "sb_q8_survey.parquet")
     q9 = pd.read_parquet(raw_dir / "sb_q9_device.parquet")
-    noct_df = pd.read_parquet(raw_dir / "sb_intraday_noct_rhr.parquet")
-    day_st_df = pd.read_parquet(raw_dir / "sb_intraday_day_steps_packed.parquet")
+    intra_df = pd.read_parquet(raw_dir / "sb_intraday_combined.parquet")
+    noct_df = intra_df[intra_df["noct_med"].notna()][["person_id", "rel", "noct_med"]].copy()
+    day_st_df = intra_df[intra_df["packed720"].notna()][["person_id", "rel", "packed720"]].copy()
 
     # 1. Hard Share-B purity + zero-overlap assertion against Share A
     for name, df in (
