@@ -1,58 +1,60 @@
 \appendix
+\setcounter{table}{0}
+\renewcommand{\thetable}{S\arabic{table}}
 \section{Extended Data Tables}
 \label{sec:extended-data}
 
 \begin{table*}[htbp]
 \centering
-\caption{\textbf{Extended Data Table 1. Complete seven-endpoint Share-A expanded confounder audit (\texttt{c34c4e9}; all cohorts passed Gate-M 23/23 with zero omitted baseline confounders).}}
+\caption{\textbf{Complete eight-endpoint Share-A expanded confounder audit (all cohorts passed Gate-M 23/23 with zero omitted baseline confounders).}}
 \label{tab:ed1}
 \begin{adjustbox}{max width=\textwidth}
 \begin{tabular}{@{}lcccccl@{}}
 \toprule
-\textbf{Cohort} & \textbf{Endpoint} & \textbf{$N$} & \textbf{Events} & \textbf{Confounders} & \textbf{Novel Survivors (Share A)} & \textbf{Primary Reason for Elimination / Status} \\
+\textbf{Endpoint} & \textbf{Type} & \textbf{$N$} & \textbf{Events} & \textbf{Confounders} & \textbf{Novel Share-A Survivors} & \textbf{Outcome / Falsification Summary} \\
 \midrule
-\texttt{t2d\_osa\_full} & \texttt{incident\_t2d} & 5{,}897 & 218 & 18 & 0 novel (1 incumbent) & Novel features mediated by RHR/BMI; incumbent RHR falsified in Share B. \\
-\texttt{hba1c\_long.} & $\Delta\text{HbA1c}$ & 980* & cont. & 17 & 0 / 29 & Unit-verified ($\{8554,8737,9225\}$) RHR attenuated to null ($P=0.145$). \\
-\texttt{osa\_full} & \texttt{incident\_osa} & 5{,}710 & 492 & 17 & 1 post-hoc ($q=0.058$) & All 7 H1--H7 \& 8 Markov constructs conceded; \texttt{sed\_cv} falsified in Share B. \\
-\texttt{afib\_full} & \texttt{incident\_afib} & 6{,}687 & 171 & 18 & 0 & Zero base hits ($P<0.01$); zero incumbent-independent hits. \\
-\texttt{hf\_full} & \texttt{incident\_hf} & 6{,}712 & 149 & 18 & 0 & Two incumbent sleep hits only; zero novel independent hits. \\
-\texttt{ckd\_full} & \texttt{incident\_ckd} & 6{,}508 & 173 & 22 & 0 & Eleven unadjusted hits (incl.\ sleep entropy $P=4.9\times 10^{-8}$) null after age ($P\ge 0.073$). \\
-\texttt{depression\_full} & \texttt{incident\_depr.} & 5{,}055 & 526 & 18 & 0 & Zero incumbent-independent hits ($P<0.01$). \\
-\texttt{egfr\_long.} & $\Delta\text{eGFR}$ & 328 & cont. & 18 & 0 & Underpowered / zero hits ($P<0.05$). \\
+Incident type~2 diabetes & Survival & 5{,}897 & 218 & 18 & 0 novel (1 incumbent) & Novel features mediated by RHR/BMI; incumbent RHR falsified in Share~B. \\
+Glycemic progression ($\Delta\text{HbA1c}$) & Continuous & 980* & --- & 17 & 0 / 29 & Unit-verified ($\{8554,8737,9225\}$) RHR attenuated to null ($P = 0.145$). \\
+Incident obstructive sleep apnea & Survival & 5{,}710 & 492 & 17 & 1 post-hoc ($q = 0.058$) & All 7 H1--H7 and 8 Markov phenotypes conceded; lead falsified in Share~B. \\
+Incident atrial fibrillation & Survival & 6{,}687 & 171 & 18 & 0 & Zero base hits ($P < 0.01$); zero incumbent-independent hits. \\
+Incident heart failure & Survival & 6{,}712 & 149 & 18 & 0 & Two incumbent sleep hits only; zero novel independent hits. \\
+Incident chronic kidney disease & Survival & 6{,}508 & 173 & 22 & 0 & Eleven unadjusted hits (sleep entropy $P = 4.9\times 10^{-8}$) null after age ($P \ge 0.073$). \\
+Incident depression & Survival & 5{,}055 & 526 & 18 & 0 & Zero incumbent-independent hits ($P < 0.01$). \\
+Renal function change ($\Delta\text{eGFR}$) & Continuous & 328 & --- & 18 & 0 & Underpowered; zero hits ($P < 0.05$). \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
 \begin{flushleft}
-\footnotesize{*Unit-verified HbA1c cohort after excluding 134 unverified/missing-unit pairs and applying same-day median deduplication.}
+\footnotesize{*Unit-verified HbA1c subset after excluding 134 unverified or missing-unit pairs and applying same-day median deduplication.}
 \end{flushleft}
 \end{table*}
 
 \begin{table*}[htbp]
 \centering
-\caption{\textbf{Extended Data Table 2. Five-step progressive confounder attenuation ladders across Share~A discovery and sealed Share~B confirmatory cohorts.}}
+\caption{\textbf{Five-step progressive confounder attenuation ladders in discovery (Share~A) and sealed holdout (Share~B) cohorts.}}
 \label{tab:ed2}
 \begin{adjustbox}{max width=\textwidth}
 \begin{tabular}{@{}llcccc@{}}
 \toprule
 \textbf{Exposure $\to$ Outcome} & \textbf{Adjustment Step} & \textbf{Share A HR (95\% CI)} & \textbf{Share A $P$} & \textbf{Share B HR (95\% CI)} & \textbf{Share B $P$} \\
 \midrule
-\texttt{nocturnal\_rhr\_bpm} $\to$ T2D & Unadjusted & 1.706 (1.286--2.262) & $2.11\times 10^{-4}$ & 1.030 (0.782--1.357) & 0.834 \\
-\quad (Obese Non-OSA) & + Age \& Sex & 1.848 (1.416--2.411) & $6.05\times 10^{-6}$ & 1.099 (0.822--1.469) & 0.524 \\
- & + Observed BMI & 1.756 (1.342--2.298) & $4.04\times 10^{-5}$ & 1.028 (0.765--1.381) & 0.856 \\
- & + All 17 Confounders & 1.852 (1.374--2.497) & $5.29\times 10^{-5}$ & 1.085 (0.787--1.495) & 0.619 \\
- & + Incumbent Steps & 1.812 (1.331--2.467) & $1.60\times 10^{-4}$ & 1.058 (0.762--1.467) & 0.737 \\
+Nocturnal RHR $\to$ T2D & Unadjusted & 1.706 (1.286--2.262) & $2.1\times 10^{-4}$ & 1.030 (0.782--1.357) & 0.834 \\
+\quad (obese non-OSA) & + Age and sex & 1.848 (1.416--2.411) & $6.1\times 10^{-6}$ & 1.099 (0.822--1.469) & 0.524 \\
+ & + Observed BMI & 1.756 (1.342--2.298) & $4.0\times 10^{-5}$ & 1.028 (0.765--1.381) & 0.856 \\
+ & + All 17 confounders & 1.852 (1.374--2.497) & $5.3\times 10^{-5}$ & 1.085 (0.787--1.495) & 0.619 \\
+ & + Daily steps & 1.812 (1.331--2.467) & $1.6\times 10^{-4}$ & 1.058 (0.762--1.467) & 0.737 \\
 \midrule
-\texttt{act\_steps\_mean} $\to$ OSA & Unadjusted & 0.658 (0.593--0.730) & $3.06\times 10^{-15}$ & 0.711 (0.664--0.761) & $8.93\times 10^{-23}$ \\
- & + Age \& Sex & 0.651 (0.586--0.723) & $1.06\times 10^{-15}$ & 0.693 (0.647--0.742) & $1.00\times 10^{-25}$ \\
- & + Observed BMI & 0.851 (0.739--0.980) & 0.0249 & 0.846 (0.765--0.935) & 0.00104 \\
- & + All 17 Confounders & 0.892 (0.771--1.032) & 0.126 & 0.898 (0.807--0.999) & 0.0484 \\
- & + Incumbent RHR & 0.916 (0.789--1.064) & 0.251 & 0.885 (0.772--1.013) & 0.0771 \\
+Mean daily steps $\to$ OSA & Unadjusted & 0.658 (0.593--0.730) & $3.1\times 10^{-15}$ & 0.711 (0.664--0.761) & $8.9\times 10^{-23}$ \\
+ & + Age and sex & 0.651 (0.586--0.723) & $1.1\times 10^{-15}$ & 0.693 (0.647--0.742) & $1.0\times 10^{-25}$ \\
+ & + Observed BMI & 0.851 (0.739--0.980) & 0.025 & 0.846 (0.765--0.935) & 0.0010 \\
+ & + All 17 confounders & 0.892 (0.771--1.032) & 0.126 & 0.898 (0.807--0.999) & 0.048 \\
+ & + Nocturnal RHR & 0.916 (0.789--1.064) & 0.251 & 0.885 (0.772--1.013) & 0.077 \\
 \midrule
-\texttt{prosp\_sedentary\_bout\_cv} $\to$ OSA & Unadjusted & 1.133 (1.048--1.226) & 0.00185 & 1.069 (1.008--1.135) & 0.0260 \\
- & + Age \& Sex & 1.167 (1.076--1.266) & $1.92\times 10^{-4}$ & 1.083 (1.021--1.149) & 0.00767 \\
- & + Observed BMI & 1.179 (1.062--1.310) & 0.00197 & 1.037 (0.949--1.132) & 0.421 \\
- & + All 17 Confounders & 1.183 (1.062--1.318) & 0.00224 & 1.012 (0.917--1.116) & 0.816 \\
- & + Incumbents (RHR, Steps) & 1.173 (1.051--1.308) & 0.00430 & 1.040 (0.928--1.165) & 0.501 \\
+Sedentary-bout CV $\to$ OSA & Unadjusted & 1.133 (1.048--1.226) & 0.0019 & 1.069 (1.008--1.135) & 0.026 \\
+ & + Age and sex & 1.167 (1.076--1.266) & $1.9\times 10^{-4}$ & 1.083 (1.021--1.149) & 0.0077 \\
+ & + Observed BMI & 1.179 (1.062--1.310) & 0.0020 & 1.037 (0.949--1.132) & 0.421 \\
+ & + All 17 confounders & 1.183 (1.062--1.318) & 0.0022 & 1.012 (0.917--1.116) & 0.816 \\
+ & + RHR and daily steps & 1.173 (1.051--1.308) & 0.0043 & 1.040 (0.928--1.165) & 0.501 \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
