@@ -1,81 +1,82 @@
 \section{Results}
 \label{sec:results}
 
-\subsection{Cohort Partitioning and Cross-Split Baseline Parity}
+\subsection{Cohort Partitioning and Baseline Comparability}
 \label{sec:cohorts}
 
-Deterministic hash partitioning of EHR-linked Fitbit participants in \textit{All of Us} yielded strictly disjoint discovery (Share~A) and sealed confirmatory (Share~B) cohorts with verified zero participant overlap (\textbf{Table~\ref{tab:table1}}). In the primary type~2 diabetes cohorts, Share~A comprised 5{,}897 participants (218 incident cases; 11.31 per 1{,}000 person-years; median follow-up 992 days) and Share~B comprised 13{,}325 participants (530 incident cases; 10.64 per 1{,}000 person-years; median follow-up 1{,}301 days). In the obstructive sleep apnea cohorts, Share~A comprised 5{,}710 participants (492 incident cases; 27.27 per 1{,}000 person-years; median follow-up 922 days) and Share~B comprised 13{,}247 participants (1{,}125 incident cases; 23.37 per 1{,}000 person-years; median follow-up 1{,}222 days). Five additional Share-A cohorts spanned incident atrial fibrillation ($N = 6{,}687$, 171 events), heart failure ($N = 6{,}712$, 149 events), chronic kidney disease ($N = 6{,}508$, 173 events), depression ($N = 5{,}055$, 526 events), longitudinal HbA1c change ($N = 980$ unit-verified pairs), and longitudinal eGFR change ($N = 328$; Extended Data Table~1).
+Deterministic hash partitioning separated EHR-linked Fitbit participants in \textit{All of Us} into non-overlapping discovery (Share~A) and sealed confirmatory (Share~B) cohorts (\textbf{Table~\ref{tab:table1}}). For type~2 diabetes, Share~A included 5{,}897 participants with 218 incident cases (11.3 per 1{,}000 person-years) and Share~B included 13{,}325 participants with 530 incident cases (10.6 per 1{,}000 person-years). For obstructive sleep apnea, Share~A included 5{,}710 participants with 492 incident cases (27.3 per 1{,}000 person-years) and Share~B included 13{,}247 participants with 1{,}125 incident cases (23.4 per 1{,}000 person-years). Five additional Share-A cohorts covered atrial fibrillation ($N = 6{,}687$), heart failure ($N = 6{,}712$), chronic kidney disease ($N = 6{,}508$), depression ($N = 5{,}055$), longitudinal HbA1c change ($N = 980$), and longitudinal eGFR change ($N = 328$, Table~\ref{tab:ed1}).
 
-Baseline clinical and wearable distributions were closely matched between Share~A and sealed Share~B (\textbf{Table~\ref{tab:table1}}). Across the diabetes cohorts, mean age ($52.46 \pm 16.83$ vs.\ $52.12 \pm 16.03$ years), observed BMI ($28.55 \pm 6.61$ vs.\ $28.91 \pm 6.89~\text{kg/m}^2$), systolic blood pressure ($123.72 \pm 15.82$ vs.\ $123.93 \pm 15.34$~mmHg), ever-smoking prevalence (36.0\% vs.\ 35.1\%), and nocturnal resting heart rate ($64.37 \pm 9.33$ vs.\ $64.83 \pm 9.51$~bpm) were tightly concordant. Similar parity held in the sleep apnea cohorts for nocturnal resting heart rate ($64.89 \pm 9.47$ vs.\ $65.38 \pm 9.81$~bpm), mean daily steps ($8{,}056 \pm 3{,}502$ vs.\ $7{,}562 \pm 3{,}388$~steps/day), and daytime sedentary-bout variability ($1.54 \pm 0.21$ vs.\ $1.62 \pm 0.29$). Baseline BMI was absent in 36.1\%--36.9\% of Share-A participants and 43.4\%--43.7\% of Share-B participants.
+Clinical and wearable profiles matched closely across splits (\textbf{Table~\ref{tab:table1}}). Mean age in the diabetes cohorts was 52.5 years in Share~A and 52.1 years in Share~B, mean observed BMI was 28.6 and 28.9~kg/m$^2$, mean systolic blood pressure was 123.7 and 123.9~mmHg, and mean nocturnal resting heart rate was 64.4 and 64.8~bpm. Sleep apnea cohorts showed similar agreement in nocturnal heart rate (64.9 versus 65.4~bpm), daily steps (8{,}056 versus 7{,}562 steps per day), and daytime sedentary-bout variability (1.54 versus 1.62). Baseline clinic BMI was missing in 36.1\% to 36.9\% of Share-A participants and in 43.4\% to 43.7\% of Share-B participants.
 
 \begin{table*}[t]
 \centering
-\caption{\textbf{Baseline characteristics of \textit{All of Us} discovery (Share~A) and sealed confirmatory (Share~B) cohorts.}}
+\caption{\textbf{Baseline characteristics of discovery and sealed confirmatory cohorts in \textit{All of Us}.}}
 \label{tab:table1}
 \begin{adjustbox}{max width=\textwidth}
 \begin{tabular}{@{}lcccc@{}}
 \toprule
-\textbf{Characteristic} & \textbf{Share A: T2D} & \textbf{Share B: T2D} & \textbf{Share A: OSA} & \textbf{Share B: OSA} \\
+\textbf{Characteristic} & \textbf{Share A, T2D} & \textbf{Share B, T2D} & \textbf{Share A, OSA} & \textbf{Share B, OSA} \\
  & ($N = 5{,}897$) & ($N = 13{,}325$) & ($N = 5{,}710$) & ($N = 13{,}247$) \\
 \midrule
-\multicolumn{5}{@{}l}{\textbf{Outcomes and follow-up (administratively censored at 2{,}500 days)}} \\
-\quad Incident events, $n$ (\%) & 218 (3.70\%) & 530 (3.98\%) & 492 (8.62\%) & 1{,}125 (8.49\%) \\
-\quad Incidence rate, per 1{,}000 person-years & 11.31 & 10.64 & 27.27 & 23.37 \\
-\quad Follow-up time, median [IQR], days & 992 [398--2{,}033] & 1{,}301 [419--2{,}500] & 922 [387--1{,}976] & 1{,}222 [413--2{,}500] \\
+\multicolumn{5}{@{}l}{\textbf{Follow-up and outcomes}} \\
+\quad Incident cases, $n$ (\%) & 218 (3.7) & 530 (4.0) & 492 (8.6) & 1{,}125 (8.5) \\
+\quad Incidence per 1{,}000 person-years & 11.3 & 10.6 & 27.3 & 23.4 \\
+\quad Follow-up, median (IQR), days & 992 (398--2{,}033) & 1{,}301 (419--2{,}500) & 922 (387--1{,}976) & 1{,}222 (413--2{,}500) \\
 \midrule
-\multicolumn{5}{@{}l}{\textbf{Demographics, clinical covariates, and lifestyle}} \\
-\quad Age at anchor, mean $\pm$ SD, years & 52.46 $\pm$ 16.83 & 52.12 $\pm$ 16.03 & 52.12 $\pm$ 16.82 & 51.93 $\pm$ 15.99 \\
-\quad Female sex at birth, $n$ (\%) & 3{,}819 (64.8\%) & 9{,}117 (68.4\%) & 3{,}751 (65.7\%) & 9{,}208 (69.5\%) \\
-\quad Observed BMI, mean $\pm$ SD, kg/m$^2$ & 28.55 $\pm$ 6.61 & 28.91 $\pm$ 6.89 & 28.39 $\pm$ 6.61 & 28.83 $\pm$ 6.88 \\
-\quad Baseline BMI missing, \% & 36.1\% & 43.4\% & 36.9\% & 43.7\% \\
-\quad Systolic blood pressure, mean $\pm$ SD, mmHg & 123.72 $\pm$ 15.82 & 123.93 $\pm$ 15.34 & 123.60 $\pm$ 15.70 & 123.90 $\pm$ 15.47 \\
-\quad Hypertension / cardiovascular disease, \% & 27.4\% / 11.5\% & 23.8\% / 8.5\% & 27.2\% / 10.7\% & 24.3\% / 8.4\% \\
-\quad Chronic kidney disease / COPD, \% & 4.2\% / 3.5\% & 3.4\% / 2.8\% & 4.5\% / 3.2\% & 3.8\% / 2.8\% \\
-\quad Diagnosed baseline OSA, \% & 13.4\% & 10.5\% & 0.0\% (excluded) & 0.0\% (excluded) \\
-\quad Antihypertensive / statin therapy, \% & 22.2\% / 14.2\% & 19.5\% / 12.5\% & 22.3\% / 15.1\% & 20.2\% / 13.8\% \\
-\quad Ever / current smoking, \% & 36.0\% / 5.4\% & 35.1\% / 5.5\% & 35.8\% / 5.4\% & 35.1\% / 5.7\% \\
-\quad Prior 1-year EHR visits, median [IQR] & 5 [0--15] & 3 [0--12] & 5 [0--14] & 3 [0--12] \\
+\multicolumn{5}{@{}l}{\textbf{Clinical and lifestyle covariates}} \\
+\quad Age, mean (SD), years & 52.5 (16.8) & 52.1 (16.0) & 52.1 (16.8) & 51.9 (16.0) \\
+\quad Female sex, \% & 64.8 & 68.4 & 65.7 & 69.5 \\
+\quad Observed BMI, mean (SD), kg/m$^2$ & 28.6 (6.6) & 28.9 (6.9) & 28.4 (6.6) & 28.8 (6.9) \\
+\quad Missing baseline BMI, \% & 36.1 & 43.4 & 36.9 & 43.7 \\
+\quad Systolic BP, mean (SD), mmHg & 123.7 (15.8) & 123.9 (15.3) & 123.6 (15.7) & 123.9 (15.5) \\
+\quad Hypertension, \% & 27.4 & 23.8 & 27.2 & 24.3 \\
+\quad Cardiovascular disease, \% & 11.5 & 8.5 & 10.7 & 8.4 \\
+\quad Diagnosed baseline OSA, \% & 13.4 & 10.5 & 0.0 & 0.0 \\
+\quad Antihypertensive therapy, \% & 22.2 & 19.5 & 22.3 & 20.2 \\
+\quad Statin therapy, \% & 14.2 & 12.5 & 15.1 & 13.8 \\
+\quad Ever smoking, \% & 36.0 & 35.1 & 35.8 & 35.1 \\
+\quad Prior-year EHR visits, median (IQR) & 5 (0--15) & 3 (0--12) & 5 (0--14) & 3 (0--12) \\
 \midrule
-\multicolumn{5}{@{}l}{\textbf{Baseline wearable telemetry (112-day sensor window)}} \\
-\quad Valid wear days, median [IQR] & 95 [77--105] & 110 [100--112] & 95 [77--105] & 110 [100--112] \\
-\quad Nocturnal resting heart rate, mean $\pm$ SD, bpm & 64.37 $\pm$ 9.33 & 64.83 $\pm$ 9.51 & 64.89 $\pm$ 9.47 & 65.38 $\pm$ 9.81 \\
-\quad Mean daily step count, mean $\pm$ SD, steps/day & 8{,}040 $\pm$ 3{,}486 & 7{,}595 $\pm$ 3{,}385 & 8{,}056 $\pm$ 3{,}502 & 7{,}562 $\pm$ 3{,}388 \\
-\quad Daytime sedentary-bout variability (CV) & 1.55 $\pm$ 0.21 & 1.62 $\pm$ 0.29 & 1.54 $\pm$ 0.21 & 1.62 $\pm$ 0.29 \\
-\quad Newer-generation tracker / device switch, \% & 31.2\% / 1.0\% & 21.4\% / 0.6\% & 30.9\% / 1.0\% & 21.1\% / 0.7\% \\
+\multicolumn{5}{@{}l}{\textbf{Baseline wearable telemetry}} \\
+\quad Valid wear days, median (IQR) & 95 (77--105) & 110 (100--112) & 95 (77--105) & 110 (100--112) \\
+\quad Nocturnal heart rate, mean (SD), bpm & 64.4 (9.3) & 64.8 (9.5) & 64.9 (9.5) & 65.4 (9.8) \\
+\quad Daily steps, mean (SD) & 8{,}040 (3{,}486) & 7{,}595 (3{,}385) & 8{,}056 (3{,}502) & 7{,}562 (3{,}388) \\
+\quad Sedentary-bout CV, mean (SD) & 1.55 (0.21) & 1.62 (0.29) & 1.54 (0.21) & 1.62 (0.29) \\
+\quad Newer-generation tracker, \% & 31.2 & 21.4 & 30.9 & 21.1 \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
 \begin{flushleft}
-\footnotesize{Continuous metrics are presented as mean $\pm$ SD or median [IQR]; categorical variables as $n$ (\%) or \%. In Share~B, nocturnal resting heart rate was available for 7{,}228 (T2D) and 7{,}084 (OSA) participants, and daytime sedentary-bout variability for 12{,}030 (T2D) and 11{,}924 (OSA) participants. Participant overlap between Share~A and Share~B was verified as exactly zero.}
+\footnotesize{In Share~B, nocturnal heart rate was observed in 7{,}228 (T2D) and 7{,}084 (OSA) participants, and sedentary-bout CV in 12{,}030 (T2D) and 11{,}924 (OSA) participants. Share~A and Share~B had zero overlapping participants.}
 \end{flushleft}
 \end{table*}
 
-\subsection{Operational Scale and Forensic Grounding of Autonomous Discovery}
+\subsection{Autonomous Campaign Scale and Grounding Integrity}
 \label{sec:forensic}
 
-We executed three complete end-to-end autonomous \codas discovery campaigns on Share~A targeting longitudinal glycemic progression ($\Delta\text{HbA1c}$), incident type~2 diabetes, and incident obstructive sleep apnea (\textbf{Figure~\ref{fig:fig1}} and \textbf{Table~\ref{tab:e2e-audit}}). Campaigns ran autonomously for 2.11 to 2.84~hours (211 to 235 Gemini~4 reasoning calls per campaign, with zero legacy-model invocations) and executed 111 to 128 distinct statistical and machine-learning analyses per endpoint.
+We ran three complete end-to-end autonomous \codas campaigns on Share~A for glycemic progression ($\Delta\text{HbA1c}$), incident type~2 diabetes, and incident obstructive sleep apnea (\textbf{Figure~\ref{fig:fig1}} and \textbf{Table~\ref{tab:e2e-audit}}). Each campaign operated autonomously for 2.1 to 2.8~hours, issuing 211 to 235 Gemini~4 reasoning calls and completing 111 to 128 distinct statistical and machine-learning analyses.
 
-Forensic auditing confirmed strict numerical and procedural integrity across every campaign. All 360 recorded analyses carried unique ledger identifiers with zero collisions across parallel agent branches, all 251 numerical claims across the three final reports matched raw execution receipts verbatim (100.0\% deterministic numeric grounding), all 16 live multimodal Vision exploratory plots were inspected without error, and every report satisfied all 6 TRIPOD+AI reporting domains \citep{collins2024} with zero overclaim or privacy flags. Notably, during the sleep apnea campaign, \codas's autonomous revision pass detected three missingness audits requested by the internal reviewer, executed those audits automatically, and verified 100.0\% grounding before finalizing the report.
+Post-run auditing verified complete numerical fidelity across all three campaigns. Every one of the 360 recorded analyses received a unique ledger identifier with zero collisions across parallel branches, all 251 reported numerical claims matched raw execution receipts exactly, all 16 multimodal exploratory plots were inspected live, and all three reports met all 6 TRIPOD+AI domains \citep{collins2024} without overclaim or privacy flags. During the sleep apnea campaign, the autonomous revision pass identified three missingness audits requested by the internal reviewer, ran them automatically, and confirmed complete grounding before finishing.
 
 \begin{figure*}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig1_study_design_and_codas_audit.pdf}
-  \caption{\textbf{Study design, canonical partitioning, and autonomous discovery integrity.} \textbf{a}, Multimodal wearable telemetry (1-minute heart rate and steps, 30-second sleep stages) and clinical EHR, lifestyle survey, and hardware records in \textit{All of Us} are partitioned via a canonical Park--Miller hash (zero participant overlap) into discovery (Share~A) and sealed holdout (Share~B). Within Share~A, \codas executes an outcome-blind reliability phase, a four-round adversarial falsification loop, and a 100\% deterministic grounding firewall before locking a SHA-256 confirmatory protocol for single-shot Share-B evaluation. \textbf{b}, Quantitative operational scale across three complete 100\%-Gemini-4 campaigns, showing reasoning calls, unique ledger analyses (zero collisions), and 100\% verified report claims.}
+  \caption{\textbf{Study architecture and autonomous campaign integrity.} \textbf{a}, Multimodal wearable streams and clinical records in \textit{All of Us} are split by a deterministic Park--Miller hash with zero participant overlap into discovery (Share~A) and sealed holdout (Share~B). Within Share~A, \codas runs outcome-blind reliability screening, four rounds of adversarial falsification, and a deterministic grounding firewall before locking a SHA-256 confirmatory protocol for single-shot Share-B testing. \textbf{b}, Scale of three complete Gemini~4 autonomous campaigns showing reasoning calls, unique analyses with zero ledger collisions, and 100\% verified report claims.}
   \label{fig:fig1}
 \end{figure*}
 
 \begin{table*}[t]
 \centering
-\caption{\textbf{Forensic integrity scorecard across three complete end-to-end autonomous \codas discovery campaigns on Share~A.}}
+\caption{\textbf{Forensic integrity across three complete autonomous \codas campaigns on Share~A.}}
 \label{tab:e2e-audit}
 \begin{adjustbox}{max width=\textwidth}
-\begin{tabular}{@{}lccccccc@{}}
+\begin{tabular}{@{}lcccccc@{}}
 \toprule
-\textbf{Autonomous Campaign} & \textbf{Runtime} & \textbf{LLM Calls} & \textbf{Gemini 4 Purity} & \textbf{Unique Analyses} & \textbf{Numeric Grounding} & \textbf{Vision EDA} & \textbf{TRIPOD+AI} \\
+\textbf{Campaign} & \textbf{Runtime} & \textbf{Reasoning calls} & \textbf{Unique analyses} & \textbf{Grounded claims} & \textbf{Vision plots} & \textbf{TRIPOD+AI} \\
 \midrule
-Glycemic progression ($\Delta\text{HbA1c}$) & 2.11\,h & 235 & 100\% & 121 / 121 (0 col.) & 100.0\% (62/62) & 8 / 8 & 6 / 6 \\
-\grayrow Incident type~2 diabetes & 2.17\,h & 211 & 100\% & 111 / 111 (0 col.) & 100.0\% (93/93) & 4 / 4 & 6 / 6 \\
-Incident obstructive sleep apnea & 2.84\,h & 231 & 100\% & 128 / 128 (0 col.) & 100.0\% (96/96) & 4 / 4 & 6 / 6 \\
+Glycemic change & 2.1\,h & 235 & 121 & 62 of 62 (100\%) & 8 & 6 of 6 \\
+\grayrow Type~2 diabetes & 2.2\,h & 211 & 111 & 93 of 93 (100\%) & 4 & 6 of 6 \\
+Sleep apnea & 2.8\,h & 231 & 128 & 96 of 96 (100\%) & 4 & 6 of 6 \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
@@ -84,68 +85,68 @@ Incident obstructive sleep apnea & 2.84\,h & 231 & 100\% & 128 / 128 (0 col.) & 
 \subsection{Pan-Disease Attrition and Confounder Attenuation on Share~A}
 \label{sec:pan-disease}
 
-Systematic auditing across all seven expanded Share-A endpoints---incorporating diagnosed OSA, smoking, alcohol consumption, medications across seven therapeutic classes, and real Fitbit hardware generation---demonstrated severe attrition of candidate wearable biomarkers under progressive confounder control (\textbf{Figure~\ref{fig:fig2}} and Extended Data Tables~1--2). In longitudinal glycemic progression ($N = 980$ unit-verified HbA1c pairs), none of 29 wearable constructs survived multivariable adjustment, and nocturnal resting heart rate attenuated to null ($P = 0.145$). Across incident atrial fibrillation, heart failure, chronic kidney disease, depression, and longitudinal eGFR change, zero novel wearable biomarkers survived adjustment for clinical confounders and standard wearable incumbents. Chronic kidney disease illustrated the hazard of incomplete demographic adjustment: eleven apparent sleep and heart-rate associations (including sleep-stage entropy at $\text{HR} = 0.719$, $P = 4.9 \times 10^{-8}$) disappeared completely once age at anchor and all 22 confounders were included ($P \ge 0.073$).
+Auditing all seven expanded Share-A endpoints with full adjustment for diagnosed OSA, smoking, alcohol, medications across seven classes, and Fitbit hardware generation revealed sharp attrition of candidate wearable signals (\textbf{Figure~\ref{fig:fig2}} and Tables~\ref{tab:ed1}--\ref{tab:ed2}). In longitudinal HbA1c change ($N = 980$ unit-verified pairs), none of 29 wearable metrics survived, and nocturnal resting heart rate attenuated to null ($P = 0.15$). Across atrial fibrillation, heart failure, chronic kidney disease, depression, and eGFR decline, zero novel wearable markers survived beyond standard clinical covariates and wearable incumbents. In chronic kidney disease, eleven unadjusted sleep and heart-rate hits, including sleep-stage entropy ($\text{HR} = 0.72$, $P = 4.9 \times 10^{-8}$), vanished completely once age and full covariates entered the model ($P \ge 0.07$).
 
-In incident type~2 diabetes, \codas's Neutral Judge conceded every novel wearable candidate, including circadian heart-rate-to-step phase lag and 2-minute post-walk heart-rate recovery (76.1\% mediated through nocturnal resting heart rate). Conversely, the established incumbent---nocturnal resting heart rate---strengthened after adding diagnosed OSA, smoking, alcohol, and Fitbit hardware generation ($\text{HR} = 1.559$, 95\% CI 1.276--1.905, $P = 1.4 \times 10^{-5}$ on $n = 3{,}508$ observed-BMI complete cases; 365-day landmark lag $\text{HR} = 1.354$, $P = 0.020$). This association localized sharply to obese adults without diagnosed OSA ($\text{BMI} \ge 30~\text{kg/m}^2$, $\text{OSA} = 0$: $\text{HR} = 1.852$, 95\% CI 1.374--2.497, $P = 5.3 \times 10^{-5}$, $n = 854$, 42 events), whereas non-obese adults showed no association ($\text{HR} = 1.116$, 95\% CI 0.793--1.572, $P = 0.528$).
+In incident type~2 diabetes, \codas conceded every novel wearable candidate, including circadian phase lag and post-walk heart-rate recovery (76\% mediated by nocturnal resting heart rate). The established incumbent, nocturnal resting heart rate, grew stronger after adjusting for OSA, smoking, alcohol, and hardware generation ($\text{HR} = 1.56$, 95\% CI 1.28--1.90, $P = 1.4 \times 10^{-5}$ in 3{,}508 observed-BMI complete cases, and $\text{HR} = 1.35$, $P = 0.020$ at a 1-year lag). This signal concentrated in obese adults without diagnosed OSA ($\text{HR} = 1.85$, 95\% CI 1.37--2.50, $P = 5.3 \times 10^{-5}$, $n = 854$, 42 cases) while remaining absent in non-obese adults ($\text{HR} = 1.12$, $P = 0.53$).
 
-In incident obstructive sleep apnea, \codas evaluated 45 baseline wearable features alongside 8 autonomously synthesized 30-second sleep-stage Markov constructs. Although multi-night sleep-Markov architectures demonstrated high static test--retest reliability (split-half intraclass reliability up to 0.875), all seven pre-registered hypotheses and all eight sleep-Markov phenotypes failed survival falsification or incremental discrimination. Only a single post-hoc exploratory construct---daytime sedentary-bout variability (the coefficient of variation of uninterrupted daytime zero-step bout lengths)---survived strict observed-BMI complete-case adjustment across all 17 confounders plus nocturnal resting heart rate and daily steps ($\text{HR} = 1.196$, 95\% CI 1.071--1.335, $P = 0.0015$, $n = 3{,}329$, 253 events), 180-day and 365-day landmark lags ($\text{HR} = 1.184$, $P = 0.0053$ and $\text{HR} = 1.173$, $P = 0.024$), drug-naive complete cases ($\text{HR} = 1.288$, $P = 0.0017$), and negative-control injury audits ($P = 0.721$). Even then, \codas's Judge refused clinical promotion because post-hoc 28-feature Benjamini--Hochberg correction yielded $q = 0.058$ and incremental cross-validated discrimination was non-significant ($\Delta C = +0.0025$, 95\% CI $-0.0013$ to $+0.0057$).
+In incident sleep apnea, \codas evaluated 45 baseline wearable features and 8 autonomously generated 30-second sleep-stage Markov phenotypes. Although multi-night sleep-Markov features achieved high static reliability (intraclass reliability up to 0.88), every pre-registered hypothesis and every sleep-Markov construct failed clinical falsification. Only one post-hoc feature, daytime sedentary-bout variability, survived observed-BMI adjustment across all 17 confounders plus nocturnal heart rate and daily steps ($\text{HR} = 1.20$, 95\% CI 1.07--1.34, $P = 0.0015$, $n = 3{,}329$, 253 cases), 180-day and 365-day lags ($P = 0.005$ and $P = 0.024$), medication-free subsets ($\text{HR} = 1.29$, $P = 0.0017$), and injury negative controls ($P = 0.72$). Even then, \codas withheld clinical promotion because post-hoc Benjamini--Hochberg correction yielded $q = 0.058$ and cross-validated discrimination did not improve ($\Delta C = +0.0025$, 95\% CI $-0.0013$ to $+0.0057$).
 
-Five-step progressive confounder attenuation ladders (\textbf{Figure~\ref{fig:fig2}b--c} and Extended Data Table~2) quantified how powerfully baseline adiposity drives observational wearable--OSA signals. Mean daily step count exhibited a striking unadjusted protective association in both splits ($\text{HR} = 0.658$, $P = 3.1 \times 10^{-15}$ in Share~A; $\text{HR} = 0.711$, $P = 8.9 \times 10^{-23}$ in Share~B; $P = 1.0 \times 10^{-25}$ after age and sex), yet adding observed BMI alone removed more than half of the log-hazard effect ($\text{HR} = 0.851$ in Share~A; $\text{HR} = 0.846$ in Share~B), and full adjustment with nocturnal resting heart rate rendered the association non-significant in both partitions ($\text{HR} = 0.916$, $P = 0.251$ in Share~A; $\text{HR} = 0.885$, $P = 0.077$ in Share~B).
+Progressive five-step adjustment ladders (\textbf{Figure~\ref{fig:fig2}b--c} and Table~\ref{tab:ed2}) exposed how strongly adiposity drives observational wearable signals in sleep apnea. Mean daily step count showed a dramatic unadjusted association in both splits ($\text{HR} = 0.66$, $P = 3.1 \times 10^{-15}$ in Share~A and $\text{HR} = 0.71$, $P = 8.9 \times 10^{-23}$ in Share~B), yet adding observed BMI alone removed more than half of the log-hazard effect ($\text{HR} = 0.85$ in both cohorts), and full adjustment with nocturnal heart rate rendered the signal non-significant ($P = 0.25$ in Share~A and $P = 0.077$ in Share~B).
 
 \begin{figure*}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig2_pan_disease_attrition_and_ladders.pdf}
-  \caption{\textbf{Pan-disease biomarker attrition and progressive confounder attenuation ladders.} \textbf{a}, Attrition matrix across eight Share-A endpoints from unadjusted screening through full 17--22 confounder control, incumbent-independent Share-A survival, and sealed Share-B confirmation. \textbf{b}, Five-step confounder attenuation ladder for mean daily step count predicting incident sleep apnea in Share~A and Share~B; adding observed BMI eliminates over 55\% of the apparent log-hazard effect ($P = 1.0 \times 10^{-25} \to 0.077$ in Share~B). \textbf{c}, Five-step attenuation ladder for daytime sedentary-bout variability predicting incident sleep apnea, contrasting persistent Share-A significance against immediate nullity upon observed-BMI adjustment in Share~B ($P = 0.42$--$0.82$).}
+  \caption{\textbf{Pan-disease biomarker attrition and progressive confounder attenuation.} \textbf{a}, Count of surviving novel wearable signals across eight Share-A endpoints from base screening through full covariate control, incumbent adjustment, and sealed Share-B confirmation. In type~2 diabetes, incumbent nocturnal heart rate survived Share~A but was falsified in Share~B. \textbf{b}, Five-step adjustment ladder for daily step count predicting sleep apnea in Share~A and Share~B, showing sharp attenuation once observed BMI enters the model. \textbf{c}, Five-step ladder for daytime sedentary-bout variability showing Share-B nullity once observed BMI is controlled.}
   \label{fig:fig2}
 \end{figure*}
 
-\subsection{Autonomous Discovery and Replication of the Informative Missing-BMI Trap}
+\subsection{Discovery and Replication of the Informative Missing-BMI Trap}
 \label{sec:bmi-trap}
 
-During the autonomous sleep apnea campaign, \codas's multiple-imputation screening battery initially flagged mean daily step count ($\text{HR} = 0.841$, $P = 0.0028$) and circadian heart-rate-to-step phase lag ($\text{HR} = 1.173$, $P = 0.0015$) as validated signals while simultaneously reporting a proportional-hazards violation ($P = 0.00022$). Rather than accepting these imputed estimates, \codas's Critic and Methodological Specialist audited covariate missingness and uncovered a structural enrollment-wave mechanism (\textbf{Figure~\ref{fig:fig3}}): absence of baseline clinic BMI correlated strongly with follow-up duration ($\rho = +0.315$, $P < 10^{-16}$ in Share~A).
+During the sleep apnea campaign, \codas's multiple-imputation screen initially labeled daily step count ($\text{HR} = 0.84$, $P = 0.0028$) and circadian phase lag ($\text{HR} = 1.17$, $P = 0.0015$) as validated while flagging a proportional-hazards violation ($P = 0.0002$). When the Critic and Methodological Specialist audited missingness, they discovered that missing baseline BMI correlated strongly with follow-up time ($\rho = 0.32$, $P < 10^{-16}$ in Share~A, \textbf{Figure~\ref{fig:fig3}}).
 
-Stratification across seven follow-up-year strata revealed a dramatic monotonic gradient that replicated almost identically on sealed Share~B (\textbf{Figure~\ref{fig:fig3}a--b}). Between participants followed 0--1~year and those followed 6--7~years, baseline BMI missingness nearly tripled in Share~A (from 21.4\% to 61.9\%) and in sealed Share~B (from 24.7\% to 64.2\%; overall $\rho = +0.335$, $P < 10^{-300}$). Accordingly, participants missing a pre-anchor BMI measurement had 3.2- to 3.5-fold longer median follow-up than those with observed BMI (Share~A: 1{,}627 vs.\ 460~days; Share~B: 1{,}981 vs.\ 627~days) and substantially higher cumulative OSA diagnosis rates (10.5\% vs.\ 7.5\% in Share~A; 10.1\% vs.\ 7.2\% in Share~B; \textbf{Figure~\ref{fig:fig3}c}). Because pooled imputation across this missing-not-at-random structure failed to recover true unmeasured adiposity, it systematically inflated adiposity-coupled wearables (\textbf{Figure~\ref{fig:fig3}d}): on sealed Share~B, pooled imputation yielded an apparent $P = 4.6 \times 10^{-9}$ protective association for daily step count ($\text{HR} = 0.809$, 95\% CI 0.753--0.868, $N = 13{,}247$, 1{,}125 events) that lost half of its effect on strict observed-BMI complete cases ($\text{HR} = 0.898$, 95\% CI 0.807--0.999, $P = 0.048$, $n = 6{,}826$, 500 events), mirroring Share~A's collapse from $P = 0.0028$ to $P = 0.129$.
+Stratifying by follow-up year uncovered a steep monotonic gradient that replicated cleanly in sealed Share~B (\textbf{Figure~\ref{fig:fig3}a--b}). From 0--1~year to 6--7~years of follow-up, baseline BMI missingness nearly tripled in Share~A (21.4\% to 61.9\%) and in Share~B (24.7\% to 64.2\%, overall $\rho = 0.33$, $P < 10^{-300}$). Participants without a baseline clinic BMI had 3.2- to 3.5-fold longer median follow-up than those with observed BMI (4.5 versus 1.3~years in Share~A and 5.4 versus 1.7~years in Share~B) and higher cumulative sleep apnea incidence (10.5\% versus 7.5\% in Share~A and 10.1\% versus 7.2\% in Share~B, \textbf{Figure~\ref{fig:fig3}c}). Pooled imputation across this non-random missingness failed to capture true adiposity and inflated adiposity-linked wearables (\textbf{Figure~\ref{fig:fig3}d}). In Share~B, pooled imputation produced an apparent $P = 4.6 \times 10^{-9}$ association for daily steps ($\text{HR} = 0.81$, 95\% CI 0.75--0.87) that lost half of its effect in observed-BMI complete cases ($\text{HR} = 0.90$, 95\% CI 0.81--1.00, $P = 0.048$), echoing Share~A's collapse from $P = 0.0028$ to $P = 0.13$.
 
 \begin{figure*}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig3_informative_bmi_missingness_trap.pdf}
-  \caption{\textbf{Enrollment-wave mechanism and out-of-sample replication of the informative missing-BMI trap.} \textbf{a}, Conceptual mechanism contrasting early wearable-first enrollees (missing baseline clinic BMI, long follow-up) against recent clinical enrollees (observed baseline BMI, shorter follow-up) under shared administrative censoring. \textbf{b}, Empirical baseline BMI missingness triples across follow-up duration strata from 0--1~year to 6--7~years in both Share~A ($\rho = +0.315$, $P < 10^{-16}$) and sealed Share~B ($\rho = +0.335$, $P < 10^{-300}$). \textbf{c}, Follow-up duration distributions (IQR boxes and 10th--90th percentile whiskers) showing 3.2$\times$--3.5$\times$ longer median follow-up and higher OSA incidence among BMI-missing participants. \textbf{d}, Pooled imputation inflates daily step-count associations with incident sleep apnea ($P = 4.6 \times 10^{-9}$ in Share~B) relative to strict observed-BMI complete cases ($P = 0.048$).}
+  \caption{\textbf{Enrollment-wave mechanism and replication of the informative missing-BMI trap.} \textbf{a}, Early wearable enrollees often lack pre-anchor clinic BMI and accumulate long follow-up, whereas recent clinical enrollees contribute observed BMI and shorter follow-up under shared censoring. \textbf{b}, Baseline BMI missingness triples from 0--1 to 6--7~years of follow-up in Share~A ($\rho = 0.32$, $P < 10^{-16}$) and sealed Share~B ($\rho = 0.33$, $P < 10^{-300}$). \textbf{c}, Median follow-up (IQR boxes and 10th--90th percentile whiskers) is 3.2- to 3.5-fold longer in BMI-missing participants. \textbf{d}, Pooled imputation inflates daily step-count associations with sleep apnea relative to observed-BMI complete cases.}
   \label{fig:fig3}
 \end{figure*}
 
-\subsection{Pre-Registered Single-Shot Sealed Share-B Confirmatory Validation}
+\subsection{Single-Shot Sealed Share-B Confirmatory Validation}
 \label{sec:share-b}
 
-After permanently closing discovery on Share~A, we cryptographically locked our confirmatory protocol (Bonferroni two-sided $\alpha = 0.025$ across two primary clinical hypotheses, plus $\alpha = 0.05$ for methodological replication of the missing-BMI trap) and executed a single-shot evaluation on sealed Share~B (\textbf{Figure~\ref{fig:fig4}} and \textbf{Table~\ref{tab:share-b}}).
+After permanently closing discovery on Share~A, we locked our confirmatory protocol at Bonferroni two-sided $\alpha = 0.025$ for the two primary clinical hypotheses and $\alpha = 0.05$ for methodological replication, then ran a single evaluation on sealed Share~B (\textbf{Figure~\ref{fig:fig4}} and \textbf{Table~\ref{tab:share-b}}).
 
-Both primary clinical hypotheses were decisively falsified. For nocturnal resting heart rate predicting incident type~2 diabetes in obese adults without diagnosed OSA, Kaplan--Meier cumulative incidence curves that separated 2.6-fold by Year~5 in Share~A (10.63\% vs.\ 4.08\% above vs.\ below median 67.0~bpm; adjusted $\text{HR} = 1.852$, $P = 5.3 \times 10^{-5}$; \textbf{Figure~\ref{fig:fig4}a}) were virtually superimposed across all seven years in sealed Share~B (Year~5: 8.60\% vs.\ 8.14\%; Year~7: 10.61\% vs.\ 9.90\%; adjusted $\text{HR} = 1.085$, 95\% CI 0.787--1.495, $P = 0.619$, $n = 1{,}102$, 51 events; \textbf{Figure~\ref{fig:fig4}b,d}). Nullity persisted across the 365-day landmark lag ($\text{HR} = 1.102$, $P = 0.609$), all observed-BMI complete cases ($n = 4{,}249$, 111 events: $\text{HR} = 1.076$, $P = 0.492$), all obese adults ($\text{HR} = 1.087$, $P = 0.524$), and non-obese adults ($\text{HR} = 1.000$, $P = 0.999$), with negative cross-validated incremental discrimination ($\Delta C = -0.0060$, 95\% CI $-0.0186$ to $+0.0073$).
+Both primary clinical leads were falsified. For nocturnal resting heart rate predicting diabetes in obese adults without OSA, Kaplan--Meier curves that separated 2.6-fold by Year~5 in Share~A (10.6\% versus 4.1\% above versus below median 67.0~bpm, \textbf{Figure~\ref{fig:fig4}a}) overlapped throughout seven years in sealed Share~B (8.6\% versus 8.1\% at Year~5 and 10.6\% versus 9.9\% at Year~7, \textbf{Figure~\ref{fig:fig4}b}). The adjusted hazard ratio fell to 1.08 (95\% CI 0.79--1.49, $P = 0.62$, $n = 1{,}102$, 51 cases), remained null at a 1-year lag ($\text{HR} = 1.10$, $P = 0.61$) and across all observed-BMI complete cases ($\text{HR} = 1.08$, $P = 0.49$, $n = 4{,}249$, 111 cases), and reduced cross-validated discrimination ($\Delta C = -0.0060$, 95\% CI $-0.0186$ to $+0.0073$).
 
-Likewise, daytime sedentary-bout variability predicting incident obstructive sleep apnea beyond all 17 confounders, nocturnal resting heart rate, and daily steps collapsed from Share~A ($\text{HR} = 1.196$, $P = 0.0015$) to null on sealed Share~B ($\text{HR} = 1.040$, 95\% CI 0.928--1.166, $P = 0.501$, $n = 4{,}124$, 303 events; 180-day lag $\text{HR} = 1.049$, $P = 0.444$; 365-day lag $\text{HR} = 1.066$, $P = 0.367$; drug-naive complete cases $\text{HR} = 1.136$, $P = 0.107$; 5-fold CV $\Delta C = -0.0003$, 95\% CI $-0.0021$ to $+0.0014$; \textbf{Figure~\ref{fig:fig4}d}). The pre-registered mechanistic disambiguation metric measuring prolonged uninterrupted sitting ($\ge 60$-minute bouts) was also null ($\text{HR} = 1.054$, 95\% CI 0.934--1.188, $P = 0.396$).
+Daytime sedentary-bout variability predicting sleep apnea beyond all 17 confounders, nocturnal heart rate, and daily steps also collapsed from Share~A ($\text{HR} = 1.20$, $P = 0.0015$) to null in sealed Share~B ($\text{HR} = 1.04$, 95\% CI 0.93--1.17, $P = 0.50$, $n = 4{,}124$, 303 cases, \textbf{Figure~\ref{fig:fig4}d}). Results remained null at 180-day ($\text{HR} = 1.05$, $P = 0.44$) and 365-day lags ($\text{HR} = 1.07$, $P = 0.37$), in medication-free adults ($\text{HR} = 1.14$, $P = 0.11$), for prolonged uninterrupted sitting ($\ge 60$-minute bouts, $\text{HR} = 1.05$, $P = 0.40$), and on cross-validated discrimination ($\Delta C = -0.0003$, 95\% CI $-0.0021$ to $+0.0014$).
 
-To exclude extraction, sentinel-masking, or alignment errors as explanations for this out-of-sample collapse, we verified baseline correlation parity across seven physiological reference pairs between Share~A and Share~B (\textbf{Figure~\ref{fig:fig4}c}). Every reference relationship lay tightly on the $y = x$ identity line: nocturnal resting heart rate correlated identically with BMI ($r = +0.213$ vs.\ $+0.230$), daily steps ($-0.248$ vs.\ $-0.263$), female sex ($+0.289$ vs.\ $+0.263$), and age ($-0.240$ vs.\ $-0.234$), and BMI correlated identically with incident diabetes ($+0.128$ vs.\ $+0.136$). Only the unadjusted correlation between nocturnal resting heart rate and incident diabetes halved out-of-sample ($r = +0.090 \to +0.042$) and vanished upon multivariable adjustment.
+Cross-split correlation parity across seven physiological reference pairs ruled out extraction or alignment bugs (\textbf{Figure~\ref{fig:fig4}c}). Nocturnal heart rate correlated nearly identically with BMI ($r = 0.21$ versus $0.23$), daily steps ($-0.25$ versus $-0.26$), female sex ($0.29$ versus $0.26$), and age ($-0.24$ versus $-0.23$), and BMI correlated identically with diabetes ($0.13$ versus $0.14$). Only the unadjusted correlation between nocturnal heart rate and diabetes halved out-of-sample ($0.090$ to $0.042$) and vanished after covariate control.
 
 \begin{figure*}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig4_sealed_share_b_confirmatory.pdf}
-  \caption{\textbf{Sealed Share-B confirmatory validation: Kaplan--Meier curves, physiological parity, and \textit{NEJM}-style forest plot.} \textbf{a--b}, Kaplan--Meier cumulative type~2 diabetes incidence in obese adults without diagnosed OSA stratified by cohort-median nocturnal resting heart rate in Share~A (\textbf{a}, 2.6-fold Year-5 separation, $P = 5.3 \times 10^{-5}$) versus sealed Share~B (\textbf{b}, overlapping curves across 7~years, $P = 0.619$). \textbf{c}, Baseline correlation parity across seven physiological reference pairs between Share~A and Share~B lies tightly on $y = x$, ruling out pipeline defects while confirming genuine attenuation of resting heart rate $\to$ T2D. \textbf{d}, Pre-registered single-shot confirmatory forest plot across all primary, landmark-lag, subgroup, and prolonged-sitting strata; both clinical leads were falsified with negative cross-validated $\Delta C$-index.}
+  \caption{\textbf{Sealed Share-B confirmatory validation and cross-split parity.} \textbf{a--b}, Kaplan--Meier cumulative diabetes incidence in obese adults without OSA stratified by median nocturnal heart rate in Share~A (\textbf{a}, 2.6-fold Year-5 separation) and sealed Share~B (\textbf{b}, overlapping curves across 7~years). \textbf{c}, Reference physiological correlations match tightly between Share~A and Share~B along $y = x$, excluding pipeline defects while confirming attenuation of heart rate with diabetes. \textbf{d}, Pre-registered single-shot confirmatory forest plot showing falsification of both diabetes and sleep apnea leads with negative cross-validated $\Delta C$-index.}
   \label{fig:fig4}
 \end{figure*}
 
 \begin{table*}[t]
 \centering
-\caption{\textbf{Pre-registered single-shot confirmatory results on sealed Share~B (zero Share-A/B participant overlap).}}
+\caption{\textbf{Single-shot confirmatory results on sealed Share~B under the locked protocol.}}
 \label{tab:share-b}
 \begin{adjustbox}{max width=\textwidth}
 \begin{tabular}{@{}llllll@{}}
 \toprule
-\textbf{Pre-Registered Hypothesis} & \textbf{Cohort / Model} & \textbf{Discovery (Share A)} & \textbf{Sealed Holdout (Share B)} & \textbf{Share-B $\Delta C$ (95\% CI)} & \textbf{Verdict} \\
+\textbf{Pre-registered test} & \textbf{Analysis stratum} & \textbf{Discovery (Share A)} & \textbf{Sealed holdout (Share B)} & \textbf{Holdout $\Delta C$} & \textbf{Verdict} \\
 \midrule
-Primary T2D ($\alpha = 0.025$) & Obese non-OSA ($\text{BMI}\ge 30$) & HR 1.852 (1.37--2.50), $P = 5.3\times 10^{-5}$ & HR 1.085 (0.79--1.49), $P = 0.619$ & $-0.0060$ ($-0.0186, +0.0073$) & \textbf{Falsified} \\
-\quad \emph{365-day lag / all CC} & Obese lag / all obs-BMI CC & HR 1.354 / 1.559 & HR 1.102 ($P = 0.609$) / 1.076 ($P = 0.492$) & --- & Null \\
-\grayrow Primary OSA ($\alpha = 0.025$) & Obs-BMI CC + 2 incumbents & HR 1.196 (1.07--1.34), $P = 0.0015$ & HR 1.040 (0.93--1.17), $P = 0.501$ & $-0.0003$ ($-0.0021, +0.0014$) & \textbf{Falsified} \\
-\grayrow \quad \emph{365-day lag / $\ge 60$-min tail} & $>365$-day / prolonged sitting & HR 1.173 / --- & HR 1.066 ($P = 0.367$) / 1.054 ($P = 0.396$) & --- & Null \\
-Methodological ($\alpha = 0.05$) & BMI missingness $\times$ follow-up & $\rho = +0.315$ ($P < 10^{-16}$) & $\rho = +0.335$ ($P < 10^{-300}$) & --- & \textbf{Replicated} \\
-\quad \emph{Imputation inflation} & Daily steps $\to$ incident OSA & MI $P = 0.0028$ $\to$ CC $0.129$ & Imp $P = 4.6\times 10^{-9}$ $\to$ CC $0.048$ & --- & \textbf{Replicated} \\
+Primary T2D & Obese without OSA & HR 1.85 ($P = 5.3\times 10^{-5}$) & HR 1.08 (0.79--1.49), $P = 0.62$ & $-0.0060$ & \textbf{Falsified} \\
+Secondary T2D & All observed BMI & HR 1.56 ($P = 1.4\times 10^{-5}$) & HR 1.08 (0.87--1.33), $P = 0.49$ & --- & Null \\
+\grayrow Primary OSA & Observed BMI + incumbents & HR 1.20 ($P = 0.0015$) & HR 1.04 (0.93--1.17), $P = 0.50$ & $-0.0003$ & \textbf{Falsified} \\
+\grayrow Secondary OSA & Prolonged sitting ($\ge 60$ min) & Not tested & HR 1.05 (0.93--1.19), $P = 0.40$ & --- & Null \\
+Missing-BMI trap & BMI missing vs.\ follow-up & $\rho = 0.32$ ($P < 10^{-16}$) & $\rho = 0.33$ ($P < 10^{-300}$) & --- & \textbf{Replicated} \\
+Imputation bias & Daily steps and OSA & $P = 0.003 \to 0.13$ & $P = 4.6\times 10^{-9} \to 0.048$ & --- & \textbf{Replicated} \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
