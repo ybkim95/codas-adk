@@ -1,0 +1,71 @@
+\PassOptionsToPackage{expansion=false}{microtype}
+\documentclass[11pt, a4paper]{googledeepmind}
+
+\usepackage[authoryear, sort&compress, round]{natbib}
+\usepackage{pdfpages}
+\usepackage{cleveref}
+\bibliographystyle{abbrvnat}
+\usepackage{url}
+\usepackage{wrapfig,booktabs}
+\usepackage{xcolor}
+\usepackage{colortbl}
+\usepackage{adjustbox}
+\usepackage{multirow}
+\usepackage{enumitem}
+\usepackage{xspace}
+\usepackage{graphicx}
+\usepackage{makecell}
+\usepackage{tabularx}
+\usepackage{ragged2e}
+\usepackage{amssymb}
+\usepackage{amsmath}
+\usepackage{float}
+\usepackage[toc,page,header]{appendix}
+\usepackage{placeins}
+\usepackage{siunitx}
+
+\definecolor{linkblue}{HTML}{005A8D}
+\hypersetup{colorlinks=true, linkcolor=linkblue, citecolor=linkblue, urlcolor=linkblue}
+
+\linespread{1.18}
+\renewcommand{\topfraction}{0.90}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.80}
+\makeatletter\setlength{\@fptop}{0pt}\setlength{\@fpbot}{0pt plus 1fil}\makeatother
+
+\newcommand{\codas}{\textsc{CoDaS}\xspace}
+\newcommand{\grayrow}{\rowcolor[gray]{0.95}}
+
+\title{Falsification-First Autonomous Scientific Discovery Audits Free-Living Wearable Biomarkers Across Seven Chronic Diseases and Sealed \textit{All of Us} Holdout Validation}
+
+\correspondingauthor{ybkim95@media.mit.edu}
+
+\reportnumber{}
+\renewcommand{\today}{}
+
+\author[1]{Yubin Kim}
+
+\affil[1]{Massachusetts Institute of Technology}
+
+\renewcommand\ttdefault{cmtt}
+
+\input{0-abstract}
+
+\begin{document}
+
+\maketitle
+
+\input{1-intro}
+\input{2-results}
+\FloatBarrier
+\input{3-discussion}
+\input{4-methods}
+
+\clearpage
+{\setlength{\bibsep}{3.2pt}
+\bibliography{main_arxiv}}
+
+\clearpage
+\input{appendix}
+
+\end{document}

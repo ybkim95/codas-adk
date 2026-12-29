@@ -1,0 +1,1174 @@
+{
+  "table1": {
+    "sa_t2d": {
+      "n": 5897,
+      "events": 218,
+      "event_pct": 3.7,
+      "inc_rate_per_1000py": 11.31,
+      "fu_med": 992,
+      "fu_iqr": [
+        398,
+        2033
+      ],
+      "age_at_anchor": {
+        "n": 5897,
+        "miss_pct": 0,
+        "mean": 52.46,
+        "sd": 16.83,
+        "med": 54,
+        "iqr": [
+          38,
+          67
+        ]
+      },
+      "baseline_bmi": {
+        "n": 3766,
+        "miss_pct": 36.1,
+        "mean": 28.55,
+        "sd": 6.61,
+        "med": 27.15,
+        "iqr": [
+          23.86,
+          31.91
+        ]
+      },
+      "baseline_sbp": {
+        "n": 4178,
+        "miss_pct": 29.2,
+        "mean": 123.72,
+        "sd": 15.82,
+        "med": 122,
+        "iqr": [
+          112,
+          133
+        ]
+      },
+      "nocturnal_rhr_bpm": {
+        "n": 5897,
+        "miss_pct": 0,
+        "mean": 64.37,
+        "sd": 9.33,
+        "med": 64,
+        "iqr": [
+          58,
+          70
+        ]
+      },
+      "act_steps_mean": {
+        "n": 5865,
+        "miss_pct": 0.5,
+        "mean": 8040.26,
+        "sd": 3485.88,
+        "med": 7711.95,
+        "iqr": [
+          5580.05,
+          10124.98
+        ]
+      },
+      "prosp_sedentary_bout_cv": {
+        "n": 5897,
+        "miss_pct": 0,
+        "mean": 1.55,
+        "sd": 0.21,
+        "med": 1.51,
+        "iqr": [
+          1.41,
+          1.64
+        ]
+      },
+      "wear_valid_days": {
+        "n": 5897,
+        "miss_pct": 0,
+        "mean": 89.15,
+        "sd": 19.18,
+        "med": 95,
+        "iqr": [
+          77,
+          105
+        ]
+      },
+      "prior_ehr_visits_1y": {
+        "n": 5897,
+        "miss_pct": 0,
+        "mean": 11.52,
+        "sd": 17.55,
+        "med": 5,
+        "iqr": [
+          0,
+          15
+        ]
+      },
+      "sex_female": {
+        "n_pos": 3819,
+        "pct": 64.8
+      },
+      "baseline_htn": {
+        "n_pos": 1613,
+        "pct": 27.4
+      },
+      "baseline_cvd": {
+        "n_pos": 681,
+        "pct": 11.5
+      },
+      "baseline_ckd": {
+        "n_pos": 247,
+        "pct": 4.2
+      },
+      "baseline_copd": {
+        "n_pos": 206,
+        "pct": 3.5
+      },
+      "diagnosed_osa_indicator": {
+        "n_pos": 790,
+        "pct": 13.4
+      },
+      "med_any_antihypertensive": {
+        "n_pos": 1307,
+        "pct": 22.2
+      },
+      "med_statin": {
+        "n_pos": 837,
+        "pct": 14.2
+      },
+      "smoking_ever": {
+        "n_pos": 2080,
+        "pct": 36
+      },
+      "smoking_current": {
+        "n_pos": 314,
+        "pct": 5.4
+      },
+      "fitbit_device_switched_in_window": {
+        "n_pos": 59,
+        "pct": 1
+      },
+      "device_gen_pct": {
+        "0": 67.7,
+        "1": 1.1,
+        "2": 31.2
+      }
+    },
+    "sb_t2d": {
+      "n": 13325,
+      "events": 530,
+      "event_pct": 3.98,
+      "inc_rate_per_1000py": 10.64,
+      "fu_med": 1301,
+      "fu_iqr": [
+        419,
+        2500
+      ],
+      "age_at_anchor": {
+        "n": 13325,
+        "miss_pct": 0,
+        "mean": 52.12,
+        "sd": 16.03,
+        "med": 54,
+        "iqr": [
+          39,
+          66
+        ]
+      },
+      "baseline_bmi": {
+        "n": 7548,
+        "miss_pct": 43.4,
+        "mean": 28.91,
+        "sd": 6.89,
+        "med": 27.47,
+        "iqr": [
+          24.13,
+          32.22
+        ]
+      },
+      "baseline_sbp": {
+        "n": 8560,
+        "miss_pct": 35.8,
+        "mean": 123.93,
+        "sd": 15.34,
+        "med": 122,
+        "iqr": [
+          113,
+          133
+        ]
+      },
+      "nocturnal_rhr_bpm": {
+        "n": 7228,
+        "miss_pct": 45.8,
+        "mean": 64.83,
+        "sd": 9.51,
+        "med": 64,
+        "iqr": [
+          58,
+          71
+        ]
+      },
+      "act_steps_mean": {
+        "n": 13325,
+        "miss_pct": 0,
+        "mean": 7595.29,
+        "sd": 3385.15,
+        "med": 7253.15,
+        "iqr": [
+          5199.54,
+          9641.19
+        ]
+      },
+      "prosp_sedentary_bout_cv": {
+        "n": 12030,
+        "miss_pct": 9.7,
+        "mean": 1.62,
+        "sd": 0.29,
+        "med": 1.55,
+        "iqr": [
+          1.44,
+          1.71
+        ]
+      },
+      "wear_valid_days": {
+        "n": 13325,
+        "miss_pct": 0,
+        "mean": 102.74,
+        "sd": 15.02,
+        "med": 110,
+        "iqr": [
+          100,
+          112
+        ]
+      },
+      "prior_ehr_visits_1y": {
+        "n": 13325,
+        "miss_pct": 0,
+        "mean": 9.66,
+        "sd": 16.11,
+        "med": 3,
+        "iqr": [
+          0,
+          12
+        ]
+      },
+      "sex_female": {
+        "n_pos": 9117,
+        "pct": 68.4
+      },
+      "baseline_htn": {
+        "n_pos": 3169,
+        "pct": 23.8
+      },
+      "baseline_cvd": {
+        "n_pos": 1137,
+        "pct": 8.5
+      },
+      "baseline_ckd": {
+        "n_pos": 449,
+        "pct": 3.4
+      },
+      "baseline_copd": {
+        "n_pos": 371,
+        "pct": 2.8
+      },
+      "diagnosed_osa_indicator": {
+        "n_pos": 1394,
+        "pct": 10.5
+      },
+      "med_any_antihypertensive": {
+        "n_pos": 2599,
+        "pct": 19.5
+      },
+      "med_statin": {
+        "n_pos": 1661,
+        "pct": 12.5
+      },
+      "smoking_ever": {
+        "n_pos": 4589,
+        "pct": 35.1
+      },
+      "smoking_current": {
+        "n_pos": 720,
+        "pct": 5.5
+      },
+      "fitbit_device_switched_in_window": {
+        "n_pos": 86,
+        "pct": 0.6
+      },
+      "device_gen_pct": {
+        "0": 77.7,
+        "1": 0.9,
+        "2": 21.4
+      }
+    },
+    "sa_osa": {
+      "n": 5710,
+      "events": 492,
+      "event_pct": 8.62,
+      "inc_rate_per_1000py": 27.27,
+      "fu_med": 921.5,
+      "fu_iqr": [
+        387,
+        1975.8
+      ],
+      "age_at_anchor": {
+        "n": 5710,
+        "miss_pct": 0,
+        "mean": 52.12,
+        "sd": 16.82,
+        "med": 53,
+        "iqr": [
+          38,
+          67
+        ]
+      },
+      "baseline_bmi": {
+        "n": 3602,
+        "miss_pct": 36.9,
+        "mean": 28.39,
+        "sd": 6.61,
+        "med": 27,
+        "iqr": [
+          23.66,
+          31.7
+        ]
+      },
+      "baseline_sbp": {
+        "n": 3987,
+        "miss_pct": 30.2,
+        "mean": 123.6,
+        "sd": 15.7,
+        "med": 122,
+        "iqr": [
+          112,
+          133
+        ]
+      },
+      "nocturnal_rhr_bpm": {
+        "n": 5710,
+        "miss_pct": 0,
+        "mean": 64.89,
+        "sd": 9.47,
+        "med": 64,
+        "iqr": [
+          58,
+          71
+        ]
+      },
+      "act_steps_mean": {
+        "n": 5683,
+        "miss_pct": 0.5,
+        "mean": 8056.04,
+        "sd": 3502.33,
+        "med": 7767.88,
+        "iqr": [
+          5584.16,
+          10153.39
+        ]
+      },
+      "prosp_sedentary_bout_cv": {
+        "n": 5710,
+        "miss_pct": 0,
+        "mean": 1.54,
+        "sd": 0.21,
+        "med": 1.51,
+        "iqr": [
+          1.41,
+          1.63
+        ]
+      },
+      "wear_valid_days": {
+        "n": 5710,
+        "miss_pct": 0,
+        "mean": 89.04,
+        "sd": 19.28,
+        "med": 95,
+        "iqr": [
+          77,
+          105
+        ]
+      },
+      "prior_ehr_visits_1y": {
+        "n": 5710,
+        "miss_pct": 0,
+        "mean": 10.9,
+        "sd": 16.78,
+        "med": 5,
+        "iqr": [
+          0,
+          14
+        ]
+      },
+      "sex_female": {
+        "n_pos": 3751,
+        "pct": 65.7
+      },
+      "baseline_htn": {
+        "n_pos": 1553,
+        "pct": 27.2
+      },
+      "baseline_cvd": {
+        "n_pos": 610,
+        "pct": 10.7
+      },
+      "baseline_ckd": {
+        "n_pos": 257,
+        "pct": 4.5
+      },
+      "baseline_copd": {
+        "n_pos": 180,
+        "pct": 3.2
+      },
+      "med_any_antihypertensive": {
+        "n_pos": 1271,
+        "pct": 22.3
+      },
+      "med_statin": {
+        "n_pos": 864,
+        "pct": 15.1
+      },
+      "smoking_ever": {
+        "n_pos": 2009,
+        "pct": 35.8
+      },
+      "smoking_current": {
+        "n_pos": 302,
+        "pct": 5.4
+      },
+      "fitbit_device_switched_in_window": {
+        "n_pos": 59,
+        "pct": 1
+      },
+      "device_gen_pct": {
+        "0": 68,
+        "1": 1,
+        "2": 30.9
+      }
+    },
+    "sb_osa": {
+      "n": 13247,
+      "events": 1125,
+      "event_pct": 8.49,
+      "inc_rate_per_1000py": 23.37,
+      "fu_med": 1222,
+      "fu_iqr": [
+        413,
+        2500
+      ],
+      "age_at_anchor": {
+        "n": 13247,
+        "miss_pct": 0,
+        "mean": 51.93,
+        "sd": 15.99,
+        "med": 53,
+        "iqr": [
+          39,
+          65
+        ]
+      },
+      "baseline_bmi": {
+        "n": 7454,
+        "miss_pct": 43.7,
+        "mean": 28.83,
+        "sd": 6.88,
+        "med": 27.41,
+        "iqr": [
+          24.09,
+          32.12
+        ]
+      },
+      "baseline_sbp": {
+        "n": 8434,
+        "miss_pct": 36.3,
+        "mean": 123.9,
+        "sd": 15.47,
+        "med": 122,
+        "iqr": [
+          113,
+          133
+        ]
+      },
+      "nocturnal_rhr_bpm": {
+        "n": 7084,
+        "miss_pct": 46.5,
+        "mean": 65.38,
+        "sd": 9.81,
+        "med": 65,
+        "iqr": [
+          58.5,
+          71
+        ]
+      },
+      "act_steps_mean": {
+        "n": 13247,
+        "miss_pct": 0,
+        "mean": 7562.44,
+        "sd": 3387.82,
+        "med": 7210.87,
+        "iqr": [
+          5173.18,
+          9627.15
+        ]
+      },
+      "prosp_sedentary_bout_cv": {
+        "n": 11924,
+        "miss_pct": 10,
+        "mean": 1.62,
+        "sd": 0.29,
+        "med": 1.55,
+        "iqr": [
+          1.44,
+          1.71
+        ]
+      },
+      "wear_valid_days": {
+        "n": 13247,
+        "miss_pct": 0,
+        "mean": 102.66,
+        "sd": 15.03,
+        "med": 110,
+        "iqr": [
+          100,
+          112
+        ]
+      },
+      "prior_ehr_visits_1y": {
+        "n": 13247,
+        "miss_pct": 0,
+        "mean": 9.42,
+        "sd": 15.84,
+        "med": 3,
+        "iqr": [
+          0,
+          12
+        ]
+      },
+      "sex_female": {
+        "n_pos": 9208,
+        "pct": 69.5
+      },
+      "baseline_htn": {
+        "n_pos": 3214,
+        "pct": 24.3
+      },
+      "baseline_cvd": {
+        "n_pos": 1108,
+        "pct": 8.4
+      },
+      "baseline_ckd": {
+        "n_pos": 501,
+        "pct": 3.8
+      },
+      "baseline_copd": {
+        "n_pos": 374,
+        "pct": 2.8
+      },
+      "diagnosed_osa_indicator": {
+        "n_pos": 0,
+        "pct": 0
+      },
+      "med_any_antihypertensive": {
+        "n_pos": 2681,
+        "pct": 20.2
+      },
+      "med_statin": {
+        "n_pos": 1834,
+        "pct": 13.8
+      },
+      "smoking_ever": {
+        "n_pos": 4558,
+        "pct": 35.1
+      },
+      "smoking_current": {
+        "n_pos": 736,
+        "pct": 5.7
+      },
+      "fitbit_device_switched_in_window": {
+        "n_pos": 94,
+        "pct": 0.7
+      },
+      "device_gen_pct": {
+        "0": 78.1,
+        "1": 0.9,
+        "2": 21.1
+      }
+    }
+  },
+  "bmi_miss_by_fu_year": {
+    "share_a": [
+      {
+        "bin": "0-1y",
+        "n": 1229,
+        "bmi_miss_pct": 21.4,
+        "osa_rate_pct": 11.96
+      },
+      {
+        "bin": "1-2y",
+        "n": 1373,
+        "bmi_miss_pct": 20.68,
+        "osa_rate_pct": 6.92
+      },
+      {
+        "bin": "2-3y",
+        "n": 483,
+        "bmi_miss_pct": 42.86,
+        "osa_rate_pct": 13.04
+      },
+      {
+        "bin": "3-4y",
+        "n": 482,
+        "bmi_miss_pct": 42.74,
+        "osa_rate_pct": 12.45
+      },
+      {
+        "bin": "4-5y",
+        "n": 487,
+        "bmi_miss_pct": 40.45,
+        "osa_rate_pct": 11.29
+      },
+      {
+        "bin": "5-6y",
+        "n": 520,
+        "bmi_miss_pct": 47.69,
+        "osa_rate_pct": 8.85
+      },
+      {
+        "bin": "6-7y",
+        "n": 1136,
+        "bmi_miss_pct": 61.88,
+        "osa_rate_pct": 2.29
+      }
+    ],
+    "share_b": [
+      {
+        "bin": "0-1y",
+        "n": 2590,
+        "bmi_miss_pct": 24.71,
+        "osa_rate_pct": 10.66
+      },
+      {
+        "bin": "1-2y",
+        "n": 2630,
+        "bmi_miss_pct": 23.5,
+        "osa_rate_pct": 7.98
+      },
+      {
+        "bin": "2-3y",
+        "n": 1105,
+        "bmi_miss_pct": 42.9,
+        "osa_rate_pct": 13.94
+      },
+      {
+        "bin": "3-4y",
+        "n": 966,
+        "bmi_miss_pct": 51.55,
+        "osa_rate_pct": 15.84
+      },
+      {
+        "bin": "4-5y",
+        "n": 988,
+        "bmi_miss_pct": 48.89,
+        "osa_rate_pct": 13.06
+      },
+      {
+        "bin": "5-6y",
+        "n": 892,
+        "bmi_miss_pct": 52.02,
+        "osa_rate_pct": 12.22
+      },
+      {
+        "bin": "6-7y",
+        "n": 4076,
+        "bmi_miss_pct": 64.18,
+        "osa_rate_pct": 2.31
+      }
+    ]
+  },
+  "fu_by_bmi_miss": {
+    "share_a": {
+      "obs_bmi": {
+        "n": 3602,
+        "q10": 186.1,
+        "q25": 355.2,
+        "med": 460,
+        "q75": 1602,
+        "q90": 2329.4,
+        "osa_pct": 7.5
+      },
+      "miss_bmi": {
+        "n": 2108,
+        "q10": 331.4,
+        "q25": 677,
+        "med": 1627,
+        "q75": 2443.5,
+        "q90": 2500,
+        "osa_pct": 10.53
+      }
+    },
+    "share_b": {
+      "obs_bmi": {
+        "n": 7454,
+        "q10": 188,
+        "q25": 355,
+        "med": 626.5,
+        "q75": 1846.5,
+        "q90": 2500,
+        "osa_pct": 7.23
+      },
+      "miss_bmi": {
+        "n": 5793,
+        "q10": 343,
+        "q25": 872,
+        "med": 1981,
+        "q75": 2500,
+        "q90": 2500,
+        "osa_pct": 10.12
+      }
+    }
+  },
+  "km_t2d_obese_non_osa": {
+    "share_a": {
+      "median_rhr": 67,
+      "high_rhr": [
+        {
+          "day": 0,
+          "cum_inc_pct": 0,
+          "n_risk": 470
+        },
+        {
+          "day": 180,
+          "cum_inc_pct": 0.22,
+          "n_risk": 430
+        },
+        {
+          "day": 365,
+          "cum_inc_pct": 2.24,
+          "n_risk": 350
+        },
+        {
+          "day": 730,
+          "cum_inc_pct": 3.87,
+          "n_risk": 245
+        },
+        {
+          "day": 1095,
+          "cum_inc_pct": 5.5,
+          "n_risk": 201
+        },
+        {
+          "day": 1460,
+          "cum_inc_pct": 7.77,
+          "n_risk": 155
+        },
+        {
+          "day": 1825,
+          "cum_inc_pct": 10.63,
+          "n_risk": 103
+        },
+        {
+          "day": 2190,
+          "cum_inc_pct": 11.68,
+          "n_risk": 62
+        },
+        {
+          "day": 2500,
+          "cum_inc_pct": 14.58,
+          "n_risk": 37
+        }
+      ],
+      "low_rhr": [
+        {
+          "day": 0,
+          "cum_inc_pct": 0,
+          "n_risk": 436
+        },
+        {
+          "day": 180,
+          "cum_inc_pct": 0.48,
+          "n_risk": 408
+        },
+        {
+          "day": 365,
+          "cum_inc_pct": 1.01,
+          "n_risk": 348
+        },
+        {
+          "day": 730,
+          "cum_inc_pct": 1.01,
+          "n_risk": 222
+        },
+        {
+          "day": 1095,
+          "cum_inc_pct": 1.01,
+          "n_risk": 188
+        },
+        {
+          "day": 1460,
+          "cum_inc_pct": 2.78,
+          "n_risk": 153
+        },
+        {
+          "day": 1825,
+          "cum_inc_pct": 4.08,
+          "n_risk": 114
+        },
+        {
+          "day": 2190,
+          "cum_inc_pct": 7.28,
+          "n_risk": 76
+        },
+        {
+          "day": 2500,
+          "cum_inc_pct": 10.13,
+          "n_risk": 46
+        }
+      ]
+    },
+    "share_b": {
+      "median_rhr": 67.5,
+      "high_rhr": [
+        {
+          "day": 0,
+          "cum_inc_pct": 0,
+          "n_risk": 597
+        },
+        {
+          "day": 180,
+          "cum_inc_pct": 0.34,
+          "n_risk": 549
+        },
+        {
+          "day": 365,
+          "cum_inc_pct": 1.13,
+          "n_risk": 466
+        },
+        {
+          "day": 730,
+          "cum_inc_pct": 2.18,
+          "n_risk": 304
+        },
+        {
+          "day": 1095,
+          "cum_inc_pct": 5.26,
+          "n_risk": 246
+        },
+        {
+          "day": 1460,
+          "cum_inc_pct": 6.49,
+          "n_risk": 206
+        },
+        {
+          "day": 1825,
+          "cum_inc_pct": 8.6,
+          "n_risk": 150
+        },
+        {
+          "day": 2190,
+          "cum_inc_pct": 9.55,
+          "n_risk": 95
+        },
+        {
+          "day": 2500,
+          "cum_inc_pct": 10.61,
+          "n_risk": 64
+        }
+      ],
+      "low_rhr": [
+        {
+          "day": 0,
+          "cum_inc_pct": 0,
+          "n_risk": 595
+        },
+        {
+          "day": 180,
+          "cum_inc_pct": 0.53,
+          "n_risk": 546
+        },
+        {
+          "day": 365,
+          "cum_inc_pct": 1.66,
+          "n_risk": 454
+        },
+        {
+          "day": 730,
+          "cum_inc_pct": 3.03,
+          "n_risk": 293
+        },
+        {
+          "day": 1095,
+          "cum_inc_pct": 4.43,
+          "n_risk": 242
+        },
+        {
+          "day": 1460,
+          "cum_inc_pct": 7.59,
+          "n_risk": 188
+        },
+        {
+          "day": 1825,
+          "cum_inc_pct": 8.14,
+          "n_risk": 140
+        },
+        {
+          "day": 2190,
+          "cum_inc_pct": 8.99,
+          "n_risk": 100
+        },
+        {
+          "day": 2500,
+          "cum_inc_pct": 9.9,
+          "n_risk": 74
+        }
+      ]
+    }
+  },
+  "ladders": {
+    "sa_t2d_rhr_obese_non_osa": {
+      "unadjusted": {
+        "n": 906,
+        "ev": 43,
+        "hr": 1.7056,
+        "lo": 1.286,
+        "hi": 2.2623,
+        "p": 0.00021105934282886533
+      },
+      "age_sex": {
+        "n": 906,
+        "ev": 43,
+        "hr": 1.8478,
+        "lo": 1.4163,
+        "hi": 2.4107,
+        "p": 6.045334067321345e-06
+      },
+      "plus_obs_bmi": {
+        "n": 906,
+        "ev": 43,
+        "hr": 1.7562,
+        "lo": 1.3422,
+        "hi": 2.298,
+        "p": 4.036026206021215e-05
+      },
+      "plus_all_confs": {
+        "n": 854,
+        "ev": 42,
+        "hr": 1.8519,
+        "lo": 1.3736,
+        "hi": 2.4967,
+        "p": 5.2915872670260806e-05
+      },
+      "plus_incumbents": {
+        "n": 851,
+        "ev": 42,
+        "hr": 1.8118,
+        "lo": 1.3308,
+        "hi": 2.4666,
+        "p": 0.0001598881773858557
+      }
+    },
+    "sb_t2d_rhr_obese_non_osa": {
+      "unadjusted": {
+        "n": 1192,
+        "ev": 56,
+        "hr": 1.0299,
+        "lo": 0.7817,
+        "hi": 1.3569,
+        "p": 0.8342884804556058
+      },
+      "age_sex": {
+        "n": 1192,
+        "ev": 56,
+        "hr": 1.0989,
+        "lo": 0.8222,
+        "hi": 1.4688,
+        "p": 0.5239303508254345
+      },
+      "plus_obs_bmi": {
+        "n": 1192,
+        "ev": 56,
+        "hr": 1.0277,
+        "lo": 0.7647,
+        "hi": 1.3811,
+        "p": 0.8561912477278387
+      },
+      "plus_all_confs": {
+        "n": 1102,
+        "ev": 51,
+        "hr": 1.0846,
+        "lo": 0.7871,
+        "hi": 1.4946,
+        "p": 0.6193719774224393
+      },
+      "plus_incumbents": {
+        "n": 1102,
+        "ev": 51,
+        "hr": 1.0576,
+        "lo": 0.7625,
+        "hi": 1.4668,
+        "p": 0.7373601304215237
+      }
+    },
+    "sa_osa_steps": {
+      "unadjusted": {
+        "n": 5683,
+        "ev": 491,
+        "hr": 0.658,
+        "lo": 0.5931,
+        "hi": 0.7301,
+        "p": 3.056697759494566e-15
+      },
+      "age_sex": {
+        "n": 5683,
+        "ev": 491,
+        "hr": 0.6512,
+        "lo": 0.5864,
+        "hi": 0.7232,
+        "p": 1.0639965588519127e-15
+      },
+      "plus_obs_bmi": {
+        "n": 3581,
+        "ev": 269,
+        "hr": 0.8512,
+        "lo": 0.7393,
+        "hi": 0.9799,
+        "p": 0.024918840389941885
+      },
+      "plus_all_confs": {
+        "n": 3329,
+        "ev": 253,
+        "hr": 0.8923,
+        "lo": 0.7712,
+        "hi": 1.0325,
+        "p": 0.12604287968166658
+      },
+      "plus_incumbents": {
+        "n": 3329,
+        "ev": 253,
+        "hr": 0.9162,
+        "lo": 0.7889,
+        "hi": 1.064,
+        "p": 0.2512552218223345
+      }
+    },
+    "sb_osa_steps": {
+      "unadjusted": {
+        "n": 13247,
+        "ev": 1125,
+        "hr": 0.7106,
+        "lo": 0.6638,
+        "hi": 0.7608,
+        "p": 8.933692795019206e-23
+      },
+      "age_sex": {
+        "n": 13247,
+        "ev": 1125,
+        "hr": 0.693,
+        "lo": 0.6471,
+        "hi": 0.7422,
+        "p": 1.0016004997082111e-25
+      },
+      "plus_obs_bmi": {
+        "n": 7454,
+        "ev": 539,
+        "hr": 0.8457,
+        "lo": 0.765,
+        "hi": 0.9348,
+        "p": 0.0010413017556728263
+      },
+      "plus_all_confs": {
+        "n": 6826,
+        "ev": 500,
+        "hr": 0.8981,
+        "lo": 0.8071,
+        "hi": 0.9992,
+        "p": 0.04838214869341282
+      },
+      "plus_incumbents": {
+        "n": 4126,
+        "ev": 303,
+        "hr": 0.8846,
+        "lo": 0.7722,
+        "hi": 1.0134,
+        "p": 0.07712585554278989
+      }
+    },
+    "sa_osa_sedcv": {
+      "unadjusted": {
+        "n": 5710,
+        "ev": 492,
+        "hr": 1.1335,
+        "lo": 1.0475,
+        "hi": 1.2265,
+        "p": 0.001849015886360266
+      },
+      "age_sex": {
+        "n": 5710,
+        "ev": 492,
+        "hr": 1.1669,
+        "lo": 1.076,
+        "hi": 1.2655,
+        "p": 0.00019164435458638528
+      },
+      "plus_obs_bmi": {
+        "n": 3602,
+        "ev": 270,
+        "hr": 1.1795,
+        "lo": 1.0624,
+        "hi": 1.3095,
+        "p": 0.0019660836565945053
+      },
+      "plus_all_confs": {
+        "n": 3349,
+        "ev": 254,
+        "hr": 1.183,
+        "lo": 1.0621,
+        "hi": 1.3176,
+        "p": 0.0022435420377862093
+      },
+      "plus_incumbents": {
+        "n": 3329,
+        "ev": 253,
+        "hr": 1.1726,
+        "lo": 1.0512,
+        "hi": 1.308,
+        "p": 0.004299257102669604
+      }
+    },
+    "sb_osa_sedcv": {
+      "unadjusted": {
+        "n": 11924,
+        "ev": 1066,
+        "hr": 1.0695,
+        "lo": 1.0081,
+        "hi": 1.1347,
+        "p": 0.02595720362009674
+      },
+      "age_sex": {
+        "n": 11924,
+        "ev": 1066,
+        "hr": 1.0832,
+        "lo": 1.0214,
+        "hi": 1.1487,
+        "p": 0.007672491240151704
+      },
+      "plus_obs_bmi": {
+        "n": 6671,
+        "ev": 511,
+        "hr": 1.0368,
+        "lo": 0.9494,
+        "hi": 1.1322,
+        "p": 0.4209900700456308
+      },
+      "plus_all_confs": {
+        "n": 6088,
+        "ev": 473,
+        "hr": 1.0117,
+        "lo": 0.9174,
+        "hi": 1.1158,
+        "p": 0.815698507408056
+      },
+      "plus_incumbents": {
+        "n": 4124,
+        "ev": 303,
+        "hr": 1.0399,
+        "lo": 0.9279,
+        "hi": 1.1655,
+        "p": 0.5006119036943804
+      }
+    }
+  }
+}
