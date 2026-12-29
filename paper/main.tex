@@ -1,0 +1,51 @@
+\PassOptionsToPackage{expansion=false}{microtype}
+\documentclass[11pt, a4paper]{whitepaper}
+
+\usepackage[numbers, sort&compress]{natbib}
+\bibliographystyle{abbrvnat-short}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{makecell}
+\usepackage{tabularx}
+\usepackage{siunitx}
+\usepackage{placeins}
+\usepackage{float}
+\usepackage{xspace}
+\usepackage{adjustbox}
+\usepackage{amsmath}
+
+\linespread{1.15}
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.82}
+
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcommand{\codas}{\textsc{CoDaS}\xspace}
+\newcommand{\grayrow}{\rowcolor[gray]{0.94}}
+
+\headerlabel{Preprint --- Target: \textit{Nature Medicine} / \textit{npj Digital Medicine}}
+
+\title{Falsification-First Autonomous Scientific Discovery Audits Free-Living Wearable Biomarkers Across Seven Chronic Diseases and Sealed \textit{All of Us} Holdout Validation}
+
+\author[1]{Yubin Kim}
+
+\affil[1]{Massachusetts Institute of Technology, Cambridge, MA, USA}
+
+\correspondingauthor{\texttt{ybkim95@mit.edu}}
+\keywords{Autonomous scientific discovery, digital biomarkers, wearable health sensing, electronic health records, \textit{All of Us}, informative missingness, sealed holdout validation, reproducibility}
+
+\input{0-abstract}
+
+\begin{document}
+
+\maketitle
+
+\input{1-introduction}
+\input{2-results}
+\input{3-discussion}
+\input{4-methods}
+
+\clearpage
+\bibliography{references}
+
+\end{document}

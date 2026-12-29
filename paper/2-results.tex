@@ -1,0 +1,110 @@
+\section{Results}
+\label{sec:results}
+
+\subsection{Forensic Integrity of Full End-to-End Autonomous Campaigns}
+\label{sec:e2e-audit}
+
+To evaluate \codas under realistic national-biobank complexity, we executed three complete end-to-end autonomous discovery campaigns on Share~A spanning longitudinal glycemic progression ($\Delta\text{HbA1c}$, commit \texttt{b983410}), incident type~2 diabetes (\texttt{incident\_t2d}, commit \texttt{671993b}), and incident obstructive sleep apnea (\texttt{incident\_osa}, commit \texttt{c34c4e9}), alongside a seven-endpoint expanded confounder audit incorporating diagnosed OSA, smoking, alcohol consumption, and real Fitbit hardware generations (\textbf{Figure~\ref{fig:fig1}} and \textbf{Table~\ref{tab:e2e-audit}}).
+
+Across all three full E2E runs (2.1--2.8~hours wall-clock runtime; 211--235 LLM calls per campaign; 100\% Gemini~4 family with zero legacy-model calls), every architectural integrity gate passed cleanly. Deterministic ledger verification confirmed zero analysis-ID collisions across 360 unique recorded analyses (121/121 in $\Delta\text{HbA1c}$, 111/111 in T2D, 128/128 in OSA), zero lineage gaps between synthesized phenotype columns and cohort manifests (8/8 in OSA), 100.0\% numeric grounding across all 251 verified report claims (62/62, 93/93, and 96/96), zero unverified citations or overclaim flags, zero AoU privacy violations, and 6/6 TRIPOD+AI checklist compliance (\textbf{Figure~\ref{fig:fig1}b}). In the OSA campaign, \codas's autonomous \texttt{report\_reviser\_pass} detected three missingness citations required by the reviewer, executed three targeted \texttt{run\_missingness\_audit} calls, and revised the manuscript to 100.0\% grounding without human intervention.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig1_codas_architecture_and_audit.pdf}
+  \caption{\textbf{\codas falsification-first multi-agent architecture and forensic audit integrity.} \textbf{a}, End-to-end workflow separating outcome-blind Phase~A (EDA + Vision Squad, Literature Squad, Gate-M reliability allowlist) and blind pre-registration from the four-round adversarial falsification loop on Share~A, Neutral Judge debate, deterministic grounding firewall, and the SHA-256-locked single-shot Share-B confirmatory gate. \textbf{b}, Verified forensic scorecard across three completed 100\%-Gemini-4 E2E campaigns ($\Delta\text{HbA1c}$, T2D, OSA), demonstrating 100.0\% numeric grounding (251/251 claims), 100\% Gemini-4 model purity, zero ledger ID collisions (360/360 unique), and 6/6 TRIPOD+AI compliance.}
+  \label{fig:fig1}
+\end{figure*}
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{Forensic audit summary of three completed end-to-end \codas discovery campaigns on Share~A (100\% Gemini~4, zero Share-B access).}}
+\label{tab:e2e-audit}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{@{}lcccccccl@{}}
+\toprule
+\textbf{Campaign (Commit)} & \textbf{Cohort ($N$ / Ev.)} & \textbf{Runtime} & \textbf{LLM Calls} & \textbf{Gemini 4} & \textbf{Unique IDs} & \textbf{Grounding} & \textbf{TRIPOD} & \textbf{Autonomous Verdict} \\
+\midrule
+$\Delta\text{HbA1c}$ (\texttt{b983410}) & 980* (cont.) & 7{,}581\,s & 235 & 100\% & 121/121 (0 col.) & 100.0\% (62/62) & 6/6 & 0/29 surviving wearables; H1--H13 conceded. \\
+\grayrow Incident T2D (\texttt{671993b}) & 5{,}897 / 218 & 7{,}810\,s & 211 & 100\% & 111/111 (0 col.) & 100.0\% (93/93) & 6/6 & 0 novel biomarkers; RHR obese-localized (caveat). \\
+Incident OSA (\texttt{c34c4e9}) & 5{,}710 / 492 & 10{,}228\,s & 231 & 100\% & 128/128 (0 col.) & 100.0\% (96/96) & 6/6 & Exposed missing-BMI trap; 1 post-hoc lead ($q=0.058$). \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\begin{flushleft}
+\footnotesize{*Unit-verified HbA1c subset (\{8554, 8737, 9225\} \% units with same-day median deduplication; raw pair count 1{,}083). In OSA, 23/37 tool errors were intentional fail-closed guardrails blocking hypothesis updates without citing a completed feature-specific analysis ID.}
+\end{flushleft}
+\end{table*}
+
+\subsection{Pan-Disease Attrition Across Seven Chronic Endpoints on Share~A}
+\label{sec:pan-disease}
+
+To guard against single-endpoint tunnel vision, we built seven expanded Share-A cohorts (\texttt{c34c4e9}, all passing Gate-M 23/23 with zero omitted baseline confounders: adding diagnosed OSA, smoking ever/current, alcohol frequency, and real Fitbit device generation/switching from the \textit{All of Us} \texttt{device} table, 92.9\% coverage) and audited all baseline wearable constructs plus eight autonomously synthesized 30-second sleep-stage Markov phenotypes (\textbf{Figure~\ref{fig:fig2}}).
+
+Attrition under progressive falsification was stark:
+\begin{itemize}
+  \item \textbf{Longitudinal $\Delta\text{HbA1c}$ ($N = 980$ unit-verified):} 0/29 wearable features survived; \texttt{nocturnal\_rhr\_bpm} attenuated to null ($P = 0.1445$).
+  \item \textbf{Incident T2D (\texttt{t2d\_osa\_full}, $N = 5{,}897$, 218 events):} Zero novel CoDaS features survived (\texttt{prosp\_circadian\_phase\_lag\_hr\_steps} and \texttt{kinetics\_post\_walk\_hrr\_2min}, 76.1\% mediated via RHR, were both conceded by the Judge). However, the incumbent \texttt{nocturnal\_rhr\_bpm} \emph{strengthened} after adding OSA, smoking, alcohol, and device model ($\text{HR} = 1.559$, 95\% CI 1.276--1.905, $P = 1.39 \times 10^{-5}$ on $n = 3{,}508$ observed-BMI complete cases; 365-day lag $\text{HR} = 1.354$, $P = 0.0196$), localizing sharply to obese adults without diagnosed OSA ($\text{BMI} \ge 30, \text{OSA} = 0$: $\text{HR} = 1.852$, 95\% CI 1.374--2.497, $P = 5.29 \times 10^{-5}$, $n = 854$, 42 events) while remaining completely null in non-obese adults ($\text{BMI} < 30$: $\text{HR} = 1.116$, 95\% CI 0.793--1.572, $P = 0.528$).
+  \item \textbf{Incident AFib ($N = 6{,}687$, 171 events), HF ($N = 6{,}712$, 149 events), CKD ($N = 6{,}508$, 173 events), Depression ($N = 5{,}055$, 526 events), and $\Delta\text{eGFR}$ ($N = 328$):} Zero novel incumbent-independent biomarkers survived. Notably, 11 strong unadjusted/partially adjusted CKD hits (including \texttt{sleep\_stage\_entropy\_mean} at $P = 4.91 \times 10^{-8}$) collapsed completely once \texttt{age\_at\_anchor} and all 22 confounders were included ($P \ge 0.073$).
+  \item \textbf{Incident OSA (\texttt{osa\_full}, $N = 5{,}710$, 492 events):} Out of 45 screened baseline features and 8 autonomously synthesized 30-second sleep-Markov phenotypes (including Gen-2 \texttt{syn\_efficiency\_adj\_nrem\_arousal\_branch}, Gate-M $\text{ICC} = 0.8754$), all 7 pre-registered hypotheses (H1--H7) and all 8 sleep-Markov constructs were either conceded or downgraded to conditional caveat. Only one post-hoc exploratory feature---\texttt{prosp\_sedentary\_bout\_cv} (daytime sedentary-bout coefficient of variation)---survived strict observed-BMI complete-case adjustment across all 17 confounders plus incumbents (\texttt{nocturnal\_rhr\_bpm}, \texttt{act\_steps\_mean}): $\text{HR} = 1.196$ (95\% CI 1.071--1.335, $P = 0.00148$, $n = 3{,}329$, 253 events), 180-day lag ($\text{HR} = 1.184$, $P = 0.00529$), 365-day lag ($\text{HR} = 1.173$, $P = 0.0240$), drug-naive complete cases ($\text{HR} = 1.288$, $P = 0.00168$), and negative-control injury ($P = 0.721$). Crucially, \codas refused to promote this candidate beyond exploratory status due to post-hoc 28-feature Benjamini--Hochberg multiplicity ($q = 0.05834$) and non-significant incremental discrimination ($\Delta C = +0.00249$, 95\% CI $-0.00130$ to $+0.00566$).
+\end{itemize}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_pan_disease_attrition_funnel.pdf}
+  \caption{\textbf{Pan-disease biomarker attrition across seven Share-A endpoints and the OSA falsification funnel.} \textbf{a}, Heatmap of surviving candidate biomarkers from unadjusted/base screens through full 17--22 confounder adjustment, incumbent-independent survival on Share~A, and sealed Share-B confirmation. Zero novel biomarkers survived independent confirmation. \textbf{b}, Step-by-step falsification attrition during the \texttt{osa\_full} E2E campaign (\texttt{c34c4e9}), reducing 53 screened and Gen-2 sleep-Markov constructs to 1 post-hoc exploratory lead on Share~A and 0 confirmed biomarkers on Share~B.}
+  \label{fig:fig2}
+\end{figure*}
+
+\subsection{Autonomous Discovery and Out-of-Sample Replication of the Informative Missing-BMI Trap}
+\label{sec:bmi-trap}
+
+During the \texttt{osa\_full} campaign, \codas's deterministic multiple-imputation (MI) battery initially labeled two adiposity-coupled wearables---\texttt{act\_steps\_mean} ($\text{HR} = 0.841$, $P = 0.0028$) and \texttt{prosp\_circadian\_phase\_lag\_hr\_steps} ($\text{HR} = 1.173$, $P = 0.0015$)---as ``validated,'' while also triggering a proportional-hazards violation ($P = 0.000215$). Rather than accepting these MI results, \codas's Critic and Methodological Specialist autonomously audited baseline missingness and uncovered a structural confounding mechanism (\textbf{Figure~\ref{fig:fig3}a--b}): \texttt{baseline\_bmi} was missing in 37.0\% of Share-A participants, and BMI missingness correlated strongly with follow-up duration ($\rho = +0.3151$, $P < 10^{-16}$, \texttt{ANL-0083}). Because BMI missingness was strongly informative with respect to both enrollment epoch and OSA ascertainment, pooled MI left severe residual adiposity confounding that inflated adiposity-linked wearables (missing-BMI $\times$ \texttt{act\_steps\_mean} interaction $\text{HR} = 0.670$, $P = 0.00012$). On strict observed-BMI complete cases ($n = 3{,}329$, 253 events), both \texttt{act\_steps\_mean} ($\text{HR} = 0.893$, $P = 0.129$) and \texttt{prosp\_circadian\_phase\_lag\_hr\_steps} ($\text{HR} = 1.052$, $P = 0.441$) collapsed to null and were conceded by the Neutral Judge.
+
+When pre-registered and tested on the independent sealed Share-B holdout (\texttt{H-Method-1}; $N = 13{,}247$, 1{,}125 OSA events, 43.7\% missing BMI), this exact artifact replicated with overwhelming statistical strength (\textbf{Figure~\ref{fig:fig3}a--b}): \texttt{baseline\_bmi} missingness correlated with \texttt{followup\_days} at $\rho = +0.3349$ ($P < 10^{-300}$). Furthermore, \texttt{act\_steps\_mean} exhibited an identical imputation-inflation signature---appearing highly significant under pooled imputation ($\text{HR} = 0.8087$, 95\% CI 0.7532--0.8682, $P = 4.63 \times 10^{-9}$) before losing half of its effect size on strict observed-BMI complete cases ($n = 6{,}826$, 500 events; $\text{HR} = 0.8981$, 95\% CI 0.8071--0.9992, $P = 0.0484$).
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_informative_bmi_missingness_trap.pdf}
+  \caption{\textbf{Out-of-sample replication of the informative missing-BMI $\times$ follow-up trap and Share-A vs.\ Share-B physiological parity.} \textbf{a}, Spearman correlation between \texttt{baseline\_bmi} missingness and \texttt{followup\_days} in Share~A ($\rho = +0.3151$, $P < 10^{-16}$) and sealed Share~B ($\rho = +0.3349$, $P < 10^{-300}$). \textbf{b}, Imputation-induced inflation of \texttt{act\_steps\_mean} $\to$ incident OSA in both splits: pooled imputation produces strong apparent associations ($P = 0.0028$ in Share~A; $P = 4.63 \times 10^{-9}$ in Share~B) that attenuate sharply on strict observed-BMI complete cases ($P = 0.129$ and $P = 0.048$). \textbf{c}, Baseline physiological correlation parity between Share~A and Share~B across seven reference pairs lies tightly on $y = x$, ruling out extraction or alignment bugs while confirming genuine out-of-sample attenuation of \texttt{nocturnal\_rhr\_bpm} $\to$ T2D.}
+  \label{fig:fig3}
+\end{figure*}
+
+\subsection{Single-Shot Sealed Share-B Confirmatory Validation}
+\label{sec:share-b}
+
+Following completion of Share-A discovery, we locked \texttt{SHARE\_B\_CONFIRMATORY\_PROTOCOL\_V1.md} (SHA-256 \texttt{c7d51b70...f3f2c7af}) specifying two primary clinical confirmatory hypotheses at Bonferroni $\alpha = 0.025$ (\texttt{H-Confirm-1} and \texttt{H-Confirm-2}) plus \texttt{H-Method-1}, and executed a single-shot extraction and evaluation on Share~B (\texttt{bdf8980}; verified zero Share-A/B participant overlap; Share-B T2D $N = 13{,}325$, 530 events; Share-B OSA $N = 13{,}247$, 1{,}125 events; \textbf{Table~\ref{tab:share-b}} and \textbf{Figure~\ref{fig:fig4}}).
+
+Both primary clinical hypotheses were decisively \textbf{FALSIFIED}:
+\begin{itemize}
+  \item \textbf{\texttt{H-Confirm-1} (\texttt{nocturnal\_rhr\_bpm} $\to$ incident T2D in obese non-OSA adults, $\text{BMI} \ge 30, \text{OSA} = 0$):} Collapsed from Share~A ($\text{HR} = 1.852$, $P = 5.29 \times 10^{-5}$) to null on sealed Share~B ($\text{HR} = 1.0846$, 95\% CI 0.7871--1.4946, $P = 0.6194$, $n = 1{,}102$, 51 events; 365-day lag $\text{HR} = 1.1016$, $P = 0.6089$; all observed-BMI complete cases $n = 4{,}249$, 111 events: $\text{HR} = 1.0763$, $P = 0.4918$; 5-fold CV $\Delta C = -0.00597$, 95\% CI $-0.0186$ to $+0.0073$).
+  \item \textbf{\texttt{H-Confirm-2} (\texttt{prosp\_sedentary\_bout\_cv} $\to$ incident OSA on observed-BMI CC + 17 confounders + 2 incumbents):} Collapsed from Share~A ($\text{HR} = 1.196$, $P = 0.00148$) to null on sealed Share~B ($\text{HR} = 1.0399$, 95\% CI 0.9279--1.1655, $P = 0.5006$, $n = 4{,}124$, 303 events; 180-day lag $\text{HR} = 1.0488$, $P = 0.444$; 365-day lag $\text{HR} = 1.0656$, $P = 0.367$; drug-naive $\text{HR} = 1.1355$, $P = 0.107$; 5-fold CV $\Delta C = -0.00033$, 95\% CI $-0.00212$ to $+0.00137$). The pre-registered mechanistic disambiguation metric (\% waking sedentary time in $\ge 60$-min uninterrupted bouts) was similarly null ($\text{HR} = 1.0535$, $P = 0.396$).
+\end{itemize}
+
+To verify that this out-of-sample collapse reflected genuine statistical winner's curse rather than an extraction, alignment, or sentinel-masking defect, we audited baseline physiological correlations between Share~A and Share~B (\textbf{Figure~\ref{fig:fig3}c}). All seven reference relationships matched closely across splits: \texttt{nocturnal\_rhr\_bpm} vs.\ BMI ($r = +0.2133$ vs.\ $+0.2295$), vs.\ steps ($r = -0.2482$ vs.\ $-0.2632$), vs.\ female sex ($r = +0.2885$ vs.\ $+0.2630$), vs.\ age ($r = -0.2400$ vs.\ $-0.2338$), BMI vs.\ T2D ($r = +0.1281$ vs.\ $+0.1357$), age vs.\ T2D ($r = +0.0312$ vs.\ $+0.0255$), and \texttt{prosp\_sedentary\_bout\_cv} vs.\ steps ($r = -0.0933$ vs.\ $-0.1297$). Only the univariate \texttt{nocturnal\_rhr\_bpm}--T2D correlation halved out-of-sample ($r = +0.0897 \to +0.0423$) and vanished upon full covariate adjustment.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig4_share_a_vs_sealed_share_b_forest.pdf}
+  \caption{\textbf{Share-A discovery versus sealed Share-B single-shot confirmatory forest plots.} \textbf{a}, \texttt{H-Confirm-1} (\texttt{nocturnal\_rhr\_bpm} $\to$ incident T2D) across all pre-registered strata; the strong Share-A obese non-OSA association ($\text{HR} = 1.852$, $P = 5.29 \times 10^{-5}$) collapses to null on Share~B ($\text{HR} = 1.085$, $P = 0.619$, $\Delta C = -0.0060$). \textbf{b}, \texttt{H-Confirm-2} (\texttt{prosp\_sedentary\_bout\_cv} $\to$ incident OSA) across primary, landmark-lag, drug-naive, and prolonged-sitting ($\ge 60$-min) sensitivity analyses; Share-A survival ($\text{HR} = 1.196$, $P = 0.00148$) collapses to null on Share~B ($\text{HR} = 1.040$, $P = 0.501$, $\Delta C = -0.0003$).}
+  \label{fig:fig4}
+\end{figure*}
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{Verbatim single-shot confirmatory results on sealed Share~B (Protocol V1.0, SHA-256 \texttt{c7d51b70...f3f2c7af}, Share-A/B overlap = 0).}}
+\label{tab:share-b}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{@{}llllll@{}}
+\toprule
+\textbf{Pre-Registered Test} & \textbf{Cohort / Stratum} & \textbf{Share-A Discovery} & \textbf{Sealed Share-B Confirmatory} & \textbf{Share-B $\Delta C$ (95\% CI)} & \textbf{Verdict} \\
+\midrule
+\texttt{H-Confirm-1} ($\alpha=0.025$) & T2D: $\text{BMI}\ge 30, \text{OSA}=0$ & HR 1.852 (1.374--2.497) & HR 1.085 (0.787--1.495), $P=0.619$ & $-0.0060$ ($-0.0186, +0.0073$) & \textbf{FALSIFIED} \\
+\quad \emph{Secondary (ALL CC)} & T2D: All obs-BMI CC & HR 1.559 (1.276--1.905) & HR 1.076 (0.873--1.327), $P=0.492$ & --- & Null \\
+\grayrow \texttt{H-Confirm-2} ($\alpha=0.025$) & OSA: Obs-BMI CC + 2 inc. & HR 1.196 (1.071--1.335) & HR 1.040 (0.928--1.166), $P=0.501$ & $-0.0003$ ($-0.0021, +0.0014$) & \textbf{FALSIFIED} \\
+\grayrow \quad \emph{Secondary (365d lag)} & OSA: $>365$d obs-BMI CC & HR 1.173 (1.021--1.348) & HR 1.066 (0.928--1.224), $P=0.367$ & --- & Null \\
+\texttt{H-Method-1} ($\alpha=0.05$) & OSA: BMI-miss $\times$ FU & $\rho = +0.3151$ ($P<10^{-16}$) & $\rho = +0.3349$ ($P<10^{-300}$) & --- & \textbf{REPLICATED} \\
+\quad \emph{Imputation inflation} & \texttt{act\_steps\_mean} $\to$ OSA & MI $P=0.0028$ $\to$ CC $0.129$ & Imp $P=4.63\times 10^{-9}$ $\to$ CC $0.048$ & --- & \textbf{REPLICATED} \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table*}
